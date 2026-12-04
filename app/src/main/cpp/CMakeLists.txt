@@ -1,7 +1,6 @@
 cmake_minimum_required(VERSION 3.22.1)
 project("terraria_imgui")
 
-# Kéo ShadowHook từ GitHub
 include(FetchContent)
 FetchContent_Declare(
     shadowhook
@@ -16,7 +15,8 @@ add_library(${PROJECT_NAME} SHARED
     imgui/imgui_draw.cpp
     imgui/imgui_tables.cpp
     imgui/imgui_widgets.cpp
-    imgui/backends/imgui_impl_opengl3.cpp)
+    imgui/backends/imgui_impl_opengl3.cpp
+    imgui/backends/imgui_impl_android.cpp)   # 👈 thêm backend android
 
 target_include_directories(${PROJECT_NAME} PRIVATE
     ${CMAKE_SOURCE_DIR}/imgui
@@ -34,4 +34,4 @@ target_link_libraries(${PROJECT_NAME}
     ${gles-lib}
     ${egl-lib}
     ${dl-lib}
-    shadowhook::shadowhook)   # 👈 Đổi từ "shadowhook" thành "shadowhook::shadowhook"
+    shadowhook::shadowhook)
