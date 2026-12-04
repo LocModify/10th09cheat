@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22.1)
 project("terraria_imgui")
 
-# Dùng ShadowHook thay cho Dobby
+# Kéo ShadowHook từ GitHub
 include(FetchContent)
 FetchContent_Declare(
     shadowhook
@@ -34,4 +34,4 @@ target_link_libraries(${PROJECT_NAME}
     ${gles-lib}
     ${egl-lib}
     ${dl-lib}
-    shadowhook)
+    shadowhook::shadowhook)   # 👈 Đổi từ "shadowhook" thành "shadowhook::shadowhook"
