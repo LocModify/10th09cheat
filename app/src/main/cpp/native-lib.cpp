@@ -1,7 +1,5 @@
 #include <jni.h>
 #include <android/log.h>
-#include <jni.h>
-#include <android/log.h>
 #include <string>
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "TerrariaMod", __VA_ARGS__)
