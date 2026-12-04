@@ -6,7 +6,7 @@ include(FetchContent)
 FetchContent_Declare(
     shadowhook
     GIT_REPOSITORY https://github.com/bytedance/android-inline-hook.git
-    GIT_TAG master
+    GIT_TAG main
 )
 FetchContent_MakeAvailable(shadowhook)
 
