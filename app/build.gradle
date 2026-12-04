@@ -35,5 +35,5 @@ android {
 }
 
 dependencies {
-    implementation 'com.bytedance.android:shadowhook:2.0.1'
+    // Không cần dependency nào cho shadowhook ở đây nữa, vì CMake đã FetchContent từ source.
 }
