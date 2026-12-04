@@ -1,14 +1,14 @@
 cmake_minimum_required(VERSION 3.22.1)
 project("terraria_imgui")
 
-# Tự động tải thư viện Dobby (Dùng để hook)
+# Dùng ShadowHook thay cho Dobby
 include(FetchContent)
 FetchContent_Declare(
-    dobby
-    GIT_REPOSITORY https://github.com/jmpews/Dobby.git
+    shadowhook
+    GIT_REPOSITORY https://github.com/bytedance/android-inline-hook.git
     GIT_TAG master
 )
-FetchContent_MakeAvailable(dobby)
+FetchContent_MakeAvailable(shadowhook)
 
 add_library(${PROJECT_NAME} SHARED
     native-lib.cpp
@@ -26,10 +26,12 @@ find_library(log-lib log)
 find_library(android-lib android)
 find_library(gles-lib GLESv3)
 find_library(egl-lib EGL)
+find_library(dl-lib dl)
 
 target_link_libraries(${PROJECT_NAME}
     ${log-lib}
     ${android-lib}
     ${gles-lib}
     ${egl-lib}
-    dobby)
+    ${dl-lib}
+    shadowhook)
