@@ -12,9 +12,11 @@ android {
         targetSdk 34
         versionCode 1
         versionName "1.0"
+
         ndk {
             abiFilters 'arm64-v8a'
         }
+
         externalNativeBuild {
             cmake {
                 cppFlags "-std=c++17 -frtti -fexceptions"
@@ -35,5 +37,6 @@ android {
 }
 
 dependencies {
-    // Không cần dependency nào cho shadowhook ở đây nữa, vì CMake đã FetchContent từ source.
+    // ShadowHook được kéo qua FetchContent trong CMakeLists.txt
+    // Không cần Maven dependency ở đây
 }
