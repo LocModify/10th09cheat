@@ -6,7 +6,7 @@ import android.os.Bundle;
 import android.os.Process;
 import android.util.Log;
 import android.view.MotionEvent;
-import android.view.WindowManager; // Thêm import này
+import android.view.WindowManager;
 import java.io.File;
 import java.io.FileWriter;
 import javax.microedition.khronos.egl.EGLConfig;
@@ -27,7 +27,6 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        // Ẩn thanh trạng thái để fix lệch cảm ứng
         getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN, WindowManager.LayoutParams.FLAG_FULLSCREEN);
 
         Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
@@ -57,6 +56,18 @@ public class MainActivity extends Activity {
                 android.opengl.GLES30.glClear(android.opengl.GLES30.GL_COLOR_BUFFER_BIT);
             }
         });
+
+        // BẮT CẢM ỨNG TRỰC TIẾP TRÊN GL SURFACE
+        glView.setOnTouchListener((v, event) -> {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE ||
+                action == MotionEvent.ACTION_UP   || action == MotionEvent.ACTION_CANCEL) {
+                // getX và getY ở đây sẽ khớp 100% với tọa độ của GL Surface (eglQuerySurface)
+                nativeOnTouch(action, event.getX(), event.getY());
+            }
+            return true;
+        });
+
         setContentView(glView);
 
         startHook();
@@ -66,15 +77,4 @@ public class MainActivity extends Activity {
     protected void onResume() { super.onResume(); if (glView != null) glView.onResume(); }
     @Override
     protected void onPause() { super.onPause(); if (glView != null) glView.onPause(); }
-
-    @Override
-    public boolean dispatchTouchEvent(MotionEvent ev) {
-        int action = ev.getActionMasked();
-        if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE ||
-            action == MotionEvent.ACTION_UP   || action == MotionEvent.ACTION_CANCEL) {
-            // Dùng getRawX/Y để lấy toạ độ tuyệt đối trên màn hình
-            nativeOnTouch(action, ev.getRawX(), ev.getRawY());
-        }
-        return super.dispatchTouchEvent(ev);
-    }
 }
