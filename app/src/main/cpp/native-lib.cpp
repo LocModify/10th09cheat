@@ -92,7 +92,7 @@ static void init_imgui() {
     style.FrameBorderSize   = 0.0f; 
     style.WindowPadding     = ImVec2(0, 0);
     style.FramePadding      = ImVec2(10, 8); 
-    style.ItemSpacing       = ImVec2(10, 10); 
+    style.ItemSpacing       = ImVec2(8, 8); // Thu hẹp khoảng cách cho đỡ thưa
 
     ImVec4* colors = style.Colors;
     colors[ImGuiCol_WindowBg]              = ImVec4(0.04f, 0.05f, 0.06f, 0.98f);
@@ -121,6 +121,7 @@ static void init_imgui() {
     LOGI("=== IMGUI READY ===");
 }
 
+// Hàm Checkbox với màu Neon Blue
 static bool CustomCheckbox(const char* label, bool* v) {
     ImGuiWindow* window = ImGui::GetCurrentWindow();
     if (window->SkipItems) return false;
@@ -143,9 +144,12 @@ static bool CustomCheckbox(const char* label, bool* v) {
 
     const ImRect check_bb(pos, ImVec2(pos.x + square_sz, pos.y + square_sz));
     
+    // MÀU NEON BLUE CHO CHECKBOX
+    ImU32 neon_blue = ImGui::GetColorU32(ImVec4(0.0f, 0.7f, 1.0f, 1.0f));
     ImU32 bg_col;
+    
     if (*v) {
-        bg_col = ImGui::GetColorU32(ImVec4(0.18f, 0.50f, 0.90f, 1.0f));
+        bg_col = neon_blue;
     } else if (hovered && held) {
         bg_col = ImGui::GetColorU32(ImGuiCol_FrameBgActive);
     } else if (hovered) {
@@ -156,17 +160,15 @@ static bool CustomCheckbox(const char* label, bool* v) {
 
     window->DrawList->AddRectFilled(check_bb.Min, check_bb.Max, bg_col, style.FrameRounding);
     
-    ImU32 border_col = ImGui::GetColorU32(ImVec4(0.25f, 0.60f, 1.0f, 1.0f));
-    window->DrawList->AddRect(check_bb.Min, check_bb.Max, border_col, style.FrameRounding, 0, 1.5f);
+    // Viền Neon
+    window->DrawList->AddRect(check_bb.Min, check_bb.Max, neon_blue, style.FrameRounding, 0, 1.5f);
 
     if (*v) {
-        // ĐÃ SỬA LỖI CỘNG VECTOR
         ImVec2 check_pos(check_bb.Min.x + square_sz * 0.2f, check_bb.Min.y + square_sz * 0.2f);
         ImGui::RenderCheckMark(window->DrawList, check_pos, ImGui::GetColorU32(ImGuiCol_CheckMark), square_sz * 0.6f);
     }
 
     if (label_size.x > 0.0f) {
-        // ĐÃ SỬA LỖI CHÍNH TẢ (ItemInnerSpacing)
         ImGui::RenderText(ImVec2(check_bb.Max.x + style.ItemInnerSpacing.x, check_bb.Min.y + style.FramePadding.y), label);
     }
     return pressed;
@@ -200,25 +202,29 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
                 
                 ImGui::Begin("##MainMenu", &menu_open, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar);
 
-                // --- 1. CUSTOM TITLE BAR ---
-                ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.18f, 0.30f, 0.50f, 1.0f)); 
-                ImGui::BeginChild("TitleBar", ImVec2(0, 40), false, ImGuiWindowFlags_NoScrollbar);
-                {
-                    const char* title = "Terraria Mod Menu";
-                    float text_width = ImGui::CalcTextSize(title).x;
-                    ImGui::SetCursorPosX((ImGui::GetWindowWidth() - text_width) * 0.5f);
-                    ImGui::SetCursorPosY(10);
-                    ImGui::Text("%s", title); 
+                // --- 1. CUSTOM TITLE BAR (BO GÓC TRÊN) ---
+                ImVec2 p = ImGui::GetWindowPos();
+                ImVec2 win_size = ImGui::GetWindowSize();
+                
+                // Vẽ thanh tiêu đề bằng DrawList với góc bo tròn
+                ImGui::GetWindowDrawList()->AddRectFilled(
+                    p, ImVec2(p.x + win_size.x, p.y + 40), 
+                    IM_COL32(40, 70, 120, 255), style.WindowRounding, ImDrawFlags_RoundCornersTop
+                );
 
-                    ImGui::SetCursorPosX(ImGui::GetWindowWidth() - 40);
-                    ImGui::SetCursorPosY(8);
-                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0,0,0,0));
-                    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
-                    if (ImGui::Button("X", ImVec2(30, 25))) menu_open = false;
-                    ImGui::PopStyleColor(2);
-                }
-                ImGui::EndChild();
-                ImGui::PopStyleColor();
+                // Chữ "Terraria Mod Menu"
+                const char* title = "Terraria Mod Menu";
+                float text_width = ImGui::CalcTextSize(title).x;
+                ImGui::SetCursorPosX((win_size.x - text_width) * 0.5f);
+                ImGui::SetCursorPosY(10);
+                ImGui::Text("%s", title); 
+
+                // Nút X độc lập (dùng InvisibleButton)
+                ImGui::SetCursorPos(ImVec2(win_size.x - 35, 10));
+                if (ImGui::InvisibleButton("##close", ImVec2(25, 25))) menu_open = false;
+                ImVec2 center = ImGui::GetItemRectMin() + ImVec2(12.5f, 12.5f);
+                ImGui::GetWindowDrawList()->AddLine(center - ImVec2(6, 6), center + ImVec2(6, 6), IM_COL32(255, 255, 255, 255), 2.0f);
+                ImGui::GetWindowDrawList()->AddLine(center + ImVec2(6, -6), center - ImVec2(6, -6), IM_COL32(255, 255, 255, 255), 2.0f);
 
                 ImGui::Dummy(ImVec2(0, 5));
 
@@ -226,23 +232,25 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
                 ImGui::SetCursorPosX(10);
                 ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.04f, 0.05f, 0.06f, 1.0f));
                 ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.20f, 0.25f, 0.35f, 1.0f)); 
-                ImGui::BeginChild("LeftTabs", ImVec2(130, ImGui::GetContentRegionAvail().y - 10), true);
+                ImGui::BeginChild("LeftTabs", ImVec2(150, ImGui::GetContentRegionAvail().y - 10), true); // Tăng width lên 150
                 {
-                    ImGui::Dummy(ImVec2(0, 8));
-                    ImGui::Indent(8);
+                    ImGui::Dummy(ImVec2(0, 5));
+                    ImGui::Indent(10);
+                    
                     auto TabButton = [](const char* label, int id, int& current) {
                         bool isActive = (current == id);
-                        ImGui::PushStyleColor(ImGuiCol_Button, isActive ? ImVec4(0.15f, 0.35f, 0.60f, 1.0f) : ImVec4(0.10f, 0.13f, 0.18f, 1.0f));
+                        // Màu Neon Blue khi active
+                        ImGui::PushStyleColor(ImGuiCol_Button, isActive ? ImVec4(0.0f, 0.7f, 1.0f, 1.0f) : ImVec4(0.10f, 0.13f, 0.18f, 1.0f));
                         ImGui::PushStyleColor(ImGuiCol_Text, isActive ? ImVec4(1,1,1,1) : ImVec4(0.7f,0.7f,0.7f,1));
-                        if (ImGui::Button(label, ImVec2(110, 42))) current = id; 
+                        if (ImGui::Button(label, ImVec2(130, 40))) current = id; // Nút rộng 130 để không cắt chữ
                         ImGui::PopStyleColor(2);
-                        ImGui::Dummy(ImVec2(0, 6)); 
+                        ImGui::Dummy(ImVec2(0, 2)); // Thu hẹp khoảng cách
                     };
                     TabButton("ESP", 0, current_tab);
                     TabButton("Aim", 1, current_tab);
                     TabButton("Function", 2, current_tab);
                     TabButton("Item", 3, current_tab);
-                    ImGui::Unindent(8);
+                    ImGui::Unindent(10);
                 }
                 ImGui::EndChild();
                 ImGui::PopStyleColor(2);
@@ -260,8 +268,8 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
                         static bool esp_enabled = false;
                         CustomCheckbox("ESP Enabled", &esp_enabled);
                         
-                        ImGui::Dummy(ImVec2(0, 5));
-                        ImGui::TextColored(ImVec4(0.25f, 0.60f, 1.0f, 1.0f), "Heroes");
+                        ImGui::Dummy(ImVec2(0, 2));
+                        ImGui::TextColored(ImVec4(0.0f, 0.7f, 1.0f, 1.0f), "Heroes");
                         
                         ImGui::PushStyleColor(ImGuiCol_Separator, ImVec4(0.20f, 0.25f, 0.35f, 1.0f));
                         ImGui::Separator();
@@ -270,7 +278,7 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
                         static bool enemy_heroes = false;
                         CustomCheckbox("Enemy Heroes", &enemy_heroes);
                         
-                        ImGui::Dummy(ImVec2(0, 5));
+                        ImGui::Dummy(ImVec2(0, 2));
                         static bool box = false, icon = false;
                         CustomCheckbox("Box", &box); ImGui::SameLine(160);
                         CustomCheckbox("Icon", &icon);
@@ -287,7 +295,7 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
                         CustomCheckbox("Skill CD", &skill_cd); ImGui::SameLine(160);
                         CustomCheckbox("Ult HUD", &ult_hud);
 
-                        ImGui::Dummy(ImVec2(0, 15));
+                        ImGui::Dummy(ImVec2(0, 5));
                         
                         static int combo_idx = 0;
                         ImGui::SetNextItemWidth(160);
@@ -306,6 +314,16 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
                 }
                 ImGui::EndChild();
                 ImGui::PopStyleColor(2);
+                
+                // --- 3. TAM GIÁC RESIZE GÓC DƯỚI PHẢI ---
+                ImVec2 p_max = ImGui::GetWindowPos() + ImGui::GetWindowSize();
+                ImGui::GetWindowDrawList()->AddTriangleFilled(
+                    ImVec2(p_max.x - 15, p_max.y - 15),
+                    ImVec2(p_max.x - 3, p_max.y - 15),
+                    ImVec2(p_max.x - 3, p_max.y - 3),
+                    IM_COL32(100, 100, 100, 255)
+                );
+
                 ImGui::End();
             }
 
