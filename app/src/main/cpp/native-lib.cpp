@@ -13,7 +13,7 @@
 #include <vector>
 
 #include "imgui.h"
-#include "imgui_internal.h" // Thêm dòng này để fix lỗi
+#include "imgui_internal.h"
 #include "backends/imgui_impl_opengl3.h"
 #include <shadowhook.h>
 
@@ -121,7 +121,6 @@ static void init_imgui() {
     LOGI("=== IMGUI READY ===");
 }
 
-// Hàm Checkbox tự chế (Đã có imgui_internal.h hỗ trợ)
 static bool CustomCheckbox(const char* label, bool* v) {
     ImGuiWindow* window = ImGui::GetCurrentWindow();
     if (window->SkipItems) return false;
@@ -161,10 +160,13 @@ static bool CustomCheckbox(const char* label, bool* v) {
     window->DrawList->AddRect(check_bb.Min, check_bb.Max, border_col, style.FrameRounding, 0, 1.5f);
 
     if (*v) {
-        ImGui::RenderCheckMark(window->DrawList, check_bb.Min + ImVec2(square_sz * 0.2f, square_sz * 0.2f), ImGui::GetColorU32(ImGuiCol_CheckMark), square_sz * 0.6f);
+        // ĐÃ SỬA LỖI CỘNG VECTOR
+        ImVec2 check_pos(check_bb.Min.x + square_sz * 0.2f, check_bb.Min.y + square_sz * 0.2f);
+        ImGui::RenderCheckMark(window->DrawList, check_pos, ImGui::GetColorU32(ImGuiCol_CheckMark), square_sz * 0.6f);
     }
 
     if (label_size.x > 0.0f) {
+        // ĐÃ SỬA LỖI CHÍNH TẢ (ItemInnerSpacing)
         ImGui::RenderText(ImVec2(check_bb.Max.x + style.ItemInnerSpacing.x, check_bb.Min.y + style.FramePadding.y), label);
     }
     return pressed;
