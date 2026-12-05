@@ -60,7 +60,7 @@ static void init_imgui() {
     io.FontGlobalScale = 1.3f; 
 
     ImGuiStyle& style = ImGui::GetStyle();
-    style.WindowRounding    = 0.0f; // Vuông vức như ảnh
+    style.WindowRounding    = 0.0f;
     style.FrameRounding     = 2.0f;
     style.WindowBorderSize  = 1.0f;
     style.FrameBorderSize   = 0.0f;
@@ -69,20 +69,17 @@ static void init_imgui() {
     style.ItemSpacing       = ImVec2(8, 8);
 
     ImVec4* colors = style.Colors;
-    // Màu tối giống UI demo
     colors[ImGuiCol_WindowBg]              = ImVec4(0.05f, 0.06f, 0.08f, 0.95f);
     colors[ImGuiCol_ChildBg]               = ImVec4(0.08f, 0.09f, 0.12f, 1.00f);
     colors[ImGuiCol_Text]                  = ImVec4(0.95f, 0.96f, 0.98f, 1.00f);
     colors[ImGuiCol_Border]                = ImVec4(0.15f, 0.18f, 0.25f, 1.00f);
     colors[ImGuiCol_FrameBg]               = ImVec4(0.12f, 0.15f, 0.20f, 1.00f);
     colors[ImGuiCol_FrameBgHovered]        = ImVec4(0.18f, 0.22f, 0.30f, 1.00f);
-    colors[ImGuiCol_CheckMark]             = ImVec4(0.22f, 0.51f, 0.88f, 1.00f); // Xanh giống ảnh
+    colors[ImGuiCol_CheckMark]             = ImVec4(0.22f, 0.51f, 0.88f, 1.00f);
     colors[ImGuiCol_Button]                = ImVec4(0.12f, 0.15f, 0.20f, 1.00f);
     colors[ImGuiCol_ButtonHovered]         = ImVec4(0.18f, 0.22f, 0.30f, 1.00f);
     colors[ImGuiCol_ButtonActive]          = ImVec4(0.22f, 0.51f, 0.88f, 1.00f);
     colors[ImGuiCol_Header]                = ImVec4(0.22f, 0.51f, 0.88f, 1.00f); 
-    
-    // Màu cho thanh tiêu đề custom
     colors[ImGuiCol_TitleBg]               = ImVec4(0.12f, 0.18f, 0.30f, 1.00f);
     colors[ImGuiCol_TitleBgActive]         = ImVec4(0.15f, 0.22f, 0.35f, 1.00f);
 
@@ -117,24 +114,22 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
                 ImGui::SetNextWindowSize(ImVec2(520, 380), ImGuiCond_FirstUseEver);
                 ImGui::SetNextWindowPos(ImVec2(50, 100), ImGuiCond_FirstUseEver);
                 
-                // Bỏ Title Bar mặc định để tự vẽ
                 ImGui::Begin("##MainMenu", &menu_open, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar);
 
                 // --- CUSTOM TITLE BAR ---
                 ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.10f, 0.16f, 0.28f, 1.0f));
                 ImGui::BeginChild("TitleBar", ImVec2(0, 30), false, ImGuiWindowFlags_NoScrollbar);
                 {
-                    // Căn giữa chữ ESP
                     const char* title = (current_tab == 0) ? "ESP" : (current_tab == 1) ? "Aim" : (current_tab == 2) ? "Function" : "Item";
                     float text_width = ImGui::CalcTextSize(title).x;
                     ImGui::SetCursorPosX((ImGui::GetWindowWidth() - text_width) * 0.5f);
                     ImGui::SetCursorPosY(5);
-                    ImGui::Text(title);
+                    
+                    ImGui::Text("%s", title); 
 
-                    // Nút X bên phải
                     ImGui::SetCursorPosX(ImGui::GetWindowWidth() - 35);
                     ImGui::SetCursorPosY(3);
-                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0,0,0,0)); // Tàng hình nền
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0,0,0,0));
                     if (ImGui::Button("X", ImVec2(25, 25))) menu_open = false;
                     ImGui::PopStyleColor();
                 }
@@ -142,11 +137,10 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
                 ImGui::PopStyleColor();
 
                 // --- BODY ---
-                // Cột trái: Tab
                 ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.05f, 0.06f, 0.08f, 1.0f));
                 ImGui::BeginChild("LeftTabs", ImVec2(110, 0), false);
                 {
-                    ImGui::Dummy(ImVec2(0, 5)); // Spacer
+                    ImGui::Dummy(ImVec2(0, 5));
                     auto TabButton = [](const char* label, int id, int& current) {
                         bool isActive = (current == id);
                         ImGui::PushStyleColor(ImGuiCol_Button, isActive ? ImVec4(0.22f, 0.51f, 0.88f, 1.0f) : ImVec4(0.12f, 0.15f, 0.20f, 0.0f));
@@ -164,11 +158,10 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
 
                 ImGui::SameLine();
 
-                // Cột phải: Nội dung
                 ImGui::BeginChild("RightContent", ImVec2(0, 0), true);
                 {
                     ImGui::Dummy(ImVec2(0, 5));
-                    ImGui::Indent(10); // Thụt lề trái
+                    ImGui::Indent(10);
                     
                     if (current_tab == 0) {
                         static bool esp_enabled = false;
