@@ -10,7 +10,11 @@ add_library(${PROJECT_NAME} SHARED
     imgui/imgui_tables.cpp
     imgui/imgui_widgets.cpp
     imgui/backends/imgui_impl_opengl3.cpp
-    imgui/backends/imgui_impl_android.cpp)
+    # Đã xoá imgui_impl_android.cpp
+)
+
+# Bắt buộc phải có dòng này để ImGui dùng OpenGL ES 3.0
+target_compile_definitions(${PROJECT_NAME} PRIVATE IMGUI_IMPL_OPENGL_ES3)
 
 target_include_directories(${PROJECT_NAME} PRIVATE
     ${CMAKE_SOURCE_DIR}/imgui
