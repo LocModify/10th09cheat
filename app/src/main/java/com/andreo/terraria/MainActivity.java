@@ -6,6 +6,7 @@ import android.os.Bundle;
 import android.os.Process;
 import android.util.Log;
 import android.view.MotionEvent;
+import android.view.View;
 import android.view.WindowManager;
 import java.io.File;
 import java.io.FileWriter;
@@ -27,7 +28,13 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        // Ép toàn màn hình, ẩn cả thanh trạng thái và thanh điều hướng
         getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN, WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        getWindow().getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION |
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY |
+                View.SYSTEM_UI_FLAG_FULLSCREEN
+        );
 
         Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
             try {
@@ -57,24 +64,29 @@ public class MainActivity extends Activity {
             }
         });
 
-        // BẮT CẢM ỨNG TRỰC TIẾP TRÊN GL SURFACE
+        // Bắt cảm ứng trực tiếp trên GL Surface để tọa độ khớp 100% với OpenGL
         glView.setOnTouchListener((v, event) -> {
             int action = event.getActionMasked();
             if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE ||
                 action == MotionEvent.ACTION_UP   || action == MotionEvent.ACTION_CANCEL) {
-                // getX và getY ở đây sẽ khớp 100% với tọa độ của GL Surface (eglQuerySurface)
                 nativeOnTouch(action, event.getX(), event.getY());
             }
             return true;
         });
 
         setContentView(glView);
-
         startHook();
     }
 
     @Override
-    protected void onResume() { super.onResume(); if (glView != null) glView.onResume(); }
+    protected void onResume() { 
+        super.onResume(); 
+        if (glView != null) glView.onResume(); 
+    }
+
     @Override
-    protected void onPause() { super.onPause(); if (glView != null) glView.onPause(); }
+    protected void onPause() { 
+        super.onPause(); 
+        if (glView != null) glView.onPause(); 
+    }
 }
