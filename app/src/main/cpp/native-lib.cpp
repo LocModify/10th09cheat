@@ -63,6 +63,11 @@ static int current_tab = 0;
 static bool is_hooked = false;
 static auto last_frame_time = std::chrono::high_resolution_clock::now();
 
+// MÀU XANH DƯƠNG TIÊU CHUẨN (KHÔNG NEON)
+const ImU32 COLOR_BLUE_ACTIVE = IM_COL32(60, 130, 220, 255); 
+const ImU32 COLOR_TAB_BG = IM_COL32(45, 50, 60, 255);        
+const ImU32 COLOR_TAB_HOVER = IM_COL32(60, 70, 85, 255);
+
 static void init_imgui() {
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -70,17 +75,19 @@ static void init_imgui() {
     io.IniFilename = nullptr;
 
     ImFontConfig font_config;
-    font_config.OversampleH = 1; 
-    font_config.OversampleV = 1;
+    font_config.OversampleH = 3; 
+    font_config.OversampleV = 3;
     font_config.PixelSnapH = true;
     font_config.FontDataOwnedByAtlas = false; 
 
     if (!g_font_data.empty()) {
-        io.Fonts->AddFontFromMemoryTTF(g_font_data.data(), g_font_data.size(), 32.0f, &font_config);
+        io.Fonts->AddFontFromMemoryTTF(g_font_data.data(), g_font_data.size(), 28.0f, &font_config);
     } else {
         io.Fonts->AddFontDefault();
     }
     
+    io.FontGlobalScale = 1.0f; 
+
     ImGuiStyle& style = ImGui::GetStyle();
     style.WindowRounding    = 8.0f;   
     style.ChildRounding     = 6.0f;   
@@ -95,19 +102,20 @@ static void init_imgui() {
     style.ItemSpacing       = ImVec2(8, 8); 
 
     ImVec4* colors = style.Colors;
-    colors[ImGuiCol_WindowBg]              = ImVec4(0.04f, 0.05f, 0.06f, 0.98f);
-    colors[ImGuiCol_ChildBg]               = ImVec4(0.06f, 0.07f, 0.09f, 1.00f);
+    // NỀN XÁM XANH (SÁNG HƠN, GIỐNG ẢNH 3)
+    colors[ImGuiCol_WindowBg]              = ImVec4(0.10f, 0.12f, 0.15f, 0.98f);
+    colors[ImGuiCol_ChildBg]               = ImVec4(0.14f, 0.16f, 0.20f, 1.00f);
     colors[ImGuiCol_Text]                  = ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
-    colors[ImGuiCol_Border]                = ImVec4(0.15f, 0.20f, 0.28f, 1.00f); 
+    colors[ImGuiCol_Border]                = ImVec4(0.20f, 0.25f, 0.35f, 1.00f); 
     
-    colors[ImGuiCol_FrameBg]               = ImVec4(0.10f, 0.13f, 0.18f, 1.00f);
-    colors[ImGuiCol_FrameBgHovered]        = ImVec4(0.15f, 0.20f, 0.28f, 1.00f);
-    colors[ImGuiCol_FrameBgActive]         = ImVec4(0.18f, 0.50f, 0.90f, 1.00f); 
+    colors[ImGuiCol_FrameBg]               = ImVec4(0.16f, 0.18f, 0.22f, 1.00f);
+    colors[ImGuiCol_FrameBgHovered]        = ImVec4(0.20f, 0.25f, 0.30f, 1.00f);
+    colors[ImGuiCol_FrameBgActive]         = ImVec4(0.25f, 0.50f, 0.85f, 1.00f); 
     colors[ImGuiCol_CheckMark]             = ImVec4(1.00f, 1.00f, 1.00f, 1.00f); 
     
-    colors[ImGuiCol_Button]                = ImVec4(0.12f, 0.15f, 0.20f, 1.00f);
-    colors[ImGuiCol_ButtonHovered]         = ImVec4(0.18f, 0.25f, 0.35f, 1.00f);
-    colors[ImGuiCol_ButtonActive]          = ImVec4(0.20f, 0.50f, 0.90f, 1.00f);
+    colors[ImGuiCol_Button]                = ImVec4(0.16f, 0.18f, 0.22f, 1.00f);
+    colors[ImGuiCol_ButtonHovered]         = ImVec4(0.20f, 0.25f, 0.30f, 1.00f);
+    colors[ImGuiCol_ButtonActive]          = ImVec4(0.25f, 0.50f, 0.85f, 1.00f);
     
     colors[ImGuiCol_TitleBg]               = ImVec4(0.15f, 0.25f, 0.40f, 1.00f);
     colors[ImGuiCol_TitleBgActive]         = ImVec4(0.18f, 0.30f, 0.50f, 1.00f);
@@ -143,11 +151,9 @@ static bool CustomCheckbox(const char* label, bool* v) {
 
     const ImRect check_bb(pos, ImVec2(pos.x + square_sz, pos.y + square_sz));
     
-    ImU32 neon_blue = ImGui::GetColorU32(ImVec4(0.0f, 0.7f, 1.0f, 1.0f));
     ImU32 bg_col;
-    
     if (*v) {
-        bg_col = neon_blue;
+        bg_col = COLOR_BLUE_ACTIVE;
     } else if (hovered && held) {
         bg_col = ImGui::GetColorU32(ImGuiCol_FrameBgActive);
     } else if (hovered) {
@@ -157,7 +163,7 @@ static bool CustomCheckbox(const char* label, bool* v) {
     }
 
     window->DrawList->AddRectFilled(check_bb.Min, check_bb.Max, bg_col, style.FrameRounding);
-    window->DrawList->AddRect(check_bb.Min, check_bb.Max, neon_blue, style.FrameRounding, 0, 1.5f);
+    window->DrawList->AddRect(check_bb.Min, check_bb.Max, COLOR_BLUE_ACTIVE, style.FrameRounding, 0, 1.5f);
 
     if (*v) {
         ImVec2 check_pos(check_bb.Min.x + square_sz * 0.2f, check_bb.Min.y + square_sz * 0.2f);
@@ -193,7 +199,7 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
             ImGui::NewFrame();
 
             if (menu_open) {
-                ImGui::SetNextWindowSize(ImVec2(580, 480), ImGuiCond_FirstUseEver);
+                ImGui::SetNextWindowSize(ImVec2(600, 480), ImGuiCond_FirstUseEver);
                 ImGui::SetNextWindowPos(ImVec2(50, 100), ImGuiCond_FirstUseEver);
                 
                 ImGui::Begin("##MainMenu", &menu_open, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar);
@@ -225,23 +231,43 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
 
                 ImGui::Dummy(ImVec2(0, 5));
 
-                // --- 2. BODY ---
+                // --- 2. BODY (CỘT TRÁI) ---
                 ImGui::SetCursorPosX(10);
-                ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.04f, 0.05f, 0.06f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.10f, 0.12f, 0.15f, 1.0f)); // Nền xám tối
                 ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.20f, 0.25f, 0.35f, 1.0f)); 
-                ImGui::BeginChild("LeftTabs", ImVec2(150, ImGui::GetContentRegionAvail().y - 10), true); 
+                
+                // Tăng width lên 170 cho rộng rãi
+                ImGui::BeginChild("LeftTabs", ImVec2(170, ImGui::GetContentRegionAvail().y - 10), true); 
                 {
-                    ImGui::Dummy(ImVec2(0, 5));
+                    ImGui::Dummy(ImVec2(0, 10));
                     ImGui::Indent(10);
                     
+                    // VẼ TAB THỦ CÔNG ĐỂ CĂN GIỮA CHỮ VÀ FIX LAG
                     auto TabButton = [](const char* label, int id, int& current) {
+                        ImGui::PushID(id);
+                        ImVec2 pos = ImGui::GetCursorScreenPos();
+                        ImVec2 size(150, 45); // Kích thước nút to hơn
+                        
+                        bool clicked = ImGui::InvisibleButton(label, size);
+                        if (clicked) current = id;
+                        
                         bool isActive = (current == id);
-                        ImGui::PushStyleColor(ImGuiCol_Button, isActive ? ImVec4(0.0f, 0.7f, 1.0f, 1.0f) : ImVec4(0.10f, 0.13f, 0.18f, 1.0f));
-                        ImGui::PushStyleColor(ImGuiCol_Text, isActive ? ImVec4(1,1,1,1) : ImVec4(0.7f,0.7f,0.7f,1));
-                        if (ImGui::Button(label, ImVec2(130, 40))) current = id; 
-                        ImGui::PopStyleColor(2);
-                        ImGui::Dummy(ImVec2(0, 2)); 
+                        bool hovered = ImGui::IsItemHovered();
+                        
+                        // Vẽ nền nút
+                        ImU32 bg_col = isActive ? COLOR_BLUE_ACTIVE : (hovered ? COLOR_TAB_HOVER : COLOR_TAB_BG);
+                        ImGui::GetWindowDrawList()->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), bg_col, 6.0f);
+                        
+                        // Vẽ chữ CĂN GIỮA HOÀN HẢO
+                        ImVec2 textSize = ImGui::CalcTextSize(label);
+                        ImVec2 textPos = ImVec2(pos.x + (size.x - textSize.x) * 0.5f, pos.y + (size.y - textSize.y) * 0.5f);
+                        ImU32 text_col = isActive ? IM_COL32(255, 255, 255, 255) : IM_COL32(200, 200, 200, 255);
+                        ImGui::GetWindowDrawList()->AddText(textPos, text_col, label);
+                        
+                        ImGui::PopID();
+                        ImGui::Dummy(ImVec2(0, 5)); // Khoảng cách
                     };
+                    
                     TabButton("ESP", 0, current_tab);
                     TabButton("Aim", 1, current_tab);
                     TabButton("Function", 2, current_tab);
@@ -253,7 +279,8 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
 
                 ImGui::SameLine();
 
-                ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.06f, 0.07f, 0.09f, 1.0f));
+                // --- 3. BODY (CỘT PHẢI) ---
+                ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.14f, 0.16f, 0.20f, 1.0f)); // Nền sáng hơn cột trái
                 ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.20f, 0.25f, 0.35f, 1.0f));
                 ImGui::BeginChild("RightContent", ImVec2(0, ImGui::GetContentRegionAvail().y - 10), true);
                 {
@@ -265,7 +292,7 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
                         CustomCheckbox("ESP Enabled", &esp_enabled);
                         
                         ImGui::Dummy(ImVec2(0, 2));
-                        ImGui::TextColored(ImVec4(0.0f, 0.7f, 1.0f, 1.0f), "Heroes");
+                        ImGui::TextColored(ImVec4(0.25f, 0.50f, 0.85f, 1.0f), "Heroes"); // Chữ xanh
                         
                         ImGui::PushStyleColor(ImGuiCol_Separator, ImVec4(0.20f, 0.25f, 0.35f, 1.0f));
                         ImGui::Separator();
@@ -311,7 +338,7 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
                 ImGui::EndChild();
                 ImGui::PopStyleColor(2);
                 
-                // --- 3. TAM GIÁC RESIZE GÓC DƯỚI PHẢI ---
+                // --- 4. TAM GIÁC RESIZE GÓC DƯỚI PHẢI ---
                 ImVec2 p_max(ImGui::GetWindowPos().x + ImGui::GetWindowSize().x, ImGui::GetWindowPos().y + ImGui::GetWindowSize().y);
                 ImGui::GetWindowDrawList()->AddTriangleFilled(
                     ImVec2(p_max.x - 15, p_max.y - 15),
