@@ -57,20 +57,28 @@ static void init_imgui() {
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
 
-    // Load font Roboto của hệ thống Android (nhìn giống ảnh mẫu)
     ImFontConfig font_config;
-    font_config.OversampleH = 3;
-    font_config.OversampleV = 1;
+    font_config.OversampleH = 2;
+    font_config.OversampleV = 2;
     font_config.PixelSnapH = true;
-    
-    // Thử load font Medium hoặc Regular của Android
-    ImFont* font = io.Fonts->AddFontFromFileTTF("/system/fonts/Roboto-Medium.ttf", 32.0f, &font_config);
+
+    // Sửa lại size 24.0f cho an toàn (32 quá to gây tràn atlas)
+    ImFont* font = io.Fonts->AddFontFromFileTTF("/system/fonts/Roboto-Regular.ttf", 24.0f, &font_config);
     if (font == nullptr) {
-        font = io.Fonts->AddFontFromFileTTF("/system/fonts/Roboto-Regular.ttf", 32.0f, &font_config);
+        font = io.Fonts->AddFontFromFileTTF("/system/fonts/Roboto-Medium.ttf", 24.0f, &font_config);
     }
     if (font == nullptr) {
-        io.Fonts->AddFontDefault(); // Fallback nếu máy không có Roboto
+        io.Fonts->AddFontDefault();
+        LOGI("Khong tim thay Roboto, dung font mac dinh");
+    } else {
+        LOGI("Load font Roboto thanh cong");
     }
+
+    // BẮT BUỘC PHẢI CÓ DÒNG NÀY ĐỂ BUILD FONT ATLAS TRƯỚC KHI VẼ
+    unsigned char* pixels;
+    int width, height;
+    io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+
     io.FontGlobalScale = 1.0f; 
 
     ImGuiStyle& style = ImGui::GetStyle();
@@ -78,34 +86,25 @@ static void init_imgui() {
     style.ChildRounding     = 6.0f;
     style.FrameRounding     = 4.0f;
     style.WindowBorderSize  = 0.0f;
-    style.FrameBorderSize   = 1.5f; // Viền xanh cho checkbox
+    style.FrameBorderSize   = 1.5f;
     style.WindowPadding     = ImVec2(0, 0);
     style.FramePadding      = ImVec2(8, 6);
     style.ItemSpacing       = ImVec2(10, 12);
 
     ImVec4* colors = style.Colors;
-    // Màu nền đen mờ
     colors[ImGuiCol_WindowBg]              = ImVec4(0.05f, 0.05f, 0.05f, 0.98f);
     colors[ImGuiCol_ChildBg]               = ImVec4(0.08f, 0.09f, 0.10f, 1.00f);
     colors[ImGuiCol_Text]                  = ImVec4(0.95f, 0.95f, 0.95f, 1.00f);
-    
-    // Màu viền và nền Checkbox (giống ảnh mẫu)
     colors[ImGuiCol_Border]                = ImVec4(0.22f, 0.51f, 0.88f, 0.80f); 
     colors[ImGuiCol_FrameBg]               = ImVec4(0.15f, 0.18f, 0.25f, 1.00f);
     colors[ImGuiCol_FrameBgHovered]        = ImVec4(0.20f, 0.25f, 0.35f, 1.00f);
     colors[ImGuiCol_FrameBgActive]         = ImVec4(0.25f, 0.30f, 0.40f, 1.00f);
     colors[ImGuiCol_CheckMark]             = ImVec4(0.22f, 0.51f, 0.88f, 1.00f);
-    
-    // Màu nút bấm
     colors[ImGuiCol_Button]                = ImVec4(0.18f, 0.20f, 0.25f, 1.00f);
     colors[ImGuiCol_ButtonHovered]         = ImVec4(0.22f, 0.25f, 0.30f, 1.00f);
     colors[ImGuiCol_ButtonActive]          = ImVec4(0.22f, 0.51f, 0.88f, 1.00f);
-    
-    // Màu thanh tiêu đề
     colors[ImGuiCol_TitleBg]               = ImVec4(0.12f, 0.18f, 0.30f, 1.00f);
     colors[ImGuiCol_TitleBgActive]         = ImVec4(0.15f, 0.22f, 0.35f, 1.00f);
-    
-    // Màu thanh cuộn
     colors[ImGuiCol_ScrollbarBg]           = ImVec4(0.02f, 0.02f, 0.02f, 0.00f);
     colors[ImGuiCol_ScrollbarGrab]         = ImVec4(0.31f, 0.31f, 0.31f, 1.00f);
     colors[ImGuiCol_ScrollbarGrabHovered]  = ImVec4(0.41f, 0.41f, 0.41f, 1.00f);
@@ -203,7 +202,7 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
                         ImGui::Checkbox("ESP Enabled", &esp_enabled);
                         
                         ImGui::Dummy(ImVec2(0, 5));
-                        ImGui::TextColored(ImVec4(0.22f, 0.51f, 0.88f, 1.0f), "Heroes"); // Màu xanh giống ảnh
+                        ImGui::TextColored(ImVec4(0.22f, 0.51f, 0.88f, 1.0f), "Heroes");
                         static bool enemy_heroes = false;
                         ImGui::Checkbox("Enemy Heroes", &enemy_heroes);
                         
