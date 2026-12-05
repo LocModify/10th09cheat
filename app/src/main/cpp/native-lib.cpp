@@ -161,9 +161,8 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
                 ImGui::SetNextWindowPos(ImVec2(50, 100), ImGuiCond_FirstUseEver);
                 
                 ImGui::Begin("##MainMenu", &menu_open, 
-                    ImGuiWindowFlags_NoTitleBar | 
-                    ImGuiWindowFlags_ResizeFromBottomRight | 
-                    ImGuiWindowFlags_NoScrollbar);
+                ImGuiWindowFlags_NoTitleBar | 
+                ImGuiWindowFlags_NoScrollbar);
 
                 // --- 1. CUSTOM TITLE BAR ---
                 ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.12f, 0.25f, 0.45f, 1.0f)); // Xanh navy
