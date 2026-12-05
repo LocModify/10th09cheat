@@ -69,62 +69,58 @@ static void init_imgui() {
     io.IniFilename = nullptr;
 
     ImFontConfig font_config;
-    font_config.OversampleH = 3;
+    font_config.OversampleH = 2; // Giảm oversample để nét hơn (tránh mờ)
     font_config.OversampleV = 2;
     font_config.PixelSnapH = true;
 
     if (!g_font_data.empty()) {
-        // Giảm size xuống 26.0f để vừa vặn không bị cắt chữ
-        io.Fonts->AddFontFromMemoryTTF(g_font_data.data(), g_font_data.size(), 26.0f, &font_config);
-        LOGI("Load font tu Assets thanh cong");
+        io.Fonts->AddFontFromMemoryTTF(g_font_data.data(), g_font_data.size(), 30.0f, &font_config);
     } else {
         io.Fonts->AddFontDefault();
-        LOGI("Loi font, dung font mac dinh");
     }
     
     io.FontGlobalScale = 1.0f; 
 
     ImGuiStyle& style = ImGui::GetStyle();
-    // Làm UI vuông vức 100% và tối hơn
-    style.WindowRounding    = 0.0f;
-    style.ChildRounding     = 0.0f;
-    style.FrameRounding     = 0.0f;
+    style.WindowRounding    = 0.0f; // Cửa sổ chính vuông vức
+    style.ChildRounding     = 0.0f; // Khung con vuông vức
+    style.FrameRounding     = 4.0f; // Nút bấm bo góc nhẹ
     style.PopupRounding     = 0.0f;
     style.ScrollbarRounding = 0.0f;
     style.GrabRounding      = 0.0f;
     
     style.WindowBorderSize  = 1.0f;
-    style.FrameBorderSize   = 1.0f; 
+    style.FrameBorderSize   = 1.0f; // Bật viền cho ô Checkbox
     style.WindowPadding     = ImVec2(0, 0);
     style.FramePadding      = ImVec2(8, 6);
-    style.ItemSpacing       = ImVec2(8, 10);
+    style.ItemSpacing       = ImVec2(8, 8);
 
     ImVec4* colors = style.Colors;
-    // Nền tối đen thẳm
-    colors[ImGuiCol_WindowBg]              = ImVec4(0.03f, 0.03f, 0.04f, 1.00f);
-    colors[ImGuiCol_ChildBg]               = ImVec4(0.05f, 0.05f, 0.06f, 1.00f);
-    colors[ImGuiCol_Text]                  = ImVec4(0.90f, 0.90f, 0.90f, 1.00f);
-    colors[ImGuiCol_Border]                = ImVec4(0.15f, 0.20f, 0.30f, 1.00f); 
+    // Màu nền tối đen huyền bí
+    colors[ImGuiCol_WindowBg]              = ImVec4(0.04f, 0.04f, 0.05f, 1.00f);
+    colors[ImGuiCol_ChildBg]               = ImVec4(0.06f, 0.06f, 0.07f, 1.00f);
+    colors[ImGuiCol_Text]                  = ImVec4(0.95f, 0.95f, 0.95f, 1.00f);
     
-    // Nền Checkbox và Combo
-    colors[ImGuiCol_FrameBg]               = ImVec4(0.10f, 0.12f, 0.15f, 1.00f);
-    colors[ImGuiCol_FrameBgHovered]        = ImVec4(0.15f, 0.18f, 0.25f, 1.00f);
-    colors[ImGuiCol_FrameBgActive]         = ImVec4(0.18f, 0.22f, 0.30f, 1.00f);
-    colors[ImGuiCol_CheckMark]             = ImVec4(0.20f, 0.50f, 0.90f, 1.00f);
+    // VIỀN CHECKBOX MÀU XANH LƠ
+    colors[ImGuiCol_Border]                = ImVec4(0.20f, 0.45f, 0.60f, 1.00f); 
+    colors[ImGuiCol_FrameBg]               = ImVec4(0.12f, 0.14f, 0.18f, 1.00f);
+    colors[ImGuiCol_FrameBgHovered]        = ImVec4(0.18f, 0.22f, 0.30f, 1.00f);
+    colors[ImGuiCol_FrameBgActive]         = ImVec4(0.20f, 0.25f, 0.35f, 1.00f);
     
-    // Nút bấm
-    colors[ImGuiCol_Button]                = ImVec4(0.10f, 0.12f, 0.15f, 1.00f);
-    colors[ImGuiCol_ButtonHovered]         = ImVec4(0.15f, 0.18f, 0.25f, 1.00f);
+    // DẤU TÍCH MÀU XANH DƯƠNG SÁNG
+    colors[ImGuiCol_CheckMark]             = ImVec4(0.22f, 0.55f, 0.95f, 1.00f);
+    
+    // Nút bấm & Tab
+    colors[ImGuiCol_Button]                = ImVec4(0.12f, 0.14f, 0.18f, 1.00f);
+    colors[ImGuiCol_ButtonHovered]         = ImVec4(0.18f, 0.22f, 0.30f, 1.00f);
     colors[ImGuiCol_ButtonActive]          = ImVec4(0.20f, 0.50f, 0.90f, 1.00f);
     
     // Thanh tiêu đề
-    colors[ImGuiCol_TitleBg]               = ImVec4(0.08f, 0.12f, 0.20f, 1.00f);
-    colors[ImGuiCol_TitleBgActive]         = ImVec4(0.10f, 0.15f, 0.25f, 1.00f);
+    colors[ImGuiCol_TitleBg]               = ImVec4(0.08f, 0.15f, 0.25f, 1.00f);
+    colors[ImGuiCol_TitleBgActive]         = ImVec4(0.10f, 0.18f, 0.30f, 1.00f);
     
-    // Thanh cuộn
-    colors[ImGuiCol_ScrollbarBg]           = ImVec4(0.02f, 0.02f, 0.02f, 0.00f);
-    colors[ImGuiCol_ScrollbarGrab]         = ImVec4(0.25f, 0.25f, 0.25f, 1.00f);
-    colors[ImGuiCol_ScrollbarGrabHovered]  = ImVec4(0.35f, 0.35f, 0.35f, 1.00f);
+    // Đường kẻ (Separator)
+    colors[ImGuiCol_Separator]             = ImVec4(0.20f, 0.25f, 0.35f, 0.50f);
 
     ImGui_ImplOpenGL3_Init("#version 300 es");
     imgui_ready = true;
@@ -155,14 +151,13 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
             ImGui::NewFrame();
 
             if (menu_open) {
-                // Tăng kích thước cửa sổ để không bị cắt chữ
-                ImGui::SetNextWindowSize(ImVec2(600, 520), ImGuiCond_FirstUseEver);
+                ImGui::SetNextWindowSize(ImVec2(560, 500), ImGuiCond_FirstUseEver);
                 ImGui::SetNextWindowPos(ImVec2(50, 100), ImGuiCond_FirstUseEver);
                 
                 ImGui::Begin("##MainMenu", &menu_open, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize);
 
                 // --- CUSTOM TITLE BAR ---
-                ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.10f, 0.15f, 0.25f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.10f, 0.18f, 0.30f, 1.0f));
                 ImGui::BeginChild("TitleBar", ImVec2(0, 35), false, ImGuiWindowFlags_NoScrollbar);
                 {
                     const char* title = (current_tab == 0) ? "ESP" : (current_tab == 1) ? "Aim" : (current_tab == 2) ? "Function" : "Item";
@@ -192,9 +187,10 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
                         bool isActive = (current == id);
                         ImGui::PushStyleColor(ImGuiCol_Button, isActive ? ImVec4(0.20f, 0.50f, 0.90f, 1.0f) : ImVec4(0.12f, 0.14f, 0.18f, 1.0f));
                         ImGui::PushStyleColor(ImGuiCol_Text, isActive ? ImVec4(1,1,1,1) : ImVec4(0.7f,0.7f,0.7f,1));
-                        if (ImGui::Button(label, ImVec2(115, 40))) current = id;
+                        // Thu hẹp khoảng cách tab
+                        if (ImGui::Button(label, ImVec2(115, 38))) current = id;
                         ImGui::PopStyleColor(2);
-                        ImGui::Dummy(ImVec2(0, 8));
+                        ImGui::Dummy(ImVec2(0, 4)); // Giảm khoảng cách giữa các tab
                     };
                     TabButton("ESP", 0, current_tab);
                     TabButton("Aim", 1, current_tab);
@@ -205,6 +201,11 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
                 ImGui::EndChild();
                 ImGui::PopStyleColor();
 
+                // ĐƯỜNG KẺ DỌC NGĂN CÁCH
+                ImGui::SameLine();
+                ImGui::PushStyleColor(ImGuiCol_Separator, ImVec4(0.15f, 0.18f, 0.25f, 1.0f));
+                ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
+                ImGui::PopStyleColor();
                 ImGui::SameLine();
 
                 // Cột phải: Nội dung
@@ -220,6 +221,11 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
                         
                         ImGui::Dummy(ImVec2(0, 5));
                         ImGui::TextColored(ImVec4(0.20f, 0.50f, 0.90f, 1.0f), "Heroes");
+                        // ĐƯỜNG KẺ NGANG DƯỚI CHỮ HEROES
+                        ImGui::PushStyleColor(ImGuiCol_Separator, ImVec4(0.15f, 0.18f, 0.25f, 1.0f));
+                        ImGui::Separator();
+                        ImGui::PopStyleColor();
+                        
                         static bool enemy_heroes = false;
                         ImGui::Checkbox("Enemy Heroes", &enemy_heroes);
                         
@@ -242,13 +248,12 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
 
                         ImGui::Dummy(ImVec2(0, 15));
                         
-                        // Fix lỗi đè chữ ở dòng cuối
+                        // DÒNG CUỐI: Combo Box + Text
                         static int combo_idx = 0;
                         ImGui::SetNextItemWidth(160);
                         ImGui::Combo("##combo", &combo_idx, "Always\0Enemy\0Local\0");
                         ImGui::SameLine();
-                        static bool skill_cd_dropdown = true;
-                        ImGui::Checkbox("Skill CD", &skill_cd_dropdown);
+                        ImGui::Text("Skill CD"); // Đã bỏ Checkbox, chỉ để Text
 
                     } else if (current_tab == 1) {
                         static bool aim_enabled = false;
