@@ -99,6 +99,7 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
         if (width > 0 && height > 0) {
             ImGuiIO& io = ImGui::GetIO();
             io.DisplaySize = ImVec2((float)width, (float)height);
+            io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f); // Fix lệch cảm ứng
 
             auto current_time = std::chrono::high_resolution_clock::now();
             io.DeltaTime = std::chrono::duration<float>(current_time - last_frame_time).count();
