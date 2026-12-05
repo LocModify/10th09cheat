@@ -3,11 +3,11 @@ plugins {
 }
 
 android {
-    namespace 'com.terraria.mod'
+    namespace 'com.andreo.terraria' // Sửa cho khớp với Java
     compileSdk 34
 
     defaultConfig {
-        applicationId "com.terraria.mod"
+        applicationId "com.andreo.terraria" // Sửa cho khớp với Java
         minSdk 26
         targetSdk 34
         versionCode 1
