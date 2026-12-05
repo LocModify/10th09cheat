@@ -1,7 +1,6 @@
 cmake_minimum_required(VERSION 3.22.1)
 project("terraria_imgui")
 
-# Dùng Prefab để tìm ShadowHook (tự động tải qua Gradle)
 find_package(shadowhook REQUIRED CONFIG)
 
 add_library(${PROJECT_NAME} SHARED
@@ -29,4 +28,4 @@ target_link_libraries(${PROJECT_NAME}
     ${gles-lib}
     ${egl-lib}
     ${dl-lib}
-    shadowhook::shadowhook)  # 👈 Dùng chuẩn Prefab target
+    shadowhook::shadowhook)
