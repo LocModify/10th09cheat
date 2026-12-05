@@ -58,10 +58,9 @@ static void init_imgui() {
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
     
-    // Font mặc định (có thể thay bằng font custom sau nếu cần tiếng Việt)
-    ImFontConfig font_cfg;
-    font_cfg.SizePixels = 22.0f; // Tăng size chữ cho dễ nhìn trên mobile
-    io.Fonts->AddFontDefault(&font_cfg);
+    // Dùng font mặc định, phóng to bằng FontGlobalScale để tránh crash
+    io.Fonts->AddFontDefault();
+    io.FontGlobalScale = 1.5f; 
 
     ImGuiStyle& style = ImGui::GetStyle();
     style.WindowRounding    = 6.0f;
@@ -73,7 +72,6 @@ static void init_imgui() {
     style.ItemSpacing       = ImVec2(8, 8);
 
     ImVec4* colors = style.Colors;
-    // Màu nền tối giống ảnh
     colors[ImGuiCol_WindowBg]              = ImVec4(0.06f, 0.07f, 0.09f, 0.95f);
     colors[ImGuiCol_ChildBg]               = ImVec4(0.10f, 0.12f, 0.16f, 1.00f);
     colors[ImGuiCol_Text]                  = ImVec4(0.95f, 0.96f, 0.98f, 1.00f);
@@ -87,6 +85,8 @@ static void init_imgui() {
     colors[ImGuiCol_Header]                = ImVec4(0.20f, 0.25f, 0.35f, 1.00f);
     colors[ImGuiCol_HeaderHovered]         = ImVec4(0.25f, 0.30f, 0.40f, 1.00f);
     colors[ImGuiCol_HeaderActive]          = ImVec4(0.30f, 0.65f, 1.00f, 1.00f);
+    colors[ImGuiCol_TitleBg]               = ImVec4(0.12f, 0.15f, 0.22f, 1.00f);
+    colors[ImGuiCol_TitleBgActive]         = ImVec4(0.15f, 0.20f, 0.30f, 1.00f);
 
     ImGui_ImplOpenGL3_Init("#version 300 es");
     imgui_ready = true;
@@ -106,10 +106,11 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
             ImGuiIO& io = ImGui::GetIO();
             io.DisplaySize = ImVec2((float)width, (float)height);
 
-            // TÍNH DELTA TIME ĐỂ FIX LỖI BẤM KHÔNG ĂN
+            // Fix DeltaTime
             auto current_time = std::chrono::high_resolution_clock::now();
             io.DeltaTime = std::chrono::duration<float>(current_time - last_frame_time).count();
             last_frame_time = current_time;
+            if (io.DeltaTime <= 0.0f || io.DeltaTime > 0.1f) io.DeltaTime = 1.0f / 60.0f;
 
             glViewport(0, 0, width, height);
 
@@ -117,37 +118,25 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
             ImGui::NewFrame();
 
             if (menu_open) {
-                // Cửa sổ chính (không có thanh tiêu đề mặc định để custom)
-                ImGui::SetNextWindowSize(ImVec2(500, 380), ImGuiCond_FirstUseEver);
+                // Dùng thanh tiêu đề mặc định cho an toàn, tránh crash
+                ImGui::SetNextWindowSize(ImVec2(450, 380), ImGuiCond_FirstUseEver);
                 ImGui::SetNextWindowPos(ImVec2(50, 100), ImGuiCond_FirstUseEver);
                 
-                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(4, 4));
-                ImGui::Begin("##MainMenu", &menu_open, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar);
-                ImGui::PopStyleVar();
+                ImGui::Begin("Terraria Mod Menu", &menu_open, ImGuiWindowFlags_NoCollapse);
 
-                // Thanh tiêu đề custom
-                ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.12f, 0.15f, 0.22f, 1.0f));
-                ImGui::BeginChild("Header", ImVec2(0, 30), false, ImGuiWindowFlags_NoScrollbar);
-                ImGui::SetCursorPosX(10);
-                ImGui::SetCursorPosY(5);
-                ImGui::Text("ESP"); // Đổi tên theo Tab nếu muốn
-                ImGui::SameLine(ImGui::GetWindowWidth() - 35);
-                if (ImGui::Button("X", ImVec2(25, 20))) menu_open = false;
-                ImGui::EndChild();
-                ImGui::PopStyleColor();
-
-                // Phần thân (2 cột)
-                ImGui::BeginChild("LeftTabs", ImVec2(110, 0), true);
+                // Cột trái (Tabs)
+                ImGui::BeginChild("LeftTabs", ImVec2(100, 0), true);
                 {
-                    if (ImGui::Button("ESP", ImVec2(-1, 45))) current_tab = 0;
-                    if (ImGui::Button("Aim", ImVec2(-1, 45))) current_tab = 1;
-                    if (ImGui::Button("Function", ImVec2(-1, 45))) current_tab = 2;
-                    if (ImGui::Button("Item", ImVec2(-1, 45))) current_tab = 3;
+                    if (ImGui::Button("ESP", ImVec2(-1, 40))) current_tab = 0;
+                    if (ImGui::Button("Aim", ImVec2(-1, 40))) current_tab = 1;
+                    if (ImGui::Button("Function", ImVec2(-1, 40))) current_tab = 2;
+                    if (ImGui::Button("Item", ImVec2(-1, 40))) current_tab = 3;
                 }
                 ImGui::EndChild();
 
                 ImGui::SameLine();
 
+                // Cột phải (Nội dung)
                 ImGui::BeginChild("RightContent", ImVec2(0, 0), true);
                 {
                     if (current_tab == 0) {
@@ -163,20 +152,21 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
                         static bool enemy_heroes = false;
                         ImGui::Checkbox("Enemy Heroes", &enemy_heroes);
                         
+                        // Chia 2 cột bằng SameLine
                         static bool box = false, icon = false;
-                        ImGui::Checkbox("Box", &box); ImGui::SameLine(150);
+                        ImGui::Checkbox("Box", &box); ImGui::SameLine(130);
                         ImGui::Checkbox("Icon", &icon);
                         
                         static bool hp_arc = false, hp_text = false;
-                        ImGui::Checkbox("HP Arc", &hp_arc); ImGui::SameLine(150);
+                        ImGui::Checkbox("HP Arc", &hp_arc); ImGui::SameLine(130);
                         ImGui::Checkbox("HP Text", &hp_text);
                         
                         static bool names = false, distance = false;
-                        ImGui::Checkbox("Names", &names); ImGui::SameLine(150);
+                        ImGui::Checkbox("Names", &names); ImGui::SameLine(130);
                         ImGui::Checkbox("Distance", &distance);
                         
                         static bool skill_cd = false, ult_hud = false;
-                        ImGui::Checkbox("Skill CD", &skill_cd); ImGui::SameLine(150);
+                        ImGui::Checkbox("Skill CD", &skill_cd); ImGui::SameLine(130);
                         ImGui::Checkbox("Ult HUD", &ult_hud);
 
                     } else if (current_tab == 1) {
