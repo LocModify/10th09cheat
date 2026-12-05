@@ -8,6 +8,11 @@ FetchContent_Declare(
     GIT_REPOSITORY https://github.com/bytedance/android-inline-hook.git
     GIT_TAG main
 )
+
+# Ép ShadowHook build dưới dạng static lib để dễ nhúng
+set(SHADOWHOOK_BUILD_STATIC ON CACHE BOOL "" FORCE)
+set(SHADOWHOOK_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+
 FetchContent_MakeAvailable(shadowhook)
 
 add_library(${PROJECT_NAME} SHARED
@@ -22,7 +27,6 @@ add_library(${PROJECT_NAME} SHARED
 target_include_directories(${PROJECT_NAME} PRIVATE
     ${CMAKE_SOURCE_DIR}/imgui
     ${CMAKE_SOURCE_DIR}/imgui/backends
-    # 👇 Sửa lại đường dẫn include chính xác của ShadowHook
     ${shadowhook_SOURCE_DIR}/shadowhook/src/main/cpp/include)
 
 find_library(log-lib log)
@@ -37,4 +41,4 @@ target_link_libraries(${PROJECT_NAME}
     ${gles-lib}
     ${egl-lib}
     ${dl-lib}
-    shadowhook)
+    shadowhook_static)  # 👈 Đổi từ "shadowhook" thành "shadowhook_static"
