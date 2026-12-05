@@ -10,6 +10,7 @@
 #include <cstring>
 #include <cstdio>
 #include <chrono>
+#include <vector>
 
 #include "imgui.h"
 #include "backends/imgui_impl_opengl3.h"
@@ -19,6 +20,8 @@
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "TerrariaMod", __VA_ARGS__)
 
 static char g_crash_path[256] = {0};
+static std::vector<unsigned char> g_font_data;
+
 void native_crash_handler(int sig) {
     int fd = open(g_crash_path, O_WRONLY | O_CREAT | O_APPEND, 0666);
     if (fd != -1) {
@@ -43,6 +46,14 @@ Java_com_terraria_mod_MainActivity_initNativeCrashHandler(JNIEnv* env, jobject, 
     signal(SIGFPE, native_crash_handler);
 }
 
+extern "C" JNIEXPORT void JNICALL
+Java_com_terraria_mod_MainActivity_loadFontFromAssets(JNIEnv* env, jobject, jbyteArray fontData) {
+    jsize length = env->GetArrayLength(fontData);
+    jbyte* bytes = env->GetByteArrayElements(fontData, nullptr);
+    g_font_data.assign((unsigned char*)bytes, (unsigned char*)bytes + length);
+    env->ReleaseByteArrayElements(fontData, bytes, JNI_ABORT);
+}
+
 EGLBoolean (*orig_eglSwapBuffers)(EGLDisplay, EGLSurface) = nullptr;
 
 static bool imgui_ready = false;
@@ -58,27 +69,19 @@ static void init_imgui() {
     io.IniFilename = nullptr;
 
     ImFontConfig font_config;
-    font_config.OversampleH = 2;
+    font_config.OversampleH = 3;
     font_config.OversampleV = 2;
     font_config.PixelSnapH = true;
 
-    // Sửa lại size 24.0f cho an toàn (32 quá to gây tràn atlas)
-    ImFont* font = io.Fonts->AddFontFromFileTTF("/system/fonts/Roboto-Regular.ttf", 24.0f, &font_config);
-    if (font == nullptr) {
-        font = io.Fonts->AddFontFromFileTTF("/system/fonts/Roboto-Medium.ttf", 24.0f, &font_config);
-    }
-    if (font == nullptr) {
-        io.Fonts->AddFontDefault();
-        LOGI("Khong tim thay Roboto, dung font mac dinh");
+    // Load font từ Assets
+    if (!g_font_data.empty()) {
+        io.Fonts->AddFontFromMemoryTTF(g_font_data.data(), g_font_data.size(), 28.0f, &font_config);
+        LOGI("Load font tu Assets thanh cong");
     } else {
-        LOGI("Load font Roboto thanh cong");
+        io.Fonts->AddFontDefault();
+        LOGI("Loi font, dung font mac dinh");
     }
-
-    // BẮT BUỘC PHẢI CÓ DÒNG NÀY ĐỂ BUILD FONT ATLAS TRƯỚC KHI VẼ
-    unsigned char* pixels;
-    int width, height;
-    io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
-
+    
     io.FontGlobalScale = 1.0f; 
 
     ImGuiStyle& style = ImGui::GetStyle();
