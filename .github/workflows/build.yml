@@ -2,7 +2,7 @@ name: Build Native Library
 
 on:
   push:
-    branches: [ "main", "master" ]
+    branches: [ main ]
   workflow_dispatch:
 
 jobs:
@@ -19,19 +19,14 @@ jobs:
         java-version: '17'
         distribution: 'temurin'
 
-    - name: Setup Android NDK
-      uses: nttld/setup-ndk@v1
-      with:
-        ndk-version: r26d
-
     - name: Setup Gradle
       uses: gradle/actions/setup-gradle@v3
 
     - name: Build with Gradle
-      run: gradle assembleDebug --no-daemon
+      run: ./gradlew assembleDebug --no-daemon
 
-    - name: Upload .so artifact
+    - name: Upload APK
       uses: actions/upload-artifact@v4
       with:
-        name: native-lib-so
-        path: app/build/intermediates/cxx/Debug/**/obj/arm64-v8a/*.so
+        name: app-debug
+        path: app/build/outputs/apk/debug/app-debug.apk
