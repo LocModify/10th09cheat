@@ -37,7 +37,7 @@ void native_crash_handler(int sig) {
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_terraria_mod_MainActivity_initNativeCrashHandler(JNIEnv* env, jobject, jstring path) {
+Java_com_andreo_terraria_MainActivity_initNativeCrashHandler(JNIEnv* env, jobject, jstring path) {
     const char* c_path = env->GetStringUTFChars(path, 0);
     strncpy(g_crash_path, c_path, sizeof(g_crash_path) - 1);
     env->ReleaseStringUTFChars(path, c_path);
@@ -47,7 +47,7 @@ Java_com_terraria_mod_MainActivity_initNativeCrashHandler(JNIEnv* env, jobject, 
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_terraria_mod_MainActivity_loadFontFromAssets(JNIEnv* env, jobject, jbyteArray fontData) {
+Java_com_andreo_terraria_MainActivity_loadFontFromAssets(JNIEnv* env, jobject, jbyteArray fontData) {
     jsize length = env->GetArrayLength(fontData);
     jbyte* bytes = env->GetByteArrayElements(fontData, nullptr);
     g_font_data.assign((unsigned char*)bytes, (unsigned char*)bytes + length);
@@ -69,7 +69,7 @@ static void init_imgui() {
     io.IniFilename = nullptr;
 
     ImFontConfig font_config;
-    font_config.OversampleH = 2; // Giảm oversample để nét hơn (tránh mờ)
+    font_config.OversampleH = 2;
     font_config.OversampleV = 2;
     font_config.PixelSnapH = true;
 
@@ -82,46 +82,34 @@ static void init_imgui() {
     io.FontGlobalScale = 1.0f; 
 
     ImGuiStyle& style = ImGui::GetStyle();
-    style.WindowRounding    = 0.0f; // Cửa sổ chính vuông vức
-    style.ChildRounding     = 0.0f; // Khung con vuông vức
-    style.FrameRounding     = 4.0f; // Nút bấm bo góc nhẹ
+    style.WindowRounding    = 0.0f; 
+    style.ChildRounding     = 0.0f; 
+    style.FrameRounding     = 4.0f; 
     style.PopupRounding     = 0.0f;
     style.ScrollbarRounding = 0.0f;
     style.GrabRounding      = 0.0f;
     
     style.WindowBorderSize  = 1.0f;
-    style.FrameBorderSize   = 1.0f; // Bật viền cho ô Checkbox
+    style.FrameBorderSize   = 1.0f; 
     style.WindowPadding     = ImVec2(0, 0);
     style.FramePadding      = ImVec2(8, 6);
     style.ItemSpacing       = ImVec2(8, 8);
 
     ImVec4* colors = style.Colors;
-    // Màu nền tối đen huyền bí
     colors[ImGuiCol_WindowBg]              = ImVec4(0.04f, 0.04f, 0.05f, 1.00f);
     colors[ImGuiCol_ChildBg]               = ImVec4(0.06f, 0.06f, 0.07f, 1.00f);
     colors[ImGuiCol_Text]                  = ImVec4(0.95f, 0.95f, 0.95f, 1.00f);
-    
-    // VIỀN CHECKBOX MÀU XANH LƠ
     colors[ImGuiCol_Border]                = ImVec4(0.20f, 0.45f, 0.60f, 1.00f); 
     colors[ImGuiCol_FrameBg]               = ImVec4(0.12f, 0.14f, 0.18f, 1.00f);
     colors[ImGuiCol_FrameBgHovered]        = ImVec4(0.18f, 0.22f, 0.30f, 1.00f);
     colors[ImGuiCol_FrameBgActive]         = ImVec4(0.20f, 0.25f, 0.35f, 1.00f);
-    
-    // DẤU TÍCH MÀU XANH DƯƠNG SÁNG
     colors[ImGuiCol_CheckMark]             = ImVec4(0.22f, 0.55f, 0.95f, 1.00f);
-    
-    // Nút bấm & Tab
     colors[ImGuiCol_Button]                = ImVec4(0.12f, 0.14f, 0.18f, 1.00f);
     colors[ImGuiCol_ButtonHovered]         = ImVec4(0.18f, 0.22f, 0.30f, 1.00f);
     colors[ImGuiCol_ButtonActive]          = ImVec4(0.20f, 0.50f, 0.90f, 1.00f);
-    
-    // Thanh tiêu đề
     colors[ImGuiCol_TitleBg]               = ImVec4(0.08f, 0.15f, 0.25f, 1.00f);
     colors[ImGuiCol_TitleBgActive]         = ImVec4(0.10f, 0.18f, 0.30f, 1.00f);
     
-    // Đường kẻ (Separator)
-    colors[ImGuiCol_Separator]             = ImVec4(0.20f, 0.25f, 0.35f, 0.50f);
-
     ImGui_ImplOpenGL3_Init("#version 300 es");
     imgui_ready = true;
     LOGI("=== IMGUI READY ===");
@@ -187,10 +175,9 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
                         bool isActive = (current == id);
                         ImGui::PushStyleColor(ImGuiCol_Button, isActive ? ImVec4(0.20f, 0.50f, 0.90f, 1.0f) : ImVec4(0.12f, 0.14f, 0.18f, 1.0f));
                         ImGui::PushStyleColor(ImGuiCol_Text, isActive ? ImVec4(1,1,1,1) : ImVec4(0.7f,0.7f,0.7f,1));
-                        // Thu hẹp khoảng cách tab
                         if (ImGui::Button(label, ImVec2(115, 38))) current = id;
                         ImGui::PopStyleColor(2);
-                        ImGui::Dummy(ImVec2(0, 4)); // Giảm khoảng cách giữa các tab
+                        ImGui::Dummy(ImVec2(0, 4));
                     };
                     TabButton("ESP", 0, current_tab);
                     TabButton("Aim", 1, current_tab);
@@ -201,11 +188,15 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
                 ImGui::EndChild();
                 ImGui::PopStyleColor();
 
-                // ĐƯỜNG KẺ DỌC NGĂN CÁCH
+                // VẼ ĐƯỜNG KẺ DỌC BẰNG DRAW LIST (Fix lỗi SeparatorEx)
                 ImGui::SameLine();
-                ImGui::PushStyleColor(ImGuiCol_Separator, ImVec4(0.15f, 0.18f, 0.25f, 1.0f));
-                ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
-                ImGui::PopStyleColor();
+                ImVec2 p = ImGui::GetCursorScreenPos();
+                ImGui::GetWindowDrawList()->AddLine(
+                    ImVec2(p.x, p.y), 
+                    ImVec2(p.x, p.y + ImGui::GetContentRegionAvail().y), 
+                    IM_COL32(40, 50, 70, 255), 1.5f
+                );
+                ImGui::Dummy(ImVec2(1, 0)); // Nhích con trỏ sang phải 1px
                 ImGui::SameLine();
 
                 // Cột phải: Nội dung
@@ -221,7 +212,7 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
                         
                         ImGui::Dummy(ImVec2(0, 5));
                         ImGui::TextColored(ImVec4(0.20f, 0.50f, 0.90f, 1.0f), "Heroes");
-                        // ĐƯỜNG KẺ NGANG DƯỚI CHỮ HEROES
+                        
                         ImGui::PushStyleColor(ImGuiCol_Separator, ImVec4(0.15f, 0.18f, 0.25f, 1.0f));
                         ImGui::Separator();
                         ImGui::PopStyleColor();
@@ -248,12 +239,11 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
 
                         ImGui::Dummy(ImVec2(0, 15));
                         
-                        // DÒNG CUỐI: Combo Box + Text
                         static int combo_idx = 0;
                         ImGui::SetNextItemWidth(160);
                         ImGui::Combo("##combo", &combo_idx, "Always\0Enemy\0Local\0");
                         ImGui::SameLine();
-                        ImGui::Text("Skill CD"); // Đã bỏ Checkbox, chỉ để Text
+                        ImGui::Text("Skill CD");
 
                     } else if (current_tab == 1) {
                         static bool aim_enabled = false;
@@ -277,7 +267,7 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_terraria_mod_MainActivity_startHook(JNIEnv*, jobject) {
+Java_com_andreo_terraria_MainActivity_startHook(JNIEnv*, jobject) {
     if (is_hooked) return;
     LOGI("=== BAT DAU KHOI TAO SHADOWHOOK ===");
     
@@ -294,7 +284,7 @@ Java_com_terraria_mod_MainActivity_startHook(JNIEnv*, jobject) {
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_terraria_mod_MainActivity_nativeOnTouch(JNIEnv*, jobject, jint action, jfloat x, jfloat y) {
+Java_com_andreo_terraria_MainActivity_nativeOnTouch(JNIEnv*, jobject, jint action, jfloat x, jfloat y) {
     if (!imgui_ready) return;
     ImGuiIO& io = ImGui::GetIO();
     io.AddMousePosEvent(x, y);
