@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22.1)
 project("terraria_imgui")
 
-# Kéo ShadowHook từ source, tránh lỗi compileSdk 37 của bản Maven
+# Kéo ShadowHook từ source
 include(FetchContent)
 FetchContent_Declare(
     shadowhook
@@ -22,7 +22,8 @@ add_library(${PROJECT_NAME} SHARED
 target_include_directories(${PROJECT_NAME} PRIVATE
     ${CMAKE_SOURCE_DIR}/imgui
     ${CMAKE_SOURCE_DIR}/imgui/backends
-    ${shadowhook_SOURCE_DIR}/include)
+    # 👇 Sửa lại đường dẫn include chính xác của ShadowHook
+    ${shadowhook_SOURCE_DIR}/shadowhook/src/main/cpp/include)
 
 find_library(log-lib log)
 find_library(android-lib android)
