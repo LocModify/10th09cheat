@@ -11,14 +11,12 @@
 #include <cstdio>
 
 #include "imgui.h"
-#include "backends/imgui_impl_opengl3.h"
-#include "backends/imgui_impl_android.h"
+#include "backends/imgui_impl_opengl3.h" // Chỉ dùng OpenGL3, bỏ Android
 #include <shadowhook.h>
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "TerrariaMod", __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "TerrariaMod", __VA_ARGS__)
 
-// --- CRASH HANDLER CHO NATIVE ---
 static char g_crash_path[256] = {0};
 void native_crash_handler(int sig) {
     int fd = open(g_crash_path, O_WRONLY | O_CREAT | O_APPEND, 0666);
@@ -44,7 +42,6 @@ Java_com_terraria_mod_MainActivity_initNativeCrashHandler(JNIEnv* env, jobject, 
     signal(SIGABRT, native_crash_handler);
     signal(SIGFPE, native_crash_handler);
 }
-// --------------------------------
 
 EGLBoolean (*orig_eglSwapBuffers)(EGLDisplay, EGLSurface) = nullptr;
 EGLBoolean (*orig_eglSwapBuffersWithDamageKHR)(EGLDisplay, EGLSurface, EGLint*, EGLint) = nullptr;
@@ -59,31 +56,24 @@ static float g_touch_x = 0.0f, g_touch_y = 0.0f;
 static bool  g_touch_down = false;
 static bool  g_touch_up_event = false;
 
-static void apply_custom_style() {
+static void init_imgui() {
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.Fonts->AddFontDefault();
+
     ImGuiStyle& style = ImGui::GetStyle();
     style.WindowRounding    = 4.0f;
     style.FrameRounding     = 2.0f;
     style.WindowBorderSize  = 1.0f;
     style.WindowPadding     = ImVec2(8, 8);
-
     ImVec4* colors = style.Colors;
     colors[ImGuiCol_WindowBg]              = ImVec4(0.08f, 0.10f, 0.14f, 0.95f);
     colors[ImGuiCol_Text]                  = ImVec4(0.95f, 0.96f, 0.98f, 1.00f);
     colors[ImGuiCol_CheckMark]             = ImVec4(0.30f, 0.65f, 1.00f, 1.00f);
-}
-
-static void init_imgui(EGLDisplay dpy, EGLSurface surf) {
-    IMGUI_CHECKVERSION();
-    ImGui::CreateContext();
-    ImGuiIO& io = ImGui::GetIO();
-    io.IniFilename = nullptr;
-    
-    io.Fonts->AddFontDefault();
-    apply_custom_style();
 
     ImGui_ImplOpenGL3_Init("#version 300 es");
-    ImGui_ImplAndroid_Init(nullptr);
-    
     imgui_ready = true;
     LOGI("=== IMGUI READY ===");
 }
@@ -101,7 +91,6 @@ static void render_menu() {
     pthread_mutex_unlock(&g_input_mutex);
 
     ImGui_ImplOpenGL3_NewFrame();
-    ImGui_ImplAndroid_NewFrame();
     ImGui::NewFrame();
 
     if (menu_open) {
@@ -109,24 +98,20 @@ static void render_menu() {
         ImGui::Begin("Terraria Mod Menu", &menu_open, ImGuiWindowFlags_NoCollapse);
         
         ImGui::BeginChild("Tabs", ImVec2(100, 0), true);
-        {
-            if (ImGui::Button("ESP", ImVec2(-1, 40))) current_tab = 0;
-            if (ImGui::Button("Aim", ImVec2(-1, 40))) current_tab = 1;
-        }
+        if (ImGui::Button("ESP", ImVec2(-1, 40))) current_tab = 0;
+        if (ImGui::Button("Aim", ImVec2(-1, 40))) current_tab = 1;
         ImGui::EndChild();
         
         ImGui::SameLine();
         
         ImGui::BeginChild("Content", ImVec2(0, 0), true);
-        {
-            if (current_tab == 0) {
-                ImGui::Text("ESP Settings");
-                ImGui::Separator();
-                static bool esp_enabled = false;
-                ImGui::Checkbox("ESP Enabled", &esp_enabled);
-            } else {
-                ImGui::Text("Coming soon...");
-            }
+        if (current_tab == 0) {
+            ImGui::Text("ESP Settings");
+            ImGui::Separator();
+            static bool esp_enabled = false;
+            ImGui::Checkbox("ESP Enabled", &esp_enabled);
+        } else {
+            ImGui::Text("Coming soon...");
         }
         ImGui::EndChild();
         ImGui::End();
@@ -139,7 +124,7 @@ static void render_menu() {
 static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
     if (!orig_eglSwapBuffers) return EGL_FALSE;
 
-    if (!imgui_ready) init_imgui(dpy, surf);
+    if (!imgui_ready) init_imgui();
     
     if (imgui_ready && surf != EGL_NO_SURFACE) {
         EGLint width = 0, height = 0;
@@ -158,7 +143,7 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
 static EGLBoolean hook_eglSwapBuffersWithDamageKHR(EGLDisplay dpy, EGLSurface surf, EGLint* rects, EGLint n_rects) {
     if (!orig_eglSwapBuffersWithDamageKHR) return EGL_FALSE;
 
-    if (!imgui_ready) init_imgui(dpy, surf);
+    if (!imgui_ready) init_imgui();
     
     if (imgui_ready && surf != EGL_NO_SURFACE) {
         EGLint width = 0, height = 0;
@@ -177,7 +162,6 @@ static EGLBoolean hook_eglSwapBuffersWithDamageKHR(EGLDisplay dpy, EGLSurface su
 extern "C" JNIEXPORT void JNICALL
 Java_com_terraria_mod_MainActivity_startHook(JNIEnv*, jobject) {
     if (is_hooked) return;
-    
     LOGI("=== BAT DAU KHOI TAO SHADOWHOOK ===");
     
     int init_res = shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
