@@ -1,4 +1,4 @@
-package com.terraria.mod;
+package com.andreo.terraria;
 
 import android.app.Activity;
 import android.opengl.GLSurfaceView;
@@ -30,7 +30,6 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        // Ép toàn màn hình, ẩn thanh trạng thái & điều hướng
         getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN, WindowManager.LayoutParams.FLAG_FULLSCREEN);
         getWindow().getDecorView().setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_HIDE_NAVIGATION |
@@ -52,7 +51,6 @@ public class MainActivity extends Activity {
         File crashFile = new File(getExternalFilesDir(null), "crash.txt");
         initNativeCrashHandler(crashFile.getAbsolutePath());
 
-        // Load font từ assets và gửi xuống C++
         try {
             InputStream is = getAssets().open("Roboto-Medium.ttf");
             byte[] buffer = new byte[is.available()];
