@@ -37,6 +37,5 @@ android {
 }
 
 dependencies {
-    // ShadowHook được kéo qua FetchContent trong CMakeLists.txt
-    // Không cần Maven dependency ở đây
+    implementation 'com.bytedance.android:shadowhook:1.0.9' // 👈 Thêm dòng này
 }
