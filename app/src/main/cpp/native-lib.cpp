@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "imgui.h"
+#include "imgui_internal.h" // Thêm dòng này để fix lỗi
 #include "backends/imgui_impl_opengl3.h"
 #include <shadowhook.h>
 
@@ -69,7 +70,7 @@ static void init_imgui() {
     io.IniFilename = nullptr;
 
     ImFontConfig font_config;
-    font_config.OversampleH = 1; // Giảm xuống 1 để chữ đậm và sắc nét hơn
+    font_config.OversampleH = 1; 
     font_config.OversampleV = 1;
     font_config.PixelSnapH = true;
     font_config.FontDataOwnedByAtlas = false; 
@@ -81,44 +82,36 @@ static void init_imgui() {
     }
     
     ImGuiStyle& style = ImGui::GetStyle();
-    
-    // GÓC BO TRÒN
     style.WindowRounding    = 8.0f;   
     style.ChildRounding     = 6.0f;   
     style.FrameRounding     = 4.0f;   
-    style.ScrollbarRounding = 12.0f;  // Thanh cuộn bo tròn hẳn
+    style.ScrollbarRounding = 12.0f;  
     style.GrabRounding      = 4.0f;   
     
     style.WindowBorderSize  = 1.0f;
-    style.FrameBorderSize   = 0.0f; // Tắt viền mặc định để tự vẽ
+    style.FrameBorderSize   = 0.0f; 
     style.WindowPadding     = ImVec2(0, 0);
     style.FramePadding      = ImVec2(10, 8); 
     style.ItemSpacing       = ImVec2(10, 10); 
 
     ImVec4* colors = style.Colors;
-    
-    // NỀN ĐEN
     colors[ImGuiCol_WindowBg]              = ImVec4(0.04f, 0.05f, 0.06f, 0.98f);
     colors[ImGuiCol_ChildBg]               = ImVec4(0.06f, 0.07f, 0.09f, 1.00f);
     colors[ImGuiCol_Text]                  = ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
     colors[ImGuiCol_Border]                = ImVec4(0.15f, 0.20f, 0.28f, 1.00f); 
     
-    // CHECKBOX (Khi tích sẽ có nền xanh)
     colors[ImGuiCol_FrameBg]               = ImVec4(0.10f, 0.13f, 0.18f, 1.00f);
     colors[ImGuiCol_FrameBgHovered]        = ImVec4(0.15f, 0.20f, 0.28f, 1.00f);
     colors[ImGuiCol_FrameBgActive]         = ImVec4(0.18f, 0.50f, 0.90f, 1.00f); 
-    colors[ImGuiCol_CheckMark]             = ImVec4(1.00f, 1.00f, 1.00f, 1.00f); // Dấu tích màu trắng
+    colors[ImGuiCol_CheckMark]             = ImVec4(1.00f, 1.00f, 1.00f, 1.00f); 
     
-    // NÚT BẤM (TAB)
     colors[ImGuiCol_Button]                = ImVec4(0.12f, 0.15f, 0.20f, 1.00f);
     colors[ImGuiCol_ButtonHovered]         = ImVec4(0.18f, 0.25f, 0.35f, 1.00f);
     colors[ImGuiCol_ButtonActive]          = ImVec4(0.20f, 0.50f, 0.90f, 1.00f);
     
-    // TIÊU ĐỀ XANH NAVY
     colors[ImGuiCol_TitleBg]               = ImVec4(0.15f, 0.25f, 0.40f, 1.00f);
     colors[ImGuiCol_TitleBgActive]         = ImVec4(0.18f, 0.30f, 0.50f, 1.00f);
     
-    // THANH CUỘN
     colors[ImGuiCol_ScrollbarBg]           = ImVec4(0.02f, 0.02f, 0.02f, 0.00f);
     colors[ImGuiCol_ScrollbarGrab]         = ImVec4(0.40f, 0.45f, 0.50f, 1.00f);
     colors[ImGuiCol_ScrollbarGrabHovered]  = ImVec4(0.50f, 0.55f, 0.60f, 1.00f);
@@ -126,6 +119,55 @@ static void init_imgui() {
     ImGui_ImplOpenGL3_Init("#version 300 es");
     imgui_ready = true;
     LOGI("=== IMGUI READY ===");
+}
+
+// Hàm Checkbox tự chế (Đã có imgui_internal.h hỗ trợ)
+static bool CustomCheckbox(const char* label, bool* v) {
+    ImGuiWindow* window = ImGui::GetCurrentWindow();
+    if (window->SkipItems) return false;
+    
+    ImGuiContext& g = *GImGui;
+    const ImGuiStyle& style = g.Style;
+    const ImGuiID id = window->GetID(label);
+    const ImVec2 label_size = ImGui::CalcTextSize(label, NULL, true);
+
+    const float square_sz = ImGui::GetFrameHeight();
+    const ImVec2 pos = window->DC.CursorPos;
+    const ImRect total_bb(pos, ImVec2(pos.x + square_sz + (label_size.x > 0.0f ? style.ItemInnerSpacing.x + label_size.x : 0.0f), pos.y + square_sz));
+    
+    ImGui::ItemSize(total_bb, style.FramePadding.y);
+    if (!ImGui::ItemAdd(total_bb, id)) return false;
+
+    bool hovered, held;
+    bool pressed = ImGui::ButtonBehavior(total_bb, id, &hovered, &held);
+    if (pressed) { *v = !(*v); ImGui::MarkItemEdited(id); }
+
+    const ImRect check_bb(pos, ImVec2(pos.x + square_sz, pos.y + square_sz));
+    
+    ImU32 bg_col;
+    if (*v) {
+        bg_col = ImGui::GetColorU32(ImVec4(0.18f, 0.50f, 0.90f, 1.0f));
+    } else if (hovered && held) {
+        bg_col = ImGui::GetColorU32(ImGuiCol_FrameBgActive);
+    } else if (hovered) {
+        bg_col = ImGui::GetColorU32(ImGuiCol_FrameBgHovered);
+    } else {
+        bg_col = ImGui::GetColorU32(ImGuiCol_FrameBg);
+    }
+
+    window->DrawList->AddRectFilled(check_bb.Min, check_bb.Max, bg_col, style.FrameRounding);
+    
+    ImU32 border_col = ImGui::GetColorU32(ImVec4(0.25f, 0.60f, 1.0f, 1.0f));
+    window->DrawList->AddRect(check_bb.Min, check_bb.Max, border_col, style.FrameRounding, 0, 1.5f);
+
+    if (*v) {
+        ImGui::RenderCheckMark(window->DrawList, check_bb.Min + ImVec2(square_sz * 0.2f, square_sz * 0.2f), ImGui::GetColorU32(ImGuiCol_CheckMark), square_sz * 0.6f);
+    }
+
+    if (label_size.x > 0.0f) {
+        ImGui::RenderText(ImVec2(check_bb.Max.x + style.ItemInnerSpacing.x, check_bb.Min.y + style.FramePadding.y), label);
+    }
+    return pressed;
 }
 
 static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
@@ -157,7 +199,7 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
                 ImGui::Begin("##MainMenu", &menu_open, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar);
 
                 // --- 1. CUSTOM TITLE BAR ---
-                ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.18f, 0.30f, 0.50f, 1.0f)); // Xanh navy đậm
+                ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.18f, 0.30f, 0.50f, 1.0f)); 
                 ImGui::BeginChild("TitleBar", ImVec2(0, 40), false, ImGuiWindowFlags_NoScrollbar);
                 {
                     const char* title = "Terraria Mod Menu";
@@ -166,7 +208,6 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
                     ImGui::SetCursorPosY(10);
                     ImGui::Text("%s", title); 
 
-                    // Nút X nằm độc lập bên phải
                     ImGui::SetCursorPosX(ImGui::GetWindowWidth() - 40);
                     ImGui::SetCursorPosY(8);
                     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0,0,0,0));
@@ -180,10 +221,9 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
                 ImGui::Dummy(ImVec2(0, 5));
 
                 // --- 2. BODY ---
-                // Cột trái: Tabs (Khung hộp viền xanh)
                 ImGui::SetCursorPosX(10);
                 ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.04f, 0.05f, 0.06f, 1.0f));
-                ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.20f, 0.25f, 0.35f, 1.0f)); // Viền khung
+                ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.20f, 0.25f, 0.35f, 1.0f)); 
                 ImGui::BeginChild("LeftTabs", ImVec2(130, ImGui::GetContentRegionAvail().y - 10), true);
                 {
                     ImGui::Dummy(ImVec2(0, 8));
@@ -192,9 +232,9 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
                         bool isActive = (current == id);
                         ImGui::PushStyleColor(ImGuiCol_Button, isActive ? ImVec4(0.15f, 0.35f, 0.60f, 1.0f) : ImVec4(0.10f, 0.13f, 0.18f, 1.0f));
                         ImGui::PushStyleColor(ImGuiCol_Text, isActive ? ImVec4(1,1,1,1) : ImVec4(0.7f,0.7f,0.7f,1));
-                        if (ImGui::Button(label, ImVec2(110, 42))) current = id; // Nút cao hơn 1 chút
+                        if (ImGui::Button(label, ImVec2(110, 42))) current = id; 
                         ImGui::PopStyleColor(2);
-                        ImGui::Dummy(ImVec2(0, 6)); // Khoảng cách giữa các tab
+                        ImGui::Dummy(ImVec2(0, 6)); 
                     };
                     TabButton("ESP", 0, current_tab);
                     TabButton("Aim", 1, current_tab);
@@ -207,7 +247,6 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
 
                 ImGui::SameLine();
 
-                // Cột phải: Nội dung
                 ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.06f, 0.07f, 0.09f, 1.0f));
                 ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.20f, 0.25f, 0.35f, 1.0f));
                 ImGui::BeginChild("RightContent", ImVec2(0, ImGui::GetContentRegionAvail().y - 10), true);
@@ -216,49 +255,6 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
                     ImGui::Indent(10);
                     
                     if (current_tab == 0) {
-                        // Vẽ checkbox thủ công để có nền xanh khi active
-                        auto CustomCheckbox = [](const char* label, bool* v) {
-                            ImGuiWindow* window = ImGui::GetCurrentWindow();
-                            if (window->SkipItems) return false;
-                            
-                            ImGuiContext& g = *GImGui;
-                            const ImGuiStyle& style = g.Style;
-                            const ImGuiID id = window->GetID(label);
-                            const ImVec2 label_size = ImGui::CalcTextSize(label, NULL, true);
-
-                            const float square_sz = ImGui::GetFrameHeight();
-                            const ImVec2 pos = window->DC.CursorPos;
-                            const ImRect total_bb(pos, ImVec2(pos.x + square_sz + (label_size.x > 0.0f ? style.ItemInnerSpacing.x + label_size.x : 0.0f), pos.y + square_sz));
-                            
-                            ImGui::ItemSize(total_bb, style.FramePadding.y);
-                            if (!ImGui::ItemAdd(total_bb, id)) return false;
-
-                            bool hovered, held;
-                            bool pressed = ImGui::ButtonBehavior(total_bb, id, &hovered, &held);
-                            if (pressed) { *v = !(*v); ImGui::MarkItemEdited(id); }
-
-                            const ImRect check_bb(pos, ImVec2(pos.x + square_sz, pos.y + square_sz));
-                            
-                            // Vẽ nền (Xanh nếu được tích)
-                            ImU32 bg_col = ImGui::GetColorU32((hovered && held) ? ImGuiCol_FrameBgActive : hovered ? ImGuiCol_FrameBgHovered : (*v ? ImVec4(0.18f, 0.50f, 0.90f, 1.0f) : ImGuiCol_FrameBg));
-                            window->DrawList->AddRectFilled(check_bb.Min, check_bb.Max, bg_col, style.FrameRounding);
-                            
-                            // Vẽ viền
-                            ImU32 border_col = ImGui::GetColorU32(ImVec4(0.25f, 0.60f, 1.0f, 1.0f));
-                            window->DrawList->AddRect(check_bb.Min, check_bb.Max, border_col, style.FrameRounding, 0, 1.5f);
-
-                            // Vẽ dấu tích
-                            if (*v) {
-                                ImGui::RenderCheckMark(window->DrawList, check_bb.Min + ImVec2(square_sz * 0.2f, square_sz * 0.2f), ImGui::GetColorU32(ImGuiCol_CheckMark), square_sz * 0.6f);
-                            }
-
-                            // Vẽ chữ
-                            if (label_size.x > 0.0f) {
-                                ImGui::RenderText(ImVec2(check_bb.Max.x + style.ItemInnerSpacing.x, check_bb.Min.y + style.FramePadding.y), label);
-                            }
-                            return pressed;
-                        };
-
                         static bool esp_enabled = false;
                         CustomCheckbox("ESP Enabled", &esp_enabled);
                         
@@ -299,7 +295,7 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
 
                     } else if (current_tab == 1) {
                         static bool aim_enabled = false;
-                        ImGui::Checkbox("Aim Enabled", &aim_enabled);
+                        CustomCheckbox("Aim Enabled", &aim_enabled);
                     } else {
                         ImGui::Text("Coming soon...");
                     }
