@@ -10,6 +10,7 @@ import android.view.View;
 import android.view.WindowManager;
 import java.io.File;
 import java.io.FileWriter;
+import java.io.InputStream;
 import javax.microedition.khronos.egl.EGLConfig;
 import javax.microedition.khronos.opengles.GL10;
 
@@ -23,12 +24,13 @@ public class MainActivity extends Activity {
     public native void startHook();
     public native void nativeOnTouch(int action, float x, float y);
     public native void initNativeCrashHandler(String path);
+    public native void loadFontFromAssets(byte[] fontData);
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        // Ép toàn màn hình, ẩn cả thanh trạng thái và thanh điều hướng
+        // Ép toàn màn hình, ẩn thanh trạng thái & điều hướng
         getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN, WindowManager.LayoutParams.FLAG_FULLSCREEN);
         getWindow().getDecorView().setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_HIDE_NAVIGATION |
@@ -50,6 +52,17 @@ public class MainActivity extends Activity {
         File crashFile = new File(getExternalFilesDir(null), "crash.txt");
         initNativeCrashHandler(crashFile.getAbsolutePath());
 
+        // Load font từ assets và gửi xuống C++
+        try {
+            InputStream is = getAssets().open("Roboto-Medium.ttf");
+            byte[] buffer = new byte[is.available()];
+            is.read(buffer);
+            is.close();
+            loadFontFromAssets(buffer);
+        } catch (Exception e) {
+            Log.e("TerrariaMod", "Loi doc font: " + e.getMessage());
+        }
+
         glView = new GLSurfaceView(this);
         glView.setEGLContextClientVersion(3);
         glView.setRenderer(new GLSurfaceView.Renderer() {
@@ -64,7 +77,6 @@ public class MainActivity extends Activity {
             }
         });
 
-        // Bắt cảm ứng trực tiếp trên GL Surface để tọa độ khớp 100% với OpenGL
         glView.setOnTouchListener((v, event) -> {
             int action = event.getActionMasked();
             if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE ||
@@ -79,14 +91,7 @@ public class MainActivity extends Activity {
     }
 
     @Override
-    protected void onResume() { 
-        super.onResume(); 
-        if (glView != null) glView.onResume(); 
-    }
-
+    protected void onResume() { super.onResume(); if (glView != null) glView.onResume(); }
     @Override
-    protected void onPause() { 
-        super.onPause(); 
-        if (glView != null) glView.onPause(); 
-    }
+    protected void onPause() { super.onPause(); if (glView != null) glView.onPause(); }
 }
