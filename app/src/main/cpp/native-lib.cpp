@@ -72,9 +72,10 @@ static void init_imgui() {
     font_config.OversampleH = 2;
     font_config.OversampleV = 2;
     font_config.PixelSnapH = true;
+    font_config.FontDataOwnedByAtlas = false; // Quan trọng: Fix lỗi crash do double free
 
     if (!g_font_data.empty()) {
-        io.Fonts->AddFontFromMemoryTTF(g_font_data.data(), g_font_data.size(), 30.0f, &font_config);
+        io.Fonts->AddFontFromMemoryTTF(g_font_data.data(), g_font_data.size(), 28.0f, &font_config);
     } else {
         io.Fonts->AddFontDefault();
     }
@@ -82,15 +83,15 @@ static void init_imgui() {
     io.FontGlobalScale = 1.0f; 
 
     ImGuiStyle& style = ImGui::GetStyle();
-    style.WindowRounding    = 0.0f; 
-    style.ChildRounding     = 0.0f; 
-    style.FrameRounding     = 4.0f; 
+    style.WindowRounding    = 0.0f; // Cửa sổ chính vuông vức
+    style.ChildRounding     = 0.0f; // Khung con vuông vức
+    style.FrameRounding     = 3.0f; // Nút bấm bo góc nhẹ
     style.PopupRounding     = 0.0f;
     style.ScrollbarRounding = 0.0f;
     style.GrabRounding      = 0.0f;
     
     style.WindowBorderSize  = 1.0f;
-    style.FrameBorderSize   = 1.0f; 
+    style.FrameBorderSize   = 1.0f; // Bật viền cho ô Checkbox
     style.WindowPadding     = ImVec2(0, 0);
     style.FramePadding      = ImVec2(8, 6);
     style.ItemSpacing       = ImVec2(8, 8);
@@ -99,17 +100,21 @@ static void init_imgui() {
     colors[ImGuiCol_WindowBg]              = ImVec4(0.04f, 0.04f, 0.05f, 1.00f);
     colors[ImGuiCol_ChildBg]               = ImVec4(0.06f, 0.06f, 0.07f, 1.00f);
     colors[ImGuiCol_Text]                  = ImVec4(0.95f, 0.95f, 0.95f, 1.00f);
-    colors[ImGuiCol_Border]                = ImVec4(0.20f, 0.45f, 0.60f, 1.00f); 
+    
+    colors[ImGuiCol_Border]                = ImVec4(0.20f, 0.45f, 0.60f, 1.00f); // Viền xanh lơ
     colors[ImGuiCol_FrameBg]               = ImVec4(0.12f, 0.14f, 0.18f, 1.00f);
     colors[ImGuiCol_FrameBgHovered]        = ImVec4(0.18f, 0.22f, 0.30f, 1.00f);
     colors[ImGuiCol_FrameBgActive]         = ImVec4(0.20f, 0.25f, 0.35f, 1.00f);
-    colors[ImGuiCol_CheckMark]             = ImVec4(0.22f, 0.55f, 0.95f, 1.00f);
+    colors[ImGuiCol_CheckMark]             = ImVec4(0.22f, 0.55f, 0.95f, 1.00f); // Dấu tích xanh sáng
+    
     colors[ImGuiCol_Button]                = ImVec4(0.12f, 0.14f, 0.18f, 1.00f);
     colors[ImGuiCol_ButtonHovered]         = ImVec4(0.18f, 0.22f, 0.30f, 1.00f);
     colors[ImGuiCol_ButtonActive]          = ImVec4(0.20f, 0.50f, 0.90f, 1.00f);
+    
     colors[ImGuiCol_TitleBg]               = ImVec4(0.08f, 0.15f, 0.25f, 1.00f);
     colors[ImGuiCol_TitleBgActive]         = ImVec4(0.10f, 0.18f, 0.30f, 1.00f);
-    
+    colors[ImGuiCol_Separator]             = ImVec4(0.20f, 0.25f, 0.35f, 0.50f);
+
     ImGui_ImplOpenGL3_Init("#version 300 es");
     imgui_ready = true;
     LOGI("=== IMGUI READY ===");
@@ -139,7 +144,7 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
             ImGui::NewFrame();
 
             if (menu_open) {
-                ImGui::SetNextWindowSize(ImVec2(560, 500), ImGuiCond_FirstUseEver);
+                ImGui::SetNextWindowSize(ImVec2(540, 480), ImGuiCond_FirstUseEver);
                 ImGui::SetNextWindowPos(ImVec2(50, 100), ImGuiCond_FirstUseEver);
                 
                 ImGui::Begin("##MainMenu", &menu_open, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize);
@@ -167,7 +172,7 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
                 // --- BODY ---
                 // Cột trái: Tabs
                 ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.04f, 0.04f, 0.05f, 1.0f));
-                ImGui::BeginChild("LeftTabs", ImVec2(140, 0), false);
+                ImGui::BeginChild("LeftTabs", ImVec2(130, 0), false);
                 {
                     ImGui::Dummy(ImVec2(0, 10));
                     ImGui::Indent(10);
@@ -175,7 +180,7 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
                         bool isActive = (current == id);
                         ImGui::PushStyleColor(ImGuiCol_Button, isActive ? ImVec4(0.20f, 0.50f, 0.90f, 1.0f) : ImVec4(0.12f, 0.14f, 0.18f, 1.0f));
                         ImGui::PushStyleColor(ImGuiCol_Text, isActive ? ImVec4(1,1,1,1) : ImVec4(0.7f,0.7f,0.7f,1));
-                        if (ImGui::Button(label, ImVec2(115, 38))) current = id;
+                        if (ImGui::Button(label, ImVec2(105, 38))) current = id;
                         ImGui::PopStyleColor(2);
                         ImGui::Dummy(ImVec2(0, 4));
                     };
@@ -188,15 +193,15 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
                 ImGui::EndChild();
                 ImGui::PopStyleColor();
 
-                // VẼ ĐƯỜNG KẺ DỌC BẰNG DRAW LIST (Fix lỗi SeparatorEx)
+                // VẼ ĐƯỜNG KẺ DỌC (Không dùng SeparatorEx)
                 ImGui::SameLine();
                 ImVec2 p = ImGui::GetCursorScreenPos();
                 ImGui::GetWindowDrawList()->AddLine(
                     ImVec2(p.x, p.y), 
                     ImVec2(p.x, p.y + ImGui::GetContentRegionAvail().y), 
-                    IM_COL32(40, 50, 70, 255), 1.5f
+                    IM_COL32(40, 50, 70, 255), 1.0f
                 );
-                ImGui::Dummy(ImVec2(1, 0)); // Nhích con trỏ sang phải 1px
+                ImGui::Dummy(ImVec2(1, 0)); 
                 ImGui::SameLine();
 
                 // Cột phải: Nội dung
