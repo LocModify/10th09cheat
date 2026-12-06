@@ -27,7 +27,7 @@ public class MainActivity extends Activity {
     public native void nativeOnTouch(int action, float x, float y);
     public native void initNativeCrashHandler(String path);
     public native void loadFontFromAssets(byte[] fontData);
-    public native void loadIconFromAssets(int w, int h, int[] pixels); // Thêm hàm mới
+    public native void loadIconFromAssets(int w, int h, int[] pixels);
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -54,21 +54,24 @@ public class MainActivity extends Activity {
         File crashFile = new File(getExternalFilesDir(null), "crash.txt");
         initNativeCrashHandler(crashFile.getAbsolutePath());
 
-        // Load Font
+        // Load Font (Sửa thành Roboto-Medium.ttf cho khớp với file trong assets)
         try {
-            InputStream is = getAssets().open("Roboto-Bold.ttf");
+            InputStream is = getAssets().open("Roboto-Medium.ttf");
             byte[] buffer = new byte[is.available()];
             is.read(buffer);
             is.close();
             loadFontFromAssets(buffer);
+            Log.d("TerrariaMod", "Font loaded successfully from assets");
         } catch (Exception e) {
             Log.e("TerrariaMod", "Loi doc font: " + e.getMessage());
         }
 
-        // Load Icon ảnh
+        // Load Icon (Ép định dạng màu ARGB_8888 để không bị mờ)
         try {
             InputStream is = getAssets().open("icon.png");
-            Bitmap bitmap = BitmapFactory.decodeStream(is);
+            BitmapFactory.Options options = new BitmapFactory.Options();
+            options.inPreferredConfig = Bitmap.Config.ARGB_8888; 
+            Bitmap bitmap = BitmapFactory.decodeStream(is, null, options);
             int width = bitmap.getWidth();
             int height = bitmap.getHeight();
             int[] pixels = new int[width * height];
