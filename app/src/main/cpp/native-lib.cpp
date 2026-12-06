@@ -23,12 +23,14 @@
 static char g_crash_path[256] = {0};
 static std::vector<unsigned char> g_font_data;
 
-// ==================== THEME ====================
-// Màu xanh dương sáng rực rỡ cho Tab và Checkbox (chuẩn #3B82F6)
-static const ImU32 COL_ACCENT = IM_COL32(59, 130, 246, 255); 
-// Màu xanh Navy nhạt cho Header (giống ảnh Dot gửi)
-static const ImU32 COL_HDR_BG = IM_COL32(45, 75, 120, 255); 
+// Biến toàn cục cho Icon
+static int g_icon_w = 0, g_icon_h = 0;
+static std::vector<unsigned int> g_icon_pixels;
+static GLuint g_icon_texture = 0;
 
+// ==================== THEME ====================
+static const ImU32 COL_ACCENT = IM_COL32(59, 130, 246, 255); 
+static const ImU32 COL_HDR_BG = IM_COL32(45, 75, 120, 255); 
 static const ImU32 COL_TAB_IDLE = IM_COL32(50, 56, 66, 255); 
 static const ImU32 COL_TAB_HOVER = IM_COL32(65, 72, 85, 255); 
 static const ImU32 COL_TEXT_WHITE = IM_COL32(255, 255, 255, 255);
@@ -64,6 +66,27 @@ Java_com_andreo_terraria_MainActivity_loadFontFromAssets(JNIEnv* env, jobject, j
     jbyte* bytes = env->GetByteArrayElements(fontData, nullptr);
     g_font_data.assign((unsigned char*)bytes, (unsigned char*)bytes + length);
     env->ReleaseByteArrayElements(fontData, bytes, JNI_ABORT);
+}
+
+// Nhận pixel ảnh từ Java và chuyển sang định dạng RGBA
+extern "C" JNIEXPORT void JNICALL
+Java_com_andreo_terraria_MainActivity_loadIconFromAssets(JNIEnv* env, jobject, jint w, jint h, jintArray pixels) {
+    g_icon_w = w;
+    g_icon_h = h;
+    jsize len = env->GetArrayLength(pixels);
+    jint* arr = env->GetIntArrayElements(pixels, nullptr);
+    g_icon_pixels.resize(len);
+    
+    for (int i = 0; i < len; i++) {
+        int c = arr[i];
+        unsigned int r = (c >> 16) & 0xFF;
+        unsigned int g = (c >> 8) & 0xFF;
+        unsigned int b = c & 0xFF;
+        unsigned int a = (c >> 24) & 0xFF;
+        // OpenGL ES expects RGBA, define it as little-endian int -> AABBGGRR
+        g_icon_pixels[i] = r | (g << 8) | (b << 16) | (a << 24);
+    }
+    env->ReleaseIntArrayElements(pixels, arr, JNI_ABORT);
 }
 
 EGLBoolean (*orig_eglSwapBuffers)(EGLDisplay, EGLSurface) = nullptr;
@@ -106,27 +129,31 @@ static void init_imgui() {
     style.ItemSpacing       = ImVec2(8, 8);
 
     ImVec4* colors = style.Colors;
-    // NỀN TỔNG THỂ
     colors[ImGuiCol_WindowBg]              = ImVec4(0.09f, 0.10f, 0.12f, 0.98f);
     colors[ImGuiCol_ChildBg]               = ImVec4(0.11f, 0.12f, 0.15f, 1.00f);
     colors[ImGuiCol_Text]                  = ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
     colors[ImGuiCol_Border]                = ImVec4(0.20f, 0.25f, 0.30f, 1.00f);
-    
-    // Ô COMBO BOX & INPUT
     colors[ImGuiCol_FrameBg]               = ImVec4(0.15f, 0.17f, 0.21f, 1.00f);
     colors[ImGuiCol_FrameBgHovered]        = ImVec4(0.20f, 0.23f, 0.28f, 1.00f);
     colors[ImGuiCol_FrameBgActive]         = ImVec4(0.23f, 0.51f, 0.96f, 1.00f); 
     colors[ImGuiCol_CheckMark]             = ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
-    
-    // DROPDOWN POPUP
     colors[ImGuiCol_PopupBg]               = ImVec4(0.12f, 0.14f, 0.18f, 1.00f);
     colors[ImGuiCol_Header]                = ImVec4(0.23f, 0.51f, 0.96f, 1.00f); 
     colors[ImGuiCol_HeaderHovered]         = ImVec4(0.28f, 0.56f, 1.00f, 1.00f);
-    
     colors[ImGuiCol_Separator]             = ImVec4(0.20f, 0.25f, 0.30f, 1.00f);
     colors[ImGuiCol_ScrollbarBg]           = ImVec4(0.02f, 0.02f, 0.02f, 0.00f);
     colors[ImGuiCol_ScrollbarGrab]         = ImVec4(0.30f, 0.35f, 0.40f, 1.00f);
     colors[ImGuiCol_ScrollbarGrabHovered]  = ImVec4(0.40f, 0.45f, 0.50f, 1.00f);
+
+    // Tạo OpenGL Texture cho Icon (nếu đã load pixel)
+    if (g_icon_texture == 0 && !g_icon_pixels.empty()) {
+        glGenTextures(1, &g_icon_texture);
+        glBindTexture(GL_TEXTURE_2D, g_icon_texture);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, g_icon_w, g_icon_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, g_icon_pixels.data());
+        glBindTexture(GL_TEXTURE_2D, 0);
+    }
 
     ImGui_ImplOpenGL3_Init("#version 300 es");
     imgui_ready = true;
@@ -172,22 +199,25 @@ static bool CustomCheckbox(const char* label, bool* v) {
     return pressed;
 }
 
-// ==================== FLOATING BALL ====================
+// ==================== FLOATING BALL (ICON TRÒN KÉO THẢ) ====================
 static ImVec2 ball_pos(0, 0);
 static bool ball_placed = false;
 
 static void DrawBall(float width, float height) {
+    float ball_size = 64.0f; // Kích thước icon vừa phải (64x64)
+
     if (!ball_placed) {
-        ball_pos = ImVec2(width - 80.0f, height * 0.35f);
+        ball_pos = ImVec2(width - ball_size - 15.0f, height * 0.35f);
         ball_placed = true;
     }
 
     ImGui::SetNextWindowPos(ball_pos, ImGuiCond_Always);
-    ImGui::SetNextWindowSize(ImVec2(64, 64));
+    ImGui::SetNextWindowSize(ImVec2(ball_size, ball_size));
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
     ImGui::Begin("##Ball", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoNav |
                  ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBackground);
-    ImGui::InvisibleButton("##ballbtn", ImVec2(64, 64));
+    
+    ImGui::InvisibleButton("##ballbtn", ImVec2(ball_size, ball_size));
 
     static bool dragging = false;
     static ImVec2 drag_off(0, 0);
@@ -202,22 +232,35 @@ static void DrawBall(float width, float height) {
     if (dragging && ImGui::IsItemActive()) {
         ImVec2 np(io.MousePos.x - drag_off.x, io.MousePos.y - drag_off.y);
         drag_total += ImFabs(np.x - ball_pos.x) + ImFabs(np.y - ball_pos.y);
-        np.x = ImClamp(np.x, 6.0f, width - 70.0f);
-        np.y = ImClamp(np.y, 6.0f, height - 70.0f);
+        np.x = ImClamp(np.x, 6.0f, width - ball_size - 6.0f);
+        np.y = ImClamp(np.y, 6.0f, height - ball_size - 6.0f);
         ball_pos = np;
     }
     if (ImGui::IsItemDeactivated()) {
         dragging = false;
-        if (drag_total < 14.0f) menu_open = true;
-        ball_pos.x = (ball_pos.x + 32.0f > width * 0.5f) ? (width - 70.0f) : 6.0f;
+        if (drag_total < 14.0f) menu_open = true; // Chạm nhẹ để mở menu
     }
 
     ImVec2 wp = ImGui::GetWindowPos();
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImVec2 c(wp.x + 32.0f, wp.y + 32.0f);
-    dl->AddCircleFilled(c, 30.0f, IM_COL32(244, 247, 251, 255));
-    dl->AddCircle(c, 17.0f, COL_ACCENT, 0, 3.2f);
-    dl->AddCircleFilled(c, 6.5f, COL_ACCENT);
+    
+    if (g_icon_texture != 0) {
+        // Vẽ ảnh và bo tròn (rounding = ball_size / 2)
+        dl->AddImageRounded(
+            (ImTextureID)(intptr_t)g_icon_texture, 
+            wp, ImVec2(wp.x + ball_size, wp.y + ball_size), 
+            ImVec2(0, 0), ImVec2(1, 1), 
+            IM_COL32_WHITE, 
+            ball_size * 0.5f
+        );
+        // Thêm viền trắng mỏng xung quanh để icon nổi bật
+        dl->AddCircle(wp + ImVec2(ball_size * 0.5f, ball_size * 0.5f), ball_size * 0.5f, IM_COL32(255, 255, 255, 200), 32, 2.0f);
+    } else {
+        // Fallback nếu chưa load được ảnh
+        ImVec2 c(wp.x + ball_size * 0.5f, wp.y + ball_size * 0.5f);
+        dl->AddCircleFilled(c, ball_size * 0.5f, IM_COL32(244, 247, 251, 255));
+        dl->AddCircle(c, ball_size * 0.35f, COL_ACCENT, 0, 3.2f);
+    }
 
     ImGui::End();
     ImGui::PopStyleColor();
@@ -236,13 +279,10 @@ static void DrawMenu() {
     ImFont* font = ImGui::GetFont(); 
     float fontSize = ImGui::GetFontSize(); 
 
-    // ===== 1. HEADER (MÀU NAVY NHẠT, BO GÓC) =====
     const float HDR_H = 46.0f;
 
-    // Vẽ nền Header màu xanh Navy nhạt
+    // Header màu Navy nhạt, bo góc
     dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + HDR_H), COL_HDR_BG, style.WindowRounding, ImDrawFlags_RoundCornersTop);
-    
-    // Viền mỏng sáng bóng xung quanh Header
     dl->AddRect(p, ImVec2(p.x + sz.x, p.y + HDR_H), IM_COL32(100, 130, 180, 180), style.WindowRounding, ImDrawFlags_RoundCornersTop, 1.0f);
 
     // Title
@@ -259,11 +299,10 @@ static void DrawMenu() {
     dl->AddLine(ImVec2(cc.x - xr, cc.y - xr), ImVec2(cc.x + xr, cc.y + xr), COL_TEXT_WHITE, 2.4f);
     dl->AddLine(ImVec2(cc.x + xr, cc.y - xr), ImVec2(cc.x - xr, cc.y + xr), COL_TEXT_WHITE, 2.4f);
 
-    // ===== 2. BODY =====
     const float body_y = HDR_H + 10.0f;
     const float body_h = sz.y - body_y - 8.0f;
 
-    // --- Cột Tab ---
+    // Cột Tab
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.06f, 0.07f, 0.09f, 1.00f));
     ImGui::SetCursorPos(ImVec2(8, body_y));
     ImGui::BeginChild("LeftTabs", ImVec2(180, body_h), true);
@@ -303,7 +342,7 @@ static void DrawMenu() {
     ImGui::EndChild();
     ImGui::PopStyleColor();
 
-    // --- Cột Nội dung (Bên phải) ---
+    // Cột Nội dung
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.10f, 0.11f, 0.14f, 1.00f));
     ImGui::SetCursorPos(ImVec2(196, body_y)); 
     ImGui::BeginChild("RightContent", ImVec2(sz.x - 204.0f, body_h), true);
