@@ -170,12 +170,12 @@ static void DrawMenu() {
     ImVec2 sz = ImGui::GetWindowSize();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImGuiStyle& style = ImGui::GetStyle();
-    ImFont* font = ImGui::GetFont(); // Dùng font toàn cục
+    ImFont* font = ImGui::GetFont(); 
+    float fontSize = ImGui::GetFontSize(); // Lấy size font hiện tại (sửa lỗi FontSize)
 
     // ===== 1. HEADER (PHẲNG, BÓNG, VIỀN SÁNG) =====
     const float HDR_H = 46.0f;
 
-    // Màu xanh phẳng (flat) giống ảnh 3
     dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + HDR_H), IM_COL32(45, 76, 120, 255), style.WindowRounding, ImDrawFlags_RoundCornersTop);
     
     // Đường viền sáng bóng ở trên cùng
@@ -185,8 +185,8 @@ static void DrawMenu() {
     dl->AddRect(p, ImVec2(p.x + sz.x, p.y + HDR_H), IM_COL32(100, 150, 255, 100), style.WindowRounding, ImDrawFlags_RoundCornersTop, 1.0f);
 
     // Title
-    ImVec2 tsz = font->CalcTextSizeA(font->FontSize, 100000.0f, 0.0f, MENU_TITLE);
-    dl->AddText(font, font->FontSize, ImVec2(p.x + (sz.x - tsz.x) * 0.5f, p.y + (HDR_H - tsz.y) * 0.5f), COL_TEXT_WHITE, MENU_TITLE);
+    ImVec2 tsz = font->CalcTextSizeA(fontSize, 100000.0f, 0.0f, MENU_TITLE);
+    dl->AddText(font, fontSize, ImVec2(p.x + (sz.x - tsz.x) * 0.5f, p.y + (HDR_H - tsz.y) * 0.5f), COL_TEXT_WHITE, MENU_TITLE);
 
     // Nút Close (X)
     ImGui::SetCursorPos(ImVec2(sz.x - 42, 9));
@@ -207,12 +207,12 @@ static void DrawMenu() {
     ImGui::SetCursorPos(ImVec2(8, body_y));
     ImGui::BeginChild("LeftTabs", ImVec2(165, body_h), true);
     {
-        ImGui::SetCursorPos(ImVec2(10, 10)); // Padding 10px trên và trái
+        ImGui::SetCursorPos(ImVec2(10, 10)); 
         
-        auto TabButton = [&font](const char* label, int id, int& current) {
+        auto TabButton = [&font, fontSize](const char* label, int id, int& current) {
             ImGui::PushID(id);
             ImVec2 pos = ImGui::GetCursorScreenPos();
-            ImVec2 size(145, 45); // Nút rộng 145, cao 45
+            ImVec2 size(145, 45); 
 
             if (ImGui::InvisibleButton(label, size)) current = id;
 
@@ -222,13 +222,12 @@ static void DrawMenu() {
             ImU32 bg_col = isActive ? COL_ACCENT : (hovered ? COL_TAB_HOVER : COL_TAB_IDLE);
             ImGui::GetWindowDrawList()->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), bg_col, 6.0f);
 
-            // Chữ trắng tinh, căn giữa hoàn hảo
-            ImVec2 textSize = font->CalcTextSizeA(font->FontSize, 100000.0f, 0.0f, label);
+            ImVec2 textSize = font->CalcTextSizeA(fontSize, 100000.0f, 0.0f, label);
             ImVec2 textPos = ImVec2(pos.x + (size.x - textSize.x) * 0.5f, pos.y + (size.y - textSize.y) * 0.5f);
-            ImGui::GetWindowDrawList()->AddText(font, font->FontSize, textPos, COL_TEXT_WHITE, label);
+            ImGui::GetWindowDrawList()->AddText(font, fontSize, textPos, COL_TEXT_WHITE, label);
 
             ImGui::PopID();
-            ImGui::Dummy(ImVec2(0, 8)); // Khoảng cách giữa các nút
+            ImGui::Dummy(ImVec2(0, 8)); 
         };
 
         TabButton("ESP", 0, current_tab);
@@ -241,7 +240,7 @@ static void DrawMenu() {
 
     // --- Cột Nội dung (Bên phải) ---
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.082f, 0.094f, 0.114f, 1.00f));
-    ImGui::SetCursorPos(ImVec2(181, body_y)); // Dịch sang phải
+    ImGui::SetCursorPos(ImVec2(181, body_y)); 
     ImGui::BeginChild("RightContent", ImVec2(sz.x - 189.0f, body_h), true);
     {
         ImGui::Indent(12);
