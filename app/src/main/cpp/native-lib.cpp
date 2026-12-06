@@ -24,8 +24,8 @@ static char g_crash_path[256] = {0};
 static std::vector<unsigned char> g_font_data;
 
 // ==================== THEME ====================
-static const ImU32 COL_HDR_TOP    = IM_COL32(88, 140, 222, 255);   // header gradient (tren)
-static const ImU32 COL_HDR_BOT    = IM_COL32(50, 96, 178, 255);    // header gradient (duoi)
+static const ImU32 COL_HDR_TOP    = IM_COL32(50, 72, 100, 255);   // header gradient (tren) - navy dam giong demo
+static const ImU32 COL_HDR_BOT    = IM_COL32(28, 41, 58, 255);    // header gradient (duoi)
 static const ImU32 COL_ACCENT     = IM_COL32(64, 122, 202, 255);   // xanh chinh: tab active, checkbox, ball
 static const ImU32 COL_TAB_IDLE   = IM_COL32(38, 42, 49, 255);     // tab inactive
 static const ImU32 COL_TAB_HOVER  = IM_COL32(53, 60, 70, 255);
@@ -253,15 +253,23 @@ static void DrawMenu() {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImGuiStyle& style = ImGui::GetStyle();
 
-    // ===== 1. HEADER GRADIENT XANH =====
+    // ===== 1. HEADER GRADIENT XANH (MUOT, KHONG DUONG CHI DEN) =====
     const float HDR_H = 46.0f;
-    const int STEPS = 10;
+    // Doan dau cao 12px de bo goc tren (radius 10) nam tron trong doan -> goc that su tron
+    const int STEPS = 24;
+    const float FIRST_H = 12.0f;
+    float y_prev = p.y;
     for (int i = 0; i < STEPS; i++) {
-        float y0 = p.y + HDR_H * (float)i / (float)STEPS;
-        float y1 = p.y + HDR_H * (float)(i + 1) / (float)STEPS;
-        ImU32 c = LerpCol(COL_HDR_TOP, COL_HDR_BOT, (float)i / (float)(STEPS - 1));
-        dl->AddRectFilled(ImVec2(p.x, y0), ImVec2(p.x + sz.x, y1), c, style.WindowRounding,
+        float seg_h = (i == 0) ? FIRST_H : (HDR_H - FIRST_H) / (float)(STEPS - 1);
+        float y0 = y_prev;
+        float y1 = y0 + seg_h;
+        float t = (float)i / (float)(STEPS - 1);
+        ImU32 c = LerpCol(COL_HDR_TOP, COL_HDR_BOT, t);
+        // Keo dai 1px ve cuoi de lap day khe Anti-Aliasing giua cac doan => het duong chi den
+        float y1_ext = (i < STEPS - 1) ? (y1 + 1.0f) : y1;
+        dl->AddRectFilled(ImVec2(p.x, y0), ImVec2(p.x + sz.x, y1_ext), c, style.WindowRounding,
                           i == 0 ? ImDrawFlags_RoundCornersTop : ImDrawFlags_None);
+        y_prev = y1;
     }
 
     // ===== 2. TITLE = TEN TAB HIEN TAI =====
