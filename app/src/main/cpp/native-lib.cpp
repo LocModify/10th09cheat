@@ -31,6 +31,7 @@ static GLuint g_icon_texture = 0;
 static bool menu_disabled = false; 
 static bool menu_open = true;
 static bool show_exit_confirm = false; 
+static int close_action = 0; // 1 = Thu nhỏ menu, 2 = Tắt vĩnh viễn
 
 // ==================== THEME ====================
 static const ImU32 COL_ACCENT = IM_COL32(59, 130, 246, 255); 
@@ -196,8 +197,8 @@ static bool ball_placed = false;
 
 static void DrawBall(float width, float height) {
     float base_size = 90.0f;   
-    float btn_size = 36.0f;    // Tăng kích thước vùng chạm
-    float window_size = base_size + 20.0f; // 110x110
+    float btn_size = 44.0f;    // Tăng vùng chạm lên 44x44 cho dễ bấm
+    float window_size = base_size + 25.0f; // 115x115
 
     if (!ball_placed) {
         ball_pos = ImVec2(width - window_size - 20.0f, height * 0.35f);
@@ -210,7 +211,7 @@ static void DrawBall(float width, float height) {
     ImGui::Begin("##BallWindow", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBackground);
     
     // 1. ICON (Kéo thả)
-    ImGui::SetCursorPos(ImVec2(0, 20)); 
+    ImGui::SetCursorPos(ImVec2(0, 25)); 
     ImGui::InvisibleButton("##ballbtn", ImVec2(base_size, base_size));
 
     static bool dragging = false;
@@ -238,16 +239,17 @@ static void DrawBall(float width, float height) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     
     if (g_icon_texture != 0) {
-        ImVec2 icon_p1(wp.x, wp.y + 20);
-        ImVec2 icon_p2(wp.x + base_size, wp.y + 20 + base_size);
+        ImVec2 icon_p1(wp.x, wp.y + 25);
+        ImVec2 icon_p2(wp.x + base_size, wp.y + 25 + base_size);
         dl->AddImageRounded((ImTextureID)(intptr_t)g_icon_texture, icon_p1, icon_p2, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, base_size * 0.5f, ImDrawFlags_RoundCornersAll);
-        ImVec2 center(wp.x + base_size * 0.5f, wp.y + 20 + base_size * 0.5f);
+        ImVec2 center(wp.x + base_size * 0.5f, wp.y + 25 + base_size * 0.5f);
         dl->AddCircle(center, base_size * 0.5f - 1.0f, IM_COL32(255, 255, 255, 255), 64, 1.5f);
     }
 
     // 2. NÚT X (Đóng vĩnh viễn)
     ImGui::SetCursorPos(ImVec2(window_size - btn_size, 0)); 
     if (ImGui::InvisibleButton("##close_ball", ImVec2(btn_size, btn_size))) {
+        close_action = 2; // Tắt vĩnh viễn
         show_exit_confirm = true;
     }
     
@@ -255,22 +257,22 @@ static void DrawBall(float width, float height) {
     ImVec2 bx_max = ImGui::GetItemRectMax();
     ImVec2 b_center((bx_min.x + bx_max.x) * 0.5f, (bx_min.y + bx_max.y) * 0.5f);
 
-    float outer_radius = 15.0f;
-    // Vẽ nền vòng tròn xanh lơ nhạt (trong suốt)
+    float outer_radius = 18.0f; // To hơn
+    // Vẽ nền trong suốt màu xanh lơ nhạt
     dl->AddCircleFilled(b_center, outer_radius, IM_COL32(100, 200, 210, 100)); 
     // Vẽ viền ngoài xanh đậm
-    dl->AddCircle(b_center, outer_radius, IM_COL32(50, 150, 160, 255), 32, 2.0f);
+    dl->AddCircle(b_center, outer_radius, IM_COL32(60, 150, 160, 255), 32, 2.0f);
     
-    // Vẽ dấu X nhỏ xíu màu xanh đậm
-    float xr = 6.0f;
-    dl->AddLine(ImVec2(b_center.x - xr, b_center.y - xr), ImVec2(b_center.x + xr, b_center.y + xr), IM_COL32(30, 100, 110, 255), 3.0f);
-    dl->AddLine(ImVec2(b_center.x + xr, b_center.y - xr), ImVec2(b_center.x - xr, b_center.y + xr), IM_COL32(30, 100, 110, 255), 3.0f);
+    // Vẽ dấu X ở giữa, màu xanh đậm
+    float xr = 7.0f; // Dấu X to hơn
+    dl->AddLine(ImVec2(b_center.x - xr, b_center.y - xr), ImVec2(b_center.x + xr, b_center.y + xr), IM_COL32(60, 150, 160, 255), 3.5f);
+    dl->AddLine(ImVec2(b_center.x + xr, b_center.y - xr), ImVec2(b_center.x - xr, b_center.y + xr), IM_COL32(60, 150, 160, 255), 3.5f);
 
     ImGui::End();
     ImGui::PopStyleColor();
 }
 
-// ==================== MENU CHINH ====================
+// ==================== MENU CHINH ==================
 static void DrawMenu() {
     ImGui::SetNextWindowSize(ImVec2(650, 500), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowPos(ImVec2(60, 110), ImGuiCond_FirstUseEver);
@@ -290,9 +292,12 @@ static void DrawMenu() {
     ImVec2 tsz = font->CalcTextSizeA(fontSize, 100000.0f, 0.0f, MENU_TITLE);
     dl->AddText(font, fontSize, ImVec2(p.x + (sz.x - tsz.x) * 0.5f, p.y + (HDR_H - tsz.y) * 0.5f), COL_TEXT_WHITE, MENU_TITLE);
 
-    // Nút X trên Menu (Trả lại kiểu cũ)
+    // Nút X trên Menu (Bấm vào sẽ hiện hộp thoại thu nhỏ)
     ImGui::SetCursorPos(ImVec2(sz.x - 42, 9));
-    if (ImGui::InvisibleButton("##close", ImVec2(34, 28))) menu_open = false;
+    if (ImGui::InvisibleButton("##close", ImVec2(34, 28))) {
+        close_action = 1; // Thu nhỏ
+        show_exit_confirm = true;
+    }
     ImVec2 cm = ImGui::GetItemRectMin();
     ImVec2 cx = ImGui::GetItemRectMax();
     ImVec2 cc((cm.x + cx.x) * 0.5f, (cm.y + cx.y) * 0.5f);
@@ -364,20 +369,35 @@ static void DrawMenu() {
 
     ImVec2 viewport_center = ImVec2(ImGui::GetIO().DisplaySize.x * 0.5f, ImGui::GetIO().DisplaySize.y * 0.5f);
     ImGui::SetNextWindowPos(viewport_center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(350, 150));
+    ImGui::SetNextWindowSize(ImVec2(350, 160));
 
     if (ImGui::BeginPopupModal("Close Confirmation", NULL, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize)) {
-        ImGui::Dummy(ImVec2(0, 10));
-        ImGui::TextColored(ImVec4(1,1,1,1), "Close Menu?"); // Sửa thành Close Menu?
+        // Căn giữa chữ "Close Menu?"
+        const char* text = "Close Menu?";
+        float tw = ImGui::CalcTextSize(text).x;
+        ImGui::Dummy(ImVec2(0, 15));
+        ImGui::SetCursorPosX((350 - tw) * 0.5f);
+        ImGui::TextColored(ImVec4(1,1,1,1), "%s", text);
+        
         ImGui::Dummy(ImVec2(0, 20));
         
-        if (ImGui::Button("Yes", ImVec2(140, 40))) {
-            menu_disabled = true;
-            menu_open = false;
+        // Căn giữa 2 nút Yes / No
+        float bw = 100.0f; // Chiều rộng nút
+        float spacing = 20.0f;
+        float start_x = (350.0f - (bw * 2 + spacing)) * 0.5f;
+        
+        ImGui::SetCursorPosX(start_x);
+        if (ImGui::Button("Yes", ImVec2(bw, 35))) {
+            if (close_action == 1) {
+                menu_open = false; // Thu nhỏ thành icon
+            } else if (close_action == 2) {
+                menu_open = false;
+                menu_disabled = true; // Tắt vĩnh viễn
+            }
             ImGui::CloseCurrentPopup();
         }
-        ImGui::SameLine(190);
-        if (ImGui::Button("No", ImVec2(140, 40))) {
+        ImGui::SameLine(0, spacing);
+        if (ImGui::Button("No", ImVec2(bw, 35))) {
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
