@@ -33,6 +33,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        // Ép toàn màn hình, ẩn thanh trạng thái & điều hướng
         getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN, WindowManager.LayoutParams.FLAG_FULLSCREEN);
         getWindow().getDecorView().setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_HIDE_NAVIGATION |
@@ -40,6 +41,7 @@ public class MainActivity extends Activity {
                 View.SYSTEM_UI_FLAG_FULLSCREEN
         );
 
+        // Bắt lỗi Java
         Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
             try {
                 File file = new File(getExternalFilesDir(null), "crash.txt");
@@ -54,35 +56,40 @@ public class MainActivity extends Activity {
         File crashFile = new File(getExternalFilesDir(null), "crash.txt");
         initNativeCrashHandler(crashFile.getAbsolutePath());
 
-        // Load Font (Sửa thành Roboto-Medium.ttf cho khớp với file trong assets)
+        // 1. LOAD FONT (Đã sửa thành Roboto-Medium.ttf cho khớp với file trong assets)
         try {
             InputStream is = getAssets().open("Roboto-Medium.ttf");
             byte[] buffer = new byte[is.available()];
             is.read(buffer);
             is.close();
             loadFontFromAssets(buffer);
-            Log.d("TerrariaMod", "Font loaded successfully from assets");
+            Log.d("TerrariaMod", "Font loaded successfully");
         } catch (Exception e) {
             Log.e("TerrariaMod", "Loi doc font: " + e.getMessage());
         }
 
-        // Load Icon (Ép định dạng màu ARGB_8888 để không bị mờ)
+        // 2. LOAD ICON (Ép định dạng ARGB_8888 và không cho Android tự động thu nhỏ)
         try {
             InputStream is = getAssets().open("icon.png");
             BitmapFactory.Options options = new BitmapFactory.Options();
             options.inPreferredConfig = Bitmap.Config.ARGB_8888; 
+            options.inScaled = false; // Ngăn Android tự động scale làm mờ ảnh
             Bitmap bitmap = BitmapFactory.decodeStream(is, null, options);
+            
             int width = bitmap.getWidth();
             int height = bitmap.getHeight();
             int[] pixels = new int[width * height];
             bitmap.getPixels(pixels, 0, width, 0, 0, width, height);
+            
             loadIconFromAssets(width, height, pixels);
             bitmap.recycle();
             is.close();
+            Log.d("TerrariaMod", "Icon loaded successfully");
         } catch (Exception e) {
             Log.e("TerrariaMod", "Loi doc icon: " + e.getMessage());
         }
 
+        // 3. KHỞI TẠO OPENGL SURFACE
         glView = new GLSurfaceView(this);
         glView.setEGLContextClientVersion(3);
         glView.setRenderer(new GLSurfaceView.Renderer() {
@@ -97,6 +104,7 @@ public class MainActivity extends Activity {
             }
         });
 
+        // Bắt cảm ứng đưa xuống C++
         glView.setOnTouchListener((v, event) -> {
             int action = event.getActionMasked();
             if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE ||
@@ -107,6 +115,8 @@ public class MainActivity extends Activity {
         });
 
         setContentView(glView);
+        
+        // Kích hoạt Hook
         startHook();
     }
 
