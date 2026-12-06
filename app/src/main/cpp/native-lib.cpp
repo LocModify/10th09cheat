@@ -24,8 +24,11 @@ static char g_crash_path[256] = {0};
 static std::vector<unsigned char> g_font_data;
 
 // ==================== THEME ====================
-// Màu xanh dương sáng rực rỡ (chuẩn #3B82F6)
+// Màu xanh dương sáng rực rỡ cho Tab và Checkbox (chuẩn #3B82F6)
 static const ImU32 COL_ACCENT = IM_COL32(59, 130, 246, 255); 
+// Màu xanh Navy nhạt cho Header (giống ảnh Dot gửi)
+static const ImU32 COL_HDR_BG = IM_COL32(45, 75, 120, 255); 
+
 static const ImU32 COL_TAB_IDLE = IM_COL32(50, 56, 66, 255); 
 static const ImU32 COL_TAB_HOVER = IM_COL32(65, 72, 85, 255); 
 static const ImU32 COL_TEXT_WHITE = IM_COL32(255, 255, 255, 255);
@@ -109,15 +112,15 @@ static void init_imgui() {
     colors[ImGuiCol_Text]                  = ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
     colors[ImGuiCol_Border]                = ImVec4(0.20f, 0.25f, 0.30f, 1.00f);
     
-    // Ô COMBO BOX & INPUT (Màu xanh sáng khi active)
+    // Ô COMBO BOX & INPUT
     colors[ImGuiCol_FrameBg]               = ImVec4(0.15f, 0.17f, 0.21f, 1.00f);
     colors[ImGuiCol_FrameBgHovered]        = ImVec4(0.20f, 0.23f, 0.28f, 1.00f);
-    colors[ImGuiCol_FrameBgActive]         = ImVec4(0.23f, 0.51f, 0.96f, 1.00f); // Xanh sáng (#3B82F6)
+    colors[ImGuiCol_FrameBgActive]         = ImVec4(0.23f, 0.51f, 0.96f, 1.00f); 
     colors[ImGuiCol_CheckMark]             = ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
     
-    // DROPDOWN POPUP (Danh sách xổ xuống)
+    // DROPDOWN POPUP
     colors[ImGuiCol_PopupBg]               = ImVec4(0.12f, 0.14f, 0.18f, 1.00f);
-    colors[ImGuiCol_Header]                = ImVec4(0.23f, 0.51f, 0.96f, 1.00f); // Xanh khi hover item
+    colors[ImGuiCol_Header]                = ImVec4(0.23f, 0.51f, 0.96f, 1.00f); 
     colors[ImGuiCol_HeaderHovered]         = ImVec4(0.28f, 0.56f, 1.00f, 1.00f);
     
     colors[ImGuiCol_Separator]             = ImVec4(0.20f, 0.25f, 0.30f, 1.00f);
@@ -205,8 +208,8 @@ static void DrawBall(float width, float height) {
     }
     if (ImGui::IsItemDeactivated()) {
         dragging = false;
-        if (drag_total < 14.0f) menu_open = true; // Chạm nhẹ để mở menu
-        ball_pos.x = (ball_pos.x + 32.0f > width * 0.5f) ? (width - 70.0f) : 6.0f; // Tự động nép vào lề
+        if (drag_total < 14.0f) menu_open = true;
+        ball_pos.x = (ball_pos.x + 32.0f > width * 0.5f) ? (width - 70.0f) : 6.0f;
     }
 
     ImVec2 wp = ImGui::GetWindowPos();
@@ -233,17 +236,14 @@ static void DrawMenu() {
     ImFont* font = ImGui::GetFont(); 
     float fontSize = ImGui::GetFontSize(); 
 
-    // ===== 1. HEADER (MÀU PHẲNG SÁNG, BO GÓC) =====
+    // ===== 1. HEADER (MÀU NAVY NHẠT, BO GÓC) =====
     const float HDR_H = 46.0f;
 
-    // Màu nền xanh sáng phẳng
-    dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + HDR_H), COL_ACCENT, style.WindowRounding, ImDrawFlags_RoundCornersTop);
+    // Vẽ nền Header màu xanh Navy nhạt
+    dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + HDR_H), COL_HDR_BG, style.WindowRounding, ImDrawFlags_RoundCornersTop);
     
-    // Đường highlight bóng mờ ở trên cùng
-    dl->AddLine(ImVec2(p.x + style.WindowRounding, p.y + 1.5f), ImVec2(p.x + sz.x - style.WindowRounding, p.y + 1.5f), IM_COL32(255, 255, 255, 120), 1.5f);
-    
-    // Viền mỏng bên ngoài header
-    dl->AddRect(p, ImVec2(p.x + sz.x, p.y + HDR_H), IM_COL32(100, 150, 255, 200), style.WindowRounding, ImDrawFlags_RoundCornersTop, 1.0f);
+    // Viền mỏng sáng bóng xung quanh Header
+    dl->AddRect(p, ImVec2(p.x + sz.x, p.y + HDR_H), IM_COL32(100, 130, 180, 180), style.WindowRounding, ImDrawFlags_RoundCornersTop, 1.0f);
 
     // Title
     ImVec2 tsz = font->CalcTextSizeA(fontSize, 100000.0f, 0.0f, MENU_TITLE);
