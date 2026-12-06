@@ -121,6 +121,10 @@ static void init_imgui() {
     style.FrameRounding     = 6.0f;
     style.ScrollbarRounding = 8.0f;
     style.GrabRounding      = 8.0f;
+    
+    // BẬT KHỬ RĂNG CƯA
+    style.AntiAliasedLines = true;
+    style.AntiAliasedFill = true;
 
     style.WindowBorderSize  = 1.0f;
     style.FrameBorderSize   = 1.0f;
@@ -148,9 +152,13 @@ static void init_imgui() {
     if (g_icon_texture == 0 && !g_icon_pixels.empty()) {
         glGenTextures(1, &g_icon_texture);
         glBindTexture(GL_TEXTURE_2D, g_icon_texture);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        
+        // BẬT MIPMAP ĐỂ ẢNH KHÔNG BỊ MỜ KHI THU NHỎ
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, g_icon_w, g_icon_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, g_icon_pixels.data());
+        glGenerateMipmap(GL_TEXTURE_2D);
+        
         glBindTexture(GL_TEXTURE_2D, 0);
     }
 
@@ -203,7 +211,7 @@ static ImVec2 ball_pos(0, 0);
 static bool ball_placed = false;
 
 static void DrawBall(float width, float height) {
-    float ball_size = 80.0f; 
+    float ball_size = 90.0f; // Tăng lên 90x90 cho to rõ
 
     if (!ball_placed) {
         ball_pos = ImVec2(width - ball_size - 20.0f, height * 0.35f);
@@ -244,15 +252,19 @@ static void DrawBall(float width, float height) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     
     if (g_icon_texture != 0) {
+        // Vẽ ảnh bo tròn (Sử dụng Anti-aliased)
         dl->AddImageRounded(
             (ImTextureID)(intptr_t)g_icon_texture, 
             wp, ImVec2(wp.x + ball_size, wp.y + ball_size), 
             ImVec2(0, 0), ImVec2(1, 1), 
             IM_COL32_WHITE, 
-            ball_size * 0.5f
+            ball_size * 0.5f,
+            ImDrawFlags_RoundCornersAll
         );
+        
+        // Viền trắng mỏng, nét mảnh (1.5f) và khử răng cưa
         ImVec2 center(wp.x + ball_size * 0.5f, wp.y + ball_size * 0.5f);
-        dl->AddCircle(center, ball_size * 0.5f - 1.0f, IM_COL32(255, 255, 255, 255), 48, 2.5f);
+        dl->AddCircle(center, ball_size * 0.5f - 1.0f, IM_COL32(255, 255, 255, 255), 64, 1.5f);
     } else {
         ImVec2 c(wp.x + ball_size * 0.5f, wp.y + ball_size * 0.5f);
         dl->AddCircleFilled(c, ball_size * 0.5f, IM_COL32(244, 247, 251, 255));
