@@ -1,6 +1,8 @@
 package com.andreo.terraria;
 
 import android.app.Activity;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.opengl.GLSurfaceView;
 import android.os.Bundle;
 import android.os.Process;
@@ -25,6 +27,7 @@ public class MainActivity extends Activity {
     public native void nativeOnTouch(int action, float x, float y);
     public native void initNativeCrashHandler(String path);
     public native void loadFontFromAssets(byte[] fontData);
+    public native void loadIconFromAssets(int w, int h, int[] pixels); // Thêm hàm mới
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -51,14 +54,30 @@ public class MainActivity extends Activity {
         File crashFile = new File(getExternalFilesDir(null), "crash.txt");
         initNativeCrashHandler(crashFile.getAbsolutePath());
 
+        // Load Font
         try {
-            InputStream is = getAssets().open("Roboto-Medium.ttf");
+            InputStream is = getAssets().open("Roboto-Bold.ttf");
             byte[] buffer = new byte[is.available()];
             is.read(buffer);
             is.close();
             loadFontFromAssets(buffer);
         } catch (Exception e) {
             Log.e("TerrariaMod", "Loi doc font: " + e.getMessage());
+        }
+
+        // Load Icon ảnh
+        try {
+            InputStream is = getAssets().open("icon.png");
+            Bitmap bitmap = BitmapFactory.decodeStream(is);
+            int width = bitmap.getWidth();
+            int height = bitmap.getHeight();
+            int[] pixels = new int[width * height];
+            bitmap.getPixels(pixels, 0, width, 0, 0, width, height);
+            loadIconFromAssets(width, height, pixels);
+            bitmap.recycle();
+            is.close();
+        } catch (Exception e) {
+            Log.e("TerrariaMod", "Loi doc icon: " + e.getMessage());
         }
 
         glView = new GLSurfaceView(this);
