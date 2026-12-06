@@ -23,15 +23,14 @@
 static char g_crash_path[256] = {0};
 static std::vector<unsigned char> g_font_data;
 
-// Biến toàn cục cho Icon
 static int g_icon_w = 0, g_icon_h = 0;
 static std::vector<unsigned int> g_icon_pixels;
 static GLuint g_icon_texture = 0;
 
 // Biến trạng thái
-static bool menu_disabled = false; // Tắt vĩnh viễn
+static bool menu_disabled = false; 
 static bool menu_open = true;
-static bool show_exit_confirm = false; // Bật hộp thoại
+static bool show_exit_confirm = false; 
 
 // ==================== THEME ====================
 static const ImU32 COL_ACCENT = IM_COL32(59, 130, 246, 255); 
@@ -150,17 +149,13 @@ static void init_imgui() {
     colors[ImGuiCol_ScrollbarGrab]         = ImVec4(0.30f, 0.35f, 0.40f, 1.00f);
     colors[ImGuiCol_ScrollbarGrabHovered]  = ImVec4(0.40f, 0.45f, 0.50f, 1.00f);
 
-    // Tạo texture Icon với Mipmap để có độ nét Full HD
     if (g_icon_texture == 0 && !g_icon_pixels.empty()) {
         glGenTextures(1, &g_icon_texture);
         glBindTexture(GL_TEXTURE_2D, g_icon_texture);
-        
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, g_icon_w, g_icon_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, g_icon_pixels.data());
-        glGenerateMipmap(GL_TEXTURE_2D); // Bắt buộc phải có để không bị mờ
-        
+        glGenerateMipmap(GL_TEXTURE_2D); 
         glBindTexture(GL_TEXTURE_2D, 0);
     }
 
@@ -195,20 +190,28 @@ static bool CustomCheckbox(const char* label, bool* v) {
     return pressed;
 }
 
+// ==================== FLOATING BALL & CLOSE BUTTON ====================
 static ImVec2 ball_pos(0, 0);
 static bool ball_placed = false;
 
 static void DrawBall(float width, float height) {
-    float ball_size = 90.0f; 
+    float base_size = 90.0f;   // Kích thước icon
+    float btn_size = 30.0f;    // Kích thước nút X
+    float window_size = base_size + 10.0f; // Tăng không gian window để chứa nút X
+
     if (!ball_placed) {
-        ball_pos = ImVec2(width - ball_size - 20.0f, height * 0.35f);
+        ball_pos = ImVec2(width - window_size - 20.0f, height * 0.35f);
         ball_placed = true;
     }
+
     ImGui::SetNextWindowPos(ball_pos, ImGuiCond_Always);
-    ImGui::SetNextWindowSize(ImVec2(ball_size, ball_size));
+    ImGui::SetNextWindowSize(ImVec2(window_size, window_size));
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
-    ImGui::Begin("##Ball", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBackground);
-    ImGui::InvisibleButton("##ballbtn", ImVec2(ball_size, ball_size));
+    ImGui::Begin("##BallWindow", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBackground);
+    
+    // 1. Vẽ Icon và xử lý kéo thả
+    ImGui::SetCursorPos(ImVec2(0, 10)); // Dịch icon xuống 1 chút
+    ImGui::InvisibleButton("##ballbtn", ImVec2(base_size, base_size));
 
     static bool dragging = false;
     static ImVec2 drag_off(0, 0);
@@ -222,27 +225,48 @@ static void DrawBall(float width, float height) {
     if (dragging && ImGui::IsItemActive()) {
         ImVec2 np(io.MousePos.x - drag_off.x, io.MousePos.y - drag_off.y);
         drag_total += ImFabs(np.x - ball_pos.x) + ImFabs(np.y - ball_pos.y);
-        np.x = ImClamp(np.x, 6.0f, width - ball_size - 6.0f);
-        np.y = ImClamp(np.y, 6.0f, height - ball_size - 6.0f);
+        np.x = ImClamp(np.x, 6.0f, width - window_size - 6.0f);
+        np.y = ImClamp(np.y, 6.0f, height - window_size - 6.0f);
         ball_pos = np;
     }
     if (ImGui::IsItemDeactivated()) {
         dragging = false;
-        if (drag_total < 14.0f) menu_open = true; 
+        if (drag_total < 14.0f) menu_open = true; // Chạm nhẹ để mở menu
     }
 
     ImVec2 wp = ImGui::GetWindowPos();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     
     if (g_icon_texture != 0) {
-        dl->AddImageRounded((ImTextureID)(intptr_t)g_icon_texture, wp, ImVec2(wp.x + ball_size, wp.y + ball_size), ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, ball_size * 0.5f, ImDrawFlags_RoundCornersAll);
-        ImVec2 center(wp.x + ball_size * 0.5f, wp.y + ball_size * 0.5f);
-        dl->AddCircle(center, ball_size * 0.5f - 1.0f, IM_COL32(255, 255, 255, 255), 64, 1.5f);
+        ImVec2 icon_p1(wp.x, wp.y + 10);
+        ImVec2 icon_p2(wp.x + base_size, wp.y + 10 + base_size);
+        dl->AddImageRounded((ImTextureID)(intptr_t)g_icon_texture, icon_p1, icon_p2, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, base_size * 0.5f, ImDrawFlags_RoundCornersAll);
+        ImVec2 center(wp.x + base_size * 0.5f, wp.y + 10 + base_size * 0.5f);
+        dl->AddCircle(center, base_size * 0.5f - 1.0f, IM_COL32(255, 255, 255, 255), 64, 1.5f);
     }
+
+    // 2. Vẽ Nút X nhỏ ở góc trên bên phải
+    ImGui::SetCursorPos(ImVec2(base_size - 10, 0)); 
+    if (ImGui::InvisibleButton("##close_ball", ImVec2(btn_size, btn_size))) {
+        show_exit_confirm = true;
+    }
+    
+    ImVec2 bx_min = ImGui::GetItemRectMin();
+    ImVec2 bx_max = ImGui::GetItemRectMax();
+    ImVec2 b_center((bx_min.x + bx_max.x) * 0.5f, (bx_min.y + bx_max.y) * 0.5f);
+
+    // Vẽ nền vòng tròn xanh lơ
+    dl->AddCircleFilled(b_center, btn_size * 0.5f, IM_COL32(110, 180, 190, 255));
+    // Vẽ dấu X nhỏ xíu màu đậm
+    float xr = 5.0f;
+    dl->AddLine(ImVec2(b_center.x - xr, b_center.y - xr), ImVec2(b_center.x + xr, b_center.y + xr), IM_COL32(40, 100, 110, 255), 2.5f);
+    dl->AddLine(ImVec2(b_center.x + xr, b_center.y - xr), ImVec2(b_center.x - xr, b_center.y + xr), IM_COL32(40, 100, 110, 255), 2.5f);
+
     ImGui::End();
     ImGui::PopStyleColor();
 }
 
+// ==================== MENU CHINH ====================
 static void DrawMenu() {
     ImGui::SetNextWindowSize(ImVec2(650, 500), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowPos(ImVec2(60, 110), ImGuiCond_FirstUseEver);
@@ -262,19 +286,15 @@ static void DrawMenu() {
     ImVec2 tsz = font->CalcTextSizeA(fontSize, 100000.0f, 0.0f, MENU_TITLE);
     dl->AddText(font, fontSize, ImVec2(p.x + (sz.x - tsz.x) * 0.5f, p.y + (HDR_H - tsz.y) * 0.5f), COL_TEXT_WHITE, MENU_TITLE);
 
-    // ================== NÚT X MỚI ==================
-    ImGui::SetCursorPos(ImVec2(sz.x - 42, 8));
-    if (ImGui::InvisibleButton("##close", ImVec2(34, 30))) show_exit_confirm = true;
+    // TRẢ LẠI NÚT X CŨ (2 ĐƯỜNG CHÉO)
+    ImGui::SetCursorPos(ImVec2(sz.x - 42, 9));
+    if (ImGui::InvisibleButton("##close", ImVec2(34, 28))) menu_open = false;
     ImVec2 cm = ImGui::GetItemRectMin();
     ImVec2 cx = ImGui::GetItemRectMax();
-    ImVec2 center((cm.x + cx.x) * 0.5f, (cm.y + cx.y) * 0.5f);
-    
-    // Vẽ vòng tròn màu xanh lơ nhạt
-    dl->AddCircleFilled(center, 14.0f, IM_COL32(110, 180, 190, 200));
-    // Vẽ dấu X màu xanh đậm
-    float xr = 5.0f;
-    dl->AddLine(ImVec2(center.x - xr, center.y - xr), ImVec2(center.x + xr, center.y + xr), IM_COL32(40, 100, 110, 255), 2.5f);
-    dl->AddLine(ImVec2(center.x + xr, center.y - xr), ImVec2(center.x - xr, center.y + xr), IM_COL32(40, 100, 110, 255), 2.5f);
+    ImVec2 cc((cm.x + cx.x) * 0.5f, (cm.y + cx.y) * 0.5f);
+    float xr = 7.0f;
+    dl->AddLine(ImVec2(cc.x - xr, cc.y - xr), ImVec2(cc.x + xr, cc.y + xr), COL_TEXT_WHITE, 2.4f);
+    dl->AddLine(ImVec2(cc.x + xr, cc.y - xr), ImVec2(cc.x - xr, cc.y + xr), COL_TEXT_WHITE, 2.4f);
 
     const float body_y = HDR_H + 10.0f;
     const float body_h = sz.y - body_y - 8.0f;
@@ -330,7 +350,6 @@ static void DrawMenu() {
     }
     ImGui::EndChild();
     ImGui::PopStyleColor();
-
     ImGui::End();
 
     // ================== HỘP THOẠI XÁC NHẬN ==================
@@ -362,10 +381,7 @@ static void DrawMenu() {
 }
 
 static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
-    if (menu_disabled) {
-        return orig_eglSwapBuffers(dpy, surf); // Đã tắt vĩnh viễn thì không vẽ gì nữa
-    }
-
+    if (menu_disabled) return orig_eglSwapBuffers(dpy, surf);
     if (!orig_eglSwapBuffers) return EGL_FALSE;
     if (!imgui_ready) init_imgui();
 
