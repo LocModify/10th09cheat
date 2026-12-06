@@ -24,12 +24,14 @@ static char g_crash_path[256] = {0};
 static std::vector<unsigned char> g_font_data;
 
 // ==================== THEME ====================
-static const ImU32 COL_HDR_TOP    = IM_COL32(50, 72, 100, 255);   // header gradient (tren) - navy dam giong demo
-static const ImU32 COL_HDR_BOT    = IM_COL32(28, 41, 58, 255);    // header gradient (duoi)
-static const ImU32 COL_ACCENT     = IM_COL32(64, 122, 202, 255);   // xanh chinh: tab active, checkbox, ball
-static const ImU32 COL_TAB_IDLE   = IM_COL32(38, 42, 49, 255);     // tab inactive
+static const ImU32 COL_HDR_TOP    = IM_COL32(60, 100, 164, 255);  // header gradient (tren) - xanh blue giong y ui demo
+static const ImU32 COL_HDR_BOT    = IM_COL32(38, 66, 114, 255);   // header gradient (duoi)
+static const ImU32 COL_ACCENT     = IM_COL32(64, 122, 202, 255);  // xanh chinh: tab active, checkbox, ball
+static const ImU32 COL_TAB_IDLE   = IM_COL32(38, 42, 49, 255);    // tab inactive
 static const ImU32 COL_TAB_HOVER  = IM_COL32(53, 60, 70, 255);
 static const ImU32 COL_TEXT_DIM   = IM_COL32(203, 208, 216, 255);
+static const char* MENU_TITLE     = "Terraria Mod Menu";  // tieu de header
+static const float TAB_FONT_SIZE  = 22.0f;               // co chu nho hon cho tab + title (gon giong ui demo)
 
 static ImU32 LerpCol(ImU32 a, ImU32 b, float t) {
     int ar = a & 0xFF, ag = (a >> 8) & 0xFF, ab = (a >> 16) & 0xFF, aa = (a >> 24) & 0xFF;
@@ -79,8 +81,6 @@ static bool menu_open = true;
 static int current_tab = 0;
 static bool is_hooked = false;
 static auto last_frame_time = std::chrono::high_resolution_clock::now();
-
-static const char* TAB_NAMES[4] = { "ESP", "Aim", "Function", "Item" };
 
 static void init_imgui() {
     IMGUI_CHECKVERSION();
@@ -272,11 +272,14 @@ static void DrawMenu() {
         y_prev = y1;
     }
 
-    // ===== 2. TITLE = TEN TAB HIEN TAI =====
-    float tw = ImGui::CalcTextSize(TAB_NAMES[current_tab]).x;
-    float th = ImGui::CalcTextSize(TAB_NAMES[current_tab]).y;
-    dl->AddText(ImVec2(p.x + (sz.x - tw) * 0.5f, p.y + (HDR_H - th) * 0.5f),
-                IM_COL32(255, 255, 255, 255), TAB_NAMES[current_tab]);
+    // ===== 2. TITLE = Terraria Mod Menu =====
+    {
+        ImFont* font = ImGui::GetFont();
+        ImVec2 tsz = font->CalcTextSizeA(TAB_FONT_SIZE, 100000.0f, 0.0f, MENU_TITLE);
+        dl->AddText(font, TAB_FONT_SIZE,
+                    ImVec2(p.x + (sz.x - tsz.x) * 0.5f, p.y + (HDR_H - tsz.y) * 0.5f),
+                    IM_COL32(255, 255, 255, 255), MENU_TITLE);
+    }
 
     // ===== 3. NUT CLOSE (X) =====
     ImGui::SetCursorPos(ImVec2(sz.x - 42, 9));
@@ -292,16 +295,16 @@ static void DrawMenu() {
     const float body_y = HDR_H + 10.0f;
     const float body_h = sz.y - body_y - 8.0f;
 
-    // --- cot tab trai ---
+    // --- cot tab trai (gon gon: nut 130x44, gap 10px, chu 22px giong ui demo) ---
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.039f, 0.047f, 0.059f, 1.00f));
     ImGui::SetCursorPos(ImVec2(8, body_y));
-    ImGui::BeginChild("LeftTabs", ImVec2(170, body_h), true);
+    ImGui::BeginChild("LeftTabs", ImVec2(150, body_h), true);
     {
         ImGui::SetCursorPos(ImVec2(10, 10));
         auto TabButton = [](const char* label, int id, int& current) {
             ImGui::PushID(id);
             ImVec2 pos = ImGui::GetCursorScreenPos();
-            ImVec2 size(150, 42);
+            ImVec2 size(130, 44);
 
             bool clicked = ImGui::InvisibleButton(label, size);
             if (clicked) current = id;
@@ -312,13 +315,15 @@ static void DrawMenu() {
             ImU32 bg_col = isActive ? COL_ACCENT : (hovered ? COL_TAB_HOVER : COL_TAB_IDLE);
             ImGui::GetWindowDrawList()->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), bg_col, 7.0f);
 
-            ImVec2 textSize = ImGui::CalcTextSize(label);
+            // Chu tab 22px nho hon -> ty le chu/nut giong ui demo
+            ImFont* font = ImGui::GetFont();
+            ImVec2 textSize = font->CalcTextSizeA(TAB_FONT_SIZE, 100000.0f, 0.0f, label);
             ImVec2 textPos = ImVec2(pos.x + (size.x - textSize.x) * 0.5f, pos.y + (size.y - textSize.y) * 0.5f);
             ImU32 text_col = isActive ? IM_COL32(255, 255, 255, 255) : COL_TEXT_DIM;
-            ImGui::GetWindowDrawList()->AddText(textPos, text_col, label);
+            ImGui::GetWindowDrawList()->AddText(font, TAB_FONT_SIZE, textPos, text_col, label);
 
             ImGui::PopID();
-            ImGui::Dummy(ImVec2(0, 6));
+            ImGui::Dummy(ImVec2(0, 2));  // giam khoang cach giua cac tab: 14px -> 10px cho gon giong demo
         };
 
         TabButton("ESP", 0, current_tab);
@@ -331,8 +336,8 @@ static void DrawMenu() {
 
     // --- cot noi dung phai ---
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.082f, 0.094f, 0.114f, 1.00f));
-    ImGui::SetCursorPos(ImVec2(186, body_y));
-    ImGui::BeginChild("RightContent", ImVec2(sz.x - 194.0f, body_h), true);
+    ImGui::SetCursorPos(ImVec2(166, body_y));
+    ImGui::BeginChild("RightContent", ImVec2(sz.x - 174.0f, body_h), true);
     {
         ImGui::Indent(12);
         ImGui::Dummy(ImVec2(0, 4));
