@@ -28,6 +28,11 @@ static int g_icon_w = 0, g_icon_h = 0;
 static std::vector<unsigned int> g_icon_pixels;
 static GLuint g_icon_texture = 0;
 
+// Biến trạng thái
+static bool menu_disabled = false; // Tắt vĩnh viễn
+static bool menu_open = true;
+static bool show_exit_confirm = false; // Bật hộp thoại
+
 // ==================== THEME ====================
 static const ImU32 COL_ACCENT = IM_COL32(59, 130, 246, 255); 
 static const ImU32 COL_HDR_BG = IM_COL32(45, 75, 120, 255); 
@@ -88,9 +93,7 @@ Java_com_andreo_terraria_MainActivity_loadIconFromAssets(JNIEnv* env, jobject, j
 }
 
 EGLBoolean (*orig_eglSwapBuffers)(EGLDisplay, EGLSurface) = nullptr;
-
 static bool imgui_ready = false;
-static bool menu_open = true;
 static int current_tab = 0;
 static bool is_hooked = false;
 static auto last_frame_time = std::chrono::high_resolution_clock::now();
@@ -121,8 +124,6 @@ static void init_imgui() {
     style.FrameRounding     = 6.0f;
     style.ScrollbarRounding = 8.0f;
     style.GrabRounding      = 8.0f;
-    
-    // BẬT KHỬ RĂNG CƯA
     style.AntiAliasedLines = true;
     style.AntiAliasedFill = true;
 
@@ -149,91 +150,73 @@ static void init_imgui() {
     colors[ImGuiCol_ScrollbarGrab]         = ImVec4(0.30f, 0.35f, 0.40f, 1.00f);
     colors[ImGuiCol_ScrollbarGrabHovered]  = ImVec4(0.40f, 0.45f, 0.50f, 1.00f);
 
+    // Tạo texture Icon với Mipmap để có độ nét Full HD
     if (g_icon_texture == 0 && !g_icon_pixels.empty()) {
         glGenTextures(1, &g_icon_texture);
         glBindTexture(GL_TEXTURE_2D, g_icon_texture);
         
-        // BẬT MIPMAP ĐỂ ẢNH KHÔNG BỊ MỜ KHI THU NHỎ
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, g_icon_w, g_icon_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, g_icon_pixels.data());
-        glGenerateMipmap(GL_TEXTURE_2D);
+        glGenerateMipmap(GL_TEXTURE_2D); // Bắt buộc phải có để không bị mờ
         
         glBindTexture(GL_TEXTURE_2D, 0);
     }
 
     ImGui_ImplOpenGL3_Init("#version 300 es");
     imgui_ready = true;
-    LOGI("=== IMGUI READY ===");
 }
 
 static bool CustomCheckbox(const char* label, bool* v) {
     ImGuiWindow* window = ImGui::GetCurrentWindow();
     if (window->SkipItems) return false;
-
     ImGuiContext& g = *GImGui;
     const ImGuiStyle& style = g.Style;
     const ImGuiID id = window->GetID(label);
     const ImVec2 label_size = ImGui::CalcTextSize(label, NULL, true);
-
     const float square_sz = ImGui::GetFrameHeight();
     const ImVec2 pos = window->DC.CursorPos;
     const ImRect total_bb(pos, ImVec2(pos.x + square_sz + (label_size.x > 0.0f ? style.ItemInnerSpacing.x + label_size.x : 0.0f), pos.y + square_sz));
-
     ImGui::ItemSize(total_bb, style.FramePadding.y);
     if (!ImGui::ItemAdd(total_bb, id)) return false;
-
     bool hovered, held;
     bool pressed = ImGui::ButtonBehavior(total_bb, id, &hovered, &held);
     if (pressed) { *v = !(*v); ImGui::MarkItemEdited(id); }
-
     const ImRect check_bb(pos, ImVec2(pos.x + square_sz, pos.y + square_sz));
-
     ImU32 bg_col = *v ? COL_ACCENT : (hovered ? IM_COL32(50, 56, 66, 255) : IM_COL32(35, 40, 48, 255));
-
     window->DrawList->AddRectFilled(check_bb.Min, check_bb.Max, bg_col, style.FrameRounding);
-    if (!*v)
-        window->DrawList->AddRect(check_bb.Min, check_bb.Max, IM_COL32(70, 80, 95, 255), style.FrameRounding, 0, 1.3f);
-
+    if (!*v) window->DrawList->AddRect(check_bb.Min, check_bb.Max, IM_COL32(70, 80, 95, 255), style.FrameRounding, 0, 1.3f);
     if (*v) {
         ImVec2 check_pos(check_bb.Min.x + square_sz * 0.22f, check_bb.Min.y + square_sz * 0.22f);
         ImGui::RenderCheckMark(window->DrawList, check_pos, IM_COL32(255, 255, 255, 255), square_sz * 0.56f);
     }
-
-    if (label_size.x > 0.0f) {
-        ImGui::RenderText(ImVec2(check_bb.Max.x + style.ItemInnerSpacing.x, check_bb.Min.y + (square_sz - label_size.y) * 0.5f), label);
-    }
+    if (label_size.x > 0.0f) ImGui::RenderText(ImVec2(check_bb.Max.x + style.ItemInnerSpacing.x, check_bb.Min.y + (square_sz - label_size.y) * 0.5f), label);
     return pressed;
 }
 
-// ==================== FLOATING BALL (ICON TRÒN KÉO THẢ) ====================
 static ImVec2 ball_pos(0, 0);
 static bool ball_placed = false;
 
 static void DrawBall(float width, float height) {
-    float ball_size = 90.0f; // Tăng lên 90x90 cho to rõ
-
+    float ball_size = 90.0f; 
     if (!ball_placed) {
         ball_pos = ImVec2(width - ball_size - 20.0f, height * 0.35f);
         ball_placed = true;
     }
-
     ImGui::SetNextWindowPos(ball_pos, ImGuiCond_Always);
     ImGui::SetNextWindowSize(ImVec2(ball_size, ball_size));
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
-    ImGui::Begin("##Ball", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoNav |
-                 ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBackground);
-    
+    ImGui::Begin("##Ball", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBackground);
     ImGui::InvisibleButton("##ballbtn", ImVec2(ball_size, ball_size));
 
     static bool dragging = false;
     static ImVec2 drag_off(0, 0);
     static float drag_total = 0;
-
     ImGuiIO& io = ImGui::GetIO();
+    
     if (ImGui::IsItemActivated()) {
-        dragging = true;
-        drag_total = 0;
+        dragging = true; drag_total = 0;
         drag_off = ImVec2(io.MousePos.x - ball_pos.x, io.MousePos.y - ball_pos.y);
     }
     if (dragging && ImGui::IsItemActive()) {
@@ -252,30 +235,14 @@ static void DrawBall(float width, float height) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     
     if (g_icon_texture != 0) {
-        // Vẽ ảnh bo tròn (Sử dụng Anti-aliased)
-        dl->AddImageRounded(
-            (ImTextureID)(intptr_t)g_icon_texture, 
-            wp, ImVec2(wp.x + ball_size, wp.y + ball_size), 
-            ImVec2(0, 0), ImVec2(1, 1), 
-            IM_COL32_WHITE, 
-            ball_size * 0.5f,
-            ImDrawFlags_RoundCornersAll
-        );
-        
-        // Viền trắng mỏng, nét mảnh (1.5f) và khử răng cưa
+        dl->AddImageRounded((ImTextureID)(intptr_t)g_icon_texture, wp, ImVec2(wp.x + ball_size, wp.y + ball_size), ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, ball_size * 0.5f, ImDrawFlags_RoundCornersAll);
         ImVec2 center(wp.x + ball_size * 0.5f, wp.y + ball_size * 0.5f);
         dl->AddCircle(center, ball_size * 0.5f - 1.0f, IM_COL32(255, 255, 255, 255), 64, 1.5f);
-    } else {
-        ImVec2 c(wp.x + ball_size * 0.5f, wp.y + ball_size * 0.5f);
-        dl->AddCircleFilled(c, ball_size * 0.5f, IM_COL32(244, 247, 251, 255));
-        dl->AddCircle(c, ball_size * 0.35f, COL_ACCENT, 0, 3.2f);
     }
-
     ImGui::End();
     ImGui::PopStyleColor();
 }
 
-// ==================== MENU CHINH ====================
 static void DrawMenu() {
     ImGui::SetNextWindowSize(ImVec2(650, 500), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowPos(ImVec2(60, 110), ImGuiCond_FirstUseEver);
@@ -287,7 +254,6 @@ static void DrawMenu() {
     ImGuiStyle& style = ImGui::GetStyle();
     ImFont* font = ImGui::GetFont(); 
     float fontSize = ImGui::GetFontSize(); 
-
     const float HDR_H = 46.0f;
 
     dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + HDR_H), COL_HDR_BG, style.WindowRounding, ImDrawFlags_RoundCornersTop);
@@ -296,14 +262,19 @@ static void DrawMenu() {
     ImVec2 tsz = font->CalcTextSizeA(fontSize, 100000.0f, 0.0f, MENU_TITLE);
     dl->AddText(font, fontSize, ImVec2(p.x + (sz.x - tsz.x) * 0.5f, p.y + (HDR_H - tsz.y) * 0.5f), COL_TEXT_WHITE, MENU_TITLE);
 
-    ImGui::SetCursorPos(ImVec2(sz.x - 42, 9));
-    if (ImGui::InvisibleButton("##close", ImVec2(34, 28))) menu_open = false;
+    // ================== NÚT X MỚI ==================
+    ImGui::SetCursorPos(ImVec2(sz.x - 42, 8));
+    if (ImGui::InvisibleButton("##close", ImVec2(34, 30))) show_exit_confirm = true;
     ImVec2 cm = ImGui::GetItemRectMin();
     ImVec2 cx = ImGui::GetItemRectMax();
-    ImVec2 cc((cm.x + cx.x) * 0.5f, (cm.y + cx.y) * 0.5f);
-    float xr = 7.0f;
-    dl->AddLine(ImVec2(cc.x - xr, cc.y - xr), ImVec2(cc.x + xr, cc.y + xr), COL_TEXT_WHITE, 2.4f);
-    dl->AddLine(ImVec2(cc.x + xr, cc.y - xr), ImVec2(cc.x - xr, cc.y + xr), COL_TEXT_WHITE, 2.4f);
+    ImVec2 center((cm.x + cx.x) * 0.5f, (cm.y + cx.y) * 0.5f);
+    
+    // Vẽ vòng tròn màu xanh lơ nhạt
+    dl->AddCircleFilled(center, 14.0f, IM_COL32(110, 180, 190, 200));
+    // Vẽ dấu X màu xanh đậm
+    float xr = 5.0f;
+    dl->AddLine(ImVec2(center.x - xr, center.y - xr), ImVec2(center.x + xr, center.y + xr), IM_COL32(40, 100, 110, 255), 2.5f);
+    dl->AddLine(ImVec2(center.x + xr, center.y - xr), ImVec2(center.x - xr, center.y + xr), IM_COL32(40, 100, 110, 255), 2.5f);
 
     const float body_y = HDR_H + 10.0f;
     const float body_h = sz.y - body_y - 8.0f;
@@ -313,31 +284,21 @@ static void DrawMenu() {
     ImGui::BeginChild("LeftTabs", ImVec2(180, body_h), true);
     {
         float child_width = ImGui::GetWindowWidth();
-        
         auto TabButton = [&font, fontSize, child_width](const char* label, int id, int& current) {
             ImGui::PushID(id);
             ImVec2 size(150, 45); 
-            float pos_x = (child_width - size.x) * 0.5f; 
-            
-            ImGui::SetCursorPosX(pos_x);
+            ImGui::SetCursorPosX((child_width - size.x) * 0.5f);
             ImVec2 pos = ImGui::GetCursorScreenPos();
-
             if (ImGui::InvisibleButton(label, size)) current = id;
-
             bool isActive = (current == id);
             bool hovered = ImGui::IsItemHovered();
-
             ImU32 bg_col = isActive ? COL_ACCENT : (hovered ? COL_TAB_HOVER : COL_TAB_IDLE);
             ImGui::GetWindowDrawList()->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), bg_col, 6.0f);
-
             ImVec2 textSize = font->CalcTextSizeA(fontSize, 100000.0f, 0.0f, label);
-            ImVec2 textPos = ImVec2(pos.x + (size.x - textSize.x) * 0.5f, pos.y + (size.y - textSize.y) * 0.5f);
-            ImGui::GetWindowDrawList()->AddText(font, fontSize, textPos, COL_TEXT_WHITE, label);
-
+            ImGui::GetWindowDrawList()->AddText(font, fontSize, ImVec2(pos.x + (size.x - textSize.x) * 0.5f, pos.y + (size.y - textSize.y) * 0.5f), COL_TEXT_WHITE, label);
             ImGui::PopID();
             ImGui::Dummy(ImVec2(0, 8)); 
         };
-
         ImGui::SetCursorPosY(10); 
         TabButton("ESP", 0, current_tab);
         TabButton("Aim", 1, current_tab);
@@ -351,59 +312,60 @@ static void DrawMenu() {
     ImGui::SetCursorPos(ImVec2(196, body_y)); 
     ImGui::BeginChild("RightContent", ImVec2(sz.x - 204.0f, body_h), true);
     {
-        ImGui::Indent(12);
-        ImGui::Dummy(ImVec2(0, 4));
-
+        ImGui::Indent(12); ImGui::Dummy(ImVec2(0, 4));
         if (current_tab == 0) {
-            static bool esp_enabled = false;
-            CustomCheckbox("ESP Enabled", &esp_enabled);
-
+            static bool esp_enabled = false; CustomCheckbox("ESP Enabled", &esp_enabled);
+            ImGui::Dummy(ImVec2(0, 4)); ImGui::TextColored(ImVec4(0.23f, 0.51f, 0.96f, 1.0f), "Heroes"); ImGui::Separator();
+            static bool enemy_heroes = false; CustomCheckbox("Enemy Heroes", &enemy_heroes);
+            static bool box = false, icon = false; CustomCheckbox("Box", &box); ImGui::SameLine(200); CustomCheckbox("Icon", &icon);
+            static bool hp_arc = false, hp_text = false; CustomCheckbox("HP Arc", &hp_arc); ImGui::SameLine(200); CustomCheckbox("HP Text", &hp_text);
+            static bool names = false, distance = false; CustomCheckbox("Names", &names); ImGui::SameLine(200); CustomCheckbox("Distance", &distance);
+            static bool skill_cd = false, ult_hud = false; CustomCheckbox("Skill CD", &skill_cd); ImGui::SameLine(200); CustomCheckbox("Ult HUD", &ult_hud);
             ImGui::Dummy(ImVec2(0, 4));
-            ImGui::TextColored(ImVec4(0.23f, 0.51f, 0.96f, 1.0f), "Heroes"); 
-            ImGui::Separator();
-
-            static bool enemy_heroes = false;
-            CustomCheckbox("Enemy Heroes", &enemy_heroes);
-
-            static bool box = false, icon = false;
-            CustomCheckbox("Box", &box); ImGui::SameLine(200); CustomCheckbox("Icon", &icon);
-
-            static bool hp_arc = false, hp_text = false;
-            CustomCheckbox("HP Arc", &hp_arc); ImGui::SameLine(200); CustomCheckbox("HP Text", &hp_text);
-
-            static bool names = false, distance = false;
-            CustomCheckbox("Names", &names); ImGui::SameLine(200); CustomCheckbox("Distance", &distance);
-
-            static bool skill_cd = false, ult_hud = false;
-            CustomCheckbox("Skill CD", &skill_cd); ImGui::SameLine(200); CustomCheckbox("Ult HUD", &ult_hud);
-
-            ImGui::Dummy(ImVec2(0, 4));
-
-            static int combo_idx = 0;
-            ImGui::SetNextItemWidth(180);
-            ImGui::Combo("##skillcd_mode", &combo_idx, "Always\0Enemy\0Local\0");
-            ImGui::SameLine();
-            ImGui::Text("Skill CD");
+            static int combo_idx = 0; ImGui::SetNextItemWidth(180); ImGui::Combo("##skillcd_mode", &combo_idx, "Always\0Enemy\0Local\0"); ImGui::SameLine(); ImGui::Text("Skill CD");
         } else if (current_tab == 1) {
-            static bool aim_enabled = false;
-            CustomCheckbox("Aim Enabled", &aim_enabled);
-        } else {
-            const char* msg = "Coming soon...";
-            ImVec2 ts = ImGui::CalcTextSize(msg);
-            ImVec2 cw = ImGui::GetWindowSize();
-            ImGui::SetCursorPos(ImVec2((cw.x - ts.x) * 0.5f, body_h * 0.35f));
-            ImGui::TextColored(ImVec4(0.55f, 0.58f, 0.63f, 1.0f), "%s", msg);
-        }
-
+            static bool aim_enabled = false; CustomCheckbox("Aim Enabled", &aim_enabled);
+        } else { ImGui::Text("Coming soon..."); }
         ImGui::Unindent(12);
     }
     ImGui::EndChild();
     ImGui::PopStyleColor();
 
     ImGui::End();
+
+    // ================== HỘP THOẠI XÁC NHẬN ==================
+    if (show_exit_confirm) {
+        ImGui::OpenPopup("Close Confirmation");
+        show_exit_confirm = false;
+    }
+
+    ImVec2 viewport_center = ImVec2(ImGui::GetIO().DisplaySize.x * 0.5f, ImGui::GetIO().DisplaySize.y * 0.5f);
+    ImGui::SetNextWindowPos(viewport_center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(350, 150));
+
+    if (ImGui::BeginPopupModal("Close Confirmation", NULL, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize)) {
+        ImGui::Dummy(ImVec2(0, 10));
+        ImGui::TextColored(ImVec4(1,1,1,1), "Ban co chac chan muon tat menu vinh vien?");
+        ImGui::Dummy(ImVec2(0, 20));
+        
+        if (ImGui::Button("Yes", ImVec2(140, 40))) {
+            menu_disabled = true;
+            menu_open = false;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine(190);
+        if (ImGui::Button("No", ImVec2(140, 40))) {
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
 }
 
 static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
+    if (menu_disabled) {
+        return orig_eglSwapBuffers(dpy, surf); // Đã tắt vĩnh viễn thì không vẽ gì nữa
+    }
+
     if (!orig_eglSwapBuffers) return EGL_FALSE;
     if (!imgui_ready) init_imgui();
 
@@ -448,16 +410,14 @@ Java_com_andreo_terraria_MainActivity_startHook(JNIEnv*, jobject) {
         LOGE("Loi khoi tao ShadowHook: %d", init_res);
         return;
     }
-
     shadowhook_hook_sym_name("libEGL.so", "eglSwapBuffers", (void*)hook_eglSwapBuffers, (void**)&orig_eglSwapBuffers);
-
     is_hooked = true;
     LOGI("=== DA CAI HOOK XONG ===");
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_andreo_terraria_MainActivity_nativeOnTouch(JNIEnv*, jobject, jint action, jfloat x, jfloat y) {
-    if (!imgui_ready) return;
+    if (menu_disabled || !imgui_ready) return;
     ImGuiIO& io = ImGui::GetIO();
     io.AddMousePosEvent(x, y);
     if (action == 0) {
