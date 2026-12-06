@@ -31,7 +31,6 @@ static GLuint g_icon_texture = 0;
 static bool menu_disabled = false; 
 static bool menu_open = true;
 static bool show_exit_confirm = false; 
-static int close_action = 0; // 1 = Thu nhỏ menu, 2 = Tắt vĩnh viễn
 
 // ==================== THEME ====================
 static const ImU32 COL_ACCENT = IM_COL32(59, 130, 246, 255); 
@@ -149,6 +148,10 @@ static void init_imgui() {
     colors[ImGuiCol_ScrollbarBg]           = ImVec4(0.02f, 0.02f, 0.02f, 0.00f);
     colors[ImGuiCol_ScrollbarGrab]         = ImVec4(0.30f, 0.35f, 0.40f, 1.00f);
     colors[ImGuiCol_ScrollbarGrabHovered]  = ImVec4(0.40f, 0.45f, 0.50f, 1.00f);
+    
+    colors[ImGuiCol_Button]                = ImVec4(0.18f, 0.36f, 0.60f, 1.00f);
+    colors[ImGuiCol_ButtonHovered]         = ImVec4(0.23f, 0.51f, 0.96f, 1.00f);
+    colors[ImGuiCol_ButtonActive]          = ImVec4(0.15f, 0.30f, 0.50f, 1.00f);
 
     if (g_icon_texture == 0 && !g_icon_pixels.empty()) {
         glGenTextures(1, &g_icon_texture);
@@ -191,27 +194,23 @@ static bool CustomCheckbox(const char* label, bool* v) {
     return pressed;
 }
 
-// ==================== FLOATING BALL & CLOSE BUTTON ====================
+// ==================== FLOATING BALL (CHỈ CÒN ICON) ====================
 static ImVec2 ball_pos(0, 0);
 static bool ball_placed = false;
 
 static void DrawBall(float width, float height) {
     float base_size = 90.0f;   
-    float btn_size = 44.0f;    // Tăng vùng chạm lên 44x44 cho dễ bấm
-    float window_size = base_size + 25.0f; // 115x115
 
     if (!ball_placed) {
-        ball_pos = ImVec2(width - window_size - 20.0f, height * 0.35f);
+        ball_pos = ImVec2(width - base_size - 20.0f, height * 0.35f);
         ball_placed = true;
     }
 
     ImGui::SetNextWindowPos(ball_pos, ImGuiCond_Always);
-    ImGui::SetNextWindowSize(ImVec2(window_size, window_size));
+    ImGui::SetNextWindowSize(ImVec2(base_size, base_size));
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
     ImGui::Begin("##BallWindow", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBackground);
     
-    // 1. ICON (Kéo thả)
-    ImGui::SetCursorPos(ImVec2(0, 25)); 
     ImGui::InvisibleButton("##ballbtn", ImVec2(base_size, base_size));
 
     static bool dragging = false;
@@ -226,8 +225,8 @@ static void DrawBall(float width, float height) {
     if (dragging && ImGui::IsItemActive()) {
         ImVec2 np(io.MousePos.x - drag_off.x, io.MousePos.y - drag_off.y);
         drag_total += ImFabs(np.x - ball_pos.x) + ImFabs(np.y - ball_pos.y);
-        np.x = ImClamp(np.x, 6.0f, width - window_size - 6.0f);
-        np.y = ImClamp(np.y, 6.0f, height - window_size - 6.0f);
+        np.x = ImClamp(np.x, 6.0f, width - base_size - 6.0f);
+        np.y = ImClamp(np.y, 6.0f, height - base_size - 6.0f);
         ball_pos = np;
     }
     if (ImGui::IsItemDeactivated()) {
@@ -239,40 +238,18 @@ static void DrawBall(float width, float height) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     
     if (g_icon_texture != 0) {
-        ImVec2 icon_p1(wp.x, wp.y + 25);
-        ImVec2 icon_p2(wp.x + base_size, wp.y + 25 + base_size);
+        ImVec2 icon_p1(wp.x, wp.y);
+        ImVec2 icon_p2(wp.x + base_size, wp.y + base_size);
         dl->AddImageRounded((ImTextureID)(intptr_t)g_icon_texture, icon_p1, icon_p2, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, base_size * 0.5f, ImDrawFlags_RoundCornersAll);
-        ImVec2 center(wp.x + base_size * 0.5f, wp.y + 25 + base_size * 0.5f);
+        ImVec2 center(wp.x + base_size * 0.5f, wp.y + base_size * 0.5f);
         dl->AddCircle(center, base_size * 0.5f - 1.0f, IM_COL32(255, 255, 255, 255), 64, 1.5f);
     }
-
-    // 2. NÚT X (Đóng vĩnh viễn)
-    ImGui::SetCursorPos(ImVec2(window_size - btn_size, 0)); 
-    if (ImGui::InvisibleButton("##close_ball", ImVec2(btn_size, btn_size))) {
-        close_action = 2; // Tắt vĩnh viễn
-        show_exit_confirm = true;
-    }
-    
-    ImVec2 bx_min = ImGui::GetItemRectMin();
-    ImVec2 bx_max = ImGui::GetItemRectMax();
-    ImVec2 b_center((bx_min.x + bx_max.x) * 0.5f, (bx_min.y + bx_max.y) * 0.5f);
-
-    float outer_radius = 18.0f; // To hơn
-    // Vẽ nền trong suốt màu xanh lơ nhạt
-    dl->AddCircleFilled(b_center, outer_radius, IM_COL32(100, 200, 210, 100)); 
-    // Vẽ viền ngoài xanh đậm
-    dl->AddCircle(b_center, outer_radius, IM_COL32(60, 150, 160, 255), 32, 2.0f);
-    
-    // Vẽ dấu X ở giữa, màu xanh đậm
-    float xr = 7.0f; // Dấu X to hơn
-    dl->AddLine(ImVec2(b_center.x - xr, b_center.y - xr), ImVec2(b_center.x + xr, b_center.y + xr), IM_COL32(60, 150, 160, 255), 3.5f);
-    dl->AddLine(ImVec2(b_center.x + xr, b_center.y - xr), ImVec2(b_center.x - xr, b_center.y + xr), IM_COL32(60, 150, 160, 255), 3.5f);
 
     ImGui::End();
     ImGui::PopStyleColor();
 }
 
-// ==================== MENU CHINH ==================
+// ==================== MENU CHINH ====================
 static void DrawMenu() {
     ImGui::SetNextWindowSize(ImVec2(650, 500), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowPos(ImVec2(60, 110), ImGuiCond_FirstUseEver);
@@ -292,10 +269,10 @@ static void DrawMenu() {
     ImVec2 tsz = font->CalcTextSizeA(fontSize, 100000.0f, 0.0f, MENU_TITLE);
     dl->AddText(font, fontSize, ImVec2(p.x + (sz.x - tsz.x) * 0.5f, p.y + (HDR_H - tsz.y) * 0.5f), COL_TEXT_WHITE, MENU_TITLE);
 
-    // Nút X trên Menu (Bấm vào sẽ hiện hộp thoại thu nhỏ)
+    // ================== NÚT X VÀ NÚT - ==================
+    // 1. Nút X (Tắt vĩnh viễn)
     ImGui::SetCursorPos(ImVec2(sz.x - 42, 9));
     if (ImGui::InvisibleButton("##close", ImVec2(34, 28))) {
-        close_action = 1; // Thu nhỏ
         show_exit_confirm = true;
     }
     ImVec2 cm = ImGui::GetItemRectMin();
@@ -304,6 +281,16 @@ static void DrawMenu() {
     float xr = 7.0f;
     dl->AddLine(ImVec2(cc.x - xr, cc.y - xr), ImVec2(cc.x + xr, cc.y + xr), COL_TEXT_WHITE, 2.4f);
     dl->AddLine(ImVec2(cc.x + xr, cc.y - xr), ImVec2(cc.x - xr, cc.y + xr), COL_TEXT_WHITE, 2.4f);
+
+    // 2. Nút - (Thu nhỏ)
+    ImGui::SetCursorPos(ImVec2(sz.x - 42 - 34, 9));
+    if (ImGui::InvisibleButton("##minimize", ImVec2(34, 28))) {
+        menu_open = false; 
+    }
+    ImVec2 mm = ImGui::GetItemRectMin();
+    ImVec2 mx = ImGui::GetItemRectMax();
+    ImVec2 mc((mm.x + mx.x) * 0.5f, (mm.y + mx.y) * 0.5f);
+    dl->AddLine(ImVec2(mc.x - 7.0f, mc.y), ImVec2(mc.x + 7.0f, mc.y), COL_TEXT_WHITE, 2.4f);
 
     const float body_y = HDR_H + 10.0f;
     const float body_h = sz.y - body_y - 8.0f;
@@ -369,35 +356,51 @@ static void DrawMenu() {
 
     ImVec2 viewport_center = ImVec2(ImGui::GetIO().DisplaySize.x * 0.5f, ImGui::GetIO().DisplaySize.y * 0.5f);
     ImGui::SetNextWindowPos(viewport_center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(350, 160));
+    ImGui::SetNextWindowSize(ImVec2(300, 150));
 
     if (ImGui::BeginPopupModal("Close Confirmation", NULL, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize)) {
+        float win_w = ImGui::GetWindowWidth();
+        
         // Căn giữa chữ "Close Menu?"
         const char* text = "Close Menu?";
         float tw = ImGui::CalcTextSize(text).x;
-        ImGui::Dummy(ImVec2(0, 15));
-        ImGui::SetCursorPosX((350 - tw) * 0.5f);
+        ImGui::Dummy(ImVec2(0, 20));
+        ImGui::SetCursorPosX((win_w - tw) * 0.5f);
         ImGui::TextColored(ImVec4(1,1,1,1), "%s", text);
         
-        ImGui::Dummy(ImVec2(0, 20));
+        ImGui::Dummy(ImVec2(0, 25));
         
         // Căn giữa 2 nút Yes / No
-        float bw = 100.0f; // Chiều rộng nút
+        float bw = 90.0f; 
         float spacing = 20.0f;
-        float start_x = (350.0f - (bw * 2 + spacing)) * 0.5f;
+        float start_x = (win_w - (bw * 2 + spacing)) * 0.5f;
         
         ImGui::SetCursorPosX(start_x);
-        if (ImGui::Button("Yes", ImVec2(bw, 35))) {
-            if (close_action == 1) {
-                menu_open = false; // Thu nhỏ thành icon
-            } else if (close_action == 2) {
-                menu_open = false;
-                menu_disabled = true; // Tắt vĩnh viễn
-            }
+        
+        // Vẽ nút tùy chỉnh để căn giữa chữ hoàn hảo
+        auto CenterButton = [](const char* label, ImVec2 size) {
+            ImVec2 pos = ImGui::GetCursorScreenPos();
+            bool pressed = ImGui::InvisibleButton(label, size);
+            bool hovered = ImGui::IsItemHovered();
+            ImU32 bg = ImGui::GetColorU32(hovered ? ImGuiCol_ButtonHovered : ImGuiCol_Button);
+            if (pressed) bg = ImGui::GetColorU32(ImGuiCol_ButtonActive);
+            
+            ImGui::GetWindowDrawList()->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), bg, 4.0f);
+            
+            ImVec2 textSize = ImGui::CalcTextSize(label);
+            // Trừ đi 1.0f để chữ dịch lên trên một chút, khớp với font
+            ImVec2 textPos = ImVec2(pos.x + (size.x - textSize.x) * 0.5f, pos.y + (size.y - textSize.y) * 0.5f - 1.0f);
+            ImGui::GetWindowDrawList()->AddText(textPos, IM_COL32(255, 255, 255, 255), label);
+            return pressed;
+        };
+
+        if (CenterButton("Yes", ImVec2(bw, 35))) {
+            menu_open = false;
+            menu_disabled = true; 
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine(0, spacing);
-        if (ImGui::Button("No", ImVec2(bw, 35))) {
+        if (CenterButton("No", ImVec2(bw, 35))) {
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
