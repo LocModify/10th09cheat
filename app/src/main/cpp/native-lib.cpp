@@ -24,23 +24,19 @@ static char g_crash_path[256] = {0};
 static std::vector<unsigned char> g_font_data;
 
 // ==================== THEME ====================
-static const ImU32 COL_HDR_TOP    = IM_COL32(60, 100, 164, 255);  // header gradient (tren) - xanh blue giong y ui demo
-static const ImU32 COL_HDR_BOT    = IM_COL32(38, 66, 114, 255);   // header gradient (duoi)
-static const ImU32 COL_ACCENT     = IM_COL32(64, 122, 202, 255);  // xanh chinh: tab active, checkbox, ball
-static const ImU32 COL_TAB_IDLE   = IM_COL32(38, 42, 49, 255);    // tab inactive
-static const ImU32 COL_TAB_HOVER  = IM_COL32(53, 60, 70, 255);
-static const ImU32 COL_TEXT_DIM   = IM_COL32(203, 208, 216, 255);
-static const char* MENU_TITLE     = "Terraria Mod Menu";  // tieu de header
-static const float TAB_FONT_SIZE  = 22.0f;               // co chu nho hon cho tab + title (gon giong ui demo)
+// Màu xanh chủ đạo, đồng bộ với checkbox và tab active
+static const ImU32 COL_ACCENT = IM_COL32(64, 122, 202, 255);
 
-static ImU32 LerpCol(ImU32 a, ImU32 b, float t) {
-    int ar = a & 0xFF, ag = (a >> 8) & 0xFF, ab = (a >> 16) & 0xFF, aa = (a >> 24) & 0xFF;
-    int br = b & 0xFF, bg = (b >> 8) & 0xFF, bb = (b >> 16) & 0xFF, ba2 = (b >> 24) & 0xFF;
-    return IM_COL32(ar + (int)((br - ar) * t),
-                    ag + (int)((bg - ag) * t),
-                    ab + (int)((bb - ab) * t),
-                    aa + (int)((ba2 - aa) * t));
-}
+// Màu nền tab (tối, nhưng không quá đen)
+static const ImU32 COL_TAB_IDLE   = IM_COL32(38, 42, 49, 255);
+static const ImU32 COL_TAB_HOVER  = IM_COL32(53, 60, 70, 255);
+
+// Màu chữ tab: Trắng sáng khi active, Xám sáng khi không active
+static const ImU32 COL_TEXT_ACTIVE = IM_COL32(255, 255, 255, 255);
+static const ImU32 COL_TEXT_IDLE   = IM_COL32(220, 225, 230, 255);
+
+static const char* MENU_TITLE = "Terraria Mod Menu";
+static const float TAB_FONT_SIZE = 22.0f;
 
 void native_crash_handler(int sig) {
     int fd = open(g_crash_path, O_WRONLY | O_CREAT | O_APPEND, 0666);
@@ -227,8 +223,8 @@ static void DrawBall(float width, float height) {
     }
     if (ImGui::IsItemDeactivated()) {
         dragging = false;
-        if (drag_total < 14.0f) menu_open = true;  // cham nhe = mo menu
-        ball_pos.x = (ball_pos.x + 32.0f > width * 0.5f) ? (width - 70.0f) : 6.0f;  // snap 2 canh man hinh
+        if (drag_total < 14.0f) menu_open = true;
+        ball_pos.x = (ball_pos.x + 32.0f > width * 0.5f) ? (width - 70.0f) : 6.0f;
     }
 
     ImVec2 wp = ImGui::GetWindowPos();
@@ -253,26 +249,33 @@ static void DrawMenu() {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImGuiStyle& style = ImGui::GetStyle();
 
-    // ===== 1. HEADER GRADIENT XANH (MUOT, KHONG DUONG CHI DEN) =====
+    // ===== 1. HEADER GRADIENT BÓNG & TRONG =====
     const float HDR_H = 46.0f;
-    // Doan dau cao 12px de bo goc tren (radius 10) nam tron trong doan -> goc that su tron
-    const int STEPS = 24;
-    const float FIRST_H = 12.0f;
-    float y_prev = p.y;
-    for (int i = 0; i < STEPS; i++) {
-        float seg_h = (i == 0) ? FIRST_H : (HDR_H - FIRST_H) / (float)(STEPS - 1);
-        float y0 = y_prev;
-        float y1 = y0 + seg_h;
-        float t = (float)i / (float)(STEPS - 1);
-        ImU32 c = LerpCol(COL_HDR_TOP, COL_HDR_BOT, t);
-        // Keo dai 1px ve cuoi de lap day khe Anti-Aliasing giua cac doan => het duong chi den
-        float y1_ext = (i < STEPS - 1) ? (y1 + 1.0f) : y1;
-        dl->AddRectFilled(ImVec2(p.x, y0), ImVec2(p.x + sz.x, y1_ext), c, style.WindowRounding,
-                          i == 0 ? ImDrawFlags_RoundCornersTop : ImDrawFlags_None);
-        y_prev = y1;
-    }
 
-    // ===== 2. TITLE = Terraria Mod Menu =====
+    // Gradient chính: Từ xanh đậm ở trên xuống xanh sáng hơn ở dưới
+    ImU32 top_col = IM_COL32(30, 60, 110, 255);    // Xanh navy đậm
+    ImU32 bot_col = IM_COL32(60, 130, 220, 255);   // Xanh sáng hơn
+
+    // Vẽ nền gradient
+    dl->AddRectFilledMultiColor(
+        p, ImVec2(p.x + sz.x, p.y + HDR_H),
+        top_col, top_col, bot_col, bot_col
+    );
+
+    // Lớp phủ gradient trong suốt để tạo hiệu ứng "bóng" (highlight)
+    dl->AddRectFilledMultiColor(
+        p, ImVec2(p.x + sz.x, p.y + HDR_H * 0.4f),
+        IM_COL32(255, 255, 255, 40), IM_COL32(255, 255, 255, 40),
+        IM_COL32(255, 255, 255, 0),  IM_COL32(255, 255, 255, 0)
+    );
+
+    // Viền mỏng để tăng độ sắc nét
+    dl->AddRect(
+        p, ImVec2(p.x + sz.x, p.y + HDR_H),
+        IM_COL32(100, 150, 255, 150), style.WindowRounding, ImDrawFlags_RoundCornersTop, 1.0f
+    );
+
+    // ===== 2. TITLE =====
     {
         ImFont* font = ImGui::GetFont();
         ImVec2 tsz = font->CalcTextSizeA(TAB_FONT_SIZE, 100000.0f, 0.0f, MENU_TITLE);
@@ -281,7 +284,7 @@ static void DrawMenu() {
                     IM_COL32(255, 255, 255, 255), MENU_TITLE);
     }
 
-    // ===== 3. NUT CLOSE (X) =====
+    // ===== 3. NÚT CLOSE (X) =====
     ImGui::SetCursorPos(ImVec2(sz.x - 42, 9));
     if (ImGui::InvisibleButton("##close", ImVec2(34, 28))) menu_open = false;
     ImVec2 cm = ImGui::GetItemRectMin();
@@ -295,16 +298,16 @@ static void DrawMenu() {
     const float body_y = HDR_H + 10.0f;
     const float body_h = sz.y - body_y - 8.0f;
 
-    // --- cot tab trai (gon gon: nut 130x44, gap 10px, chu 22px giong ui demo) ---
+    // --- Cột tab trái (Rộng hơn: 170px, nút 150x46) ---
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.039f, 0.047f, 0.059f, 1.00f));
     ImGui::SetCursorPos(ImVec2(8, body_y));
-    ImGui::BeginChild("LeftTabs", ImVec2(150, body_h), true);
+    ImGui::BeginChild("LeftTabs", ImVec2(170, body_h), true);
     {
         ImGui::SetCursorPos(ImVec2(10, 10));
         auto TabButton = [](const char* label, int id, int& current) {
             ImGui::PushID(id);
             ImVec2 pos = ImGui::GetCursorScreenPos();
-            ImVec2 size(130, 44);
+            ImVec2 size(150, 46); // Kích thước lớn hơn
 
             bool clicked = ImGui::InvisibleButton(label, size);
             if (clicked) current = id;
@@ -315,15 +318,15 @@ static void DrawMenu() {
             ImU32 bg_col = isActive ? COL_ACCENT : (hovered ? COL_TAB_HOVER : COL_TAB_IDLE);
             ImGui::GetWindowDrawList()->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), bg_col, 7.0f);
 
-            // Chu tab 22px nho hon -> ty le chu/nut giong ui demo
+            // Chữ tab căn giữa hoàn hảo, màu sáng
             ImFont* font = ImGui::GetFont();
             ImVec2 textSize = font->CalcTextSizeA(TAB_FONT_SIZE, 100000.0f, 0.0f, label);
             ImVec2 textPos = ImVec2(pos.x + (size.x - textSize.x) * 0.5f, pos.y + (size.y - textSize.y) * 0.5f);
-            ImU32 text_col = isActive ? IM_COL32(255, 255, 255, 255) : COL_TEXT_DIM;
+            ImU32 text_col = isActive ? COL_TEXT_ACTIVE : COL_TEXT_IDLE;
             ImGui::GetWindowDrawList()->AddText(font, TAB_FONT_SIZE, textPos, text_col, label);
 
             ImGui::PopID();
-            ImGui::Dummy(ImVec2(0, 2));  // giam khoang cach giua cac tab: 14px -> 10px cho gon giong demo
+            ImGui::Dummy(ImVec2(0, 2));
         };
 
         TabButton("ESP", 0, current_tab);
@@ -334,10 +337,10 @@ static void DrawMenu() {
     ImGui::EndChild();
     ImGui::PopStyleColor();
 
-    // --- cot noi dung phai ---
+    // --- Cột nội dung phải ---
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.082f, 0.094f, 0.114f, 1.00f));
-    ImGui::SetCursorPos(ImVec2(166, body_y));
-    ImGui::BeginChild("RightContent", ImVec2(sz.x - 174.0f, body_h), true);
+    ImGui::SetCursorPos(ImVec2(186, body_y)); // Dịch sang phải do cột trái rộng hơn
+    ImGui::BeginChild("RightContent", ImVec2(sz.x - 194.0f, body_h), true);
     {
         ImGui::Indent(12);
         ImGui::Dummy(ImVec2(0, 4));
