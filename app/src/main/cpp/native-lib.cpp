@@ -68,7 +68,6 @@ Java_com_andreo_terraria_MainActivity_loadFontFromAssets(JNIEnv* env, jobject, j
     env->ReleaseByteArrayElements(fontData, bytes, JNI_ABORT);
 }
 
-// Nhận pixel ảnh từ Java và chuyển sang định dạng RGBA
 extern "C" JNIEXPORT void JNICALL
 Java_com_andreo_terraria_MainActivity_loadIconFromAssets(JNIEnv* env, jobject, jint w, jint h, jintArray pixels) {
     g_icon_w = w;
@@ -83,7 +82,6 @@ Java_com_andreo_terraria_MainActivity_loadIconFromAssets(JNIEnv* env, jobject, j
         unsigned int g = (c >> 8) & 0xFF;
         unsigned int b = c & 0xFF;
         unsigned int a = (c >> 24) & 0xFF;
-        // OpenGL ES expects RGBA, define it as little-endian int -> AABBGGRR
         g_icon_pixels[i] = r | (g << 8) | (b << 16) | (a << 24);
     }
     env->ReleaseIntArrayElements(pixels, arr, JNI_ABORT);
@@ -145,7 +143,6 @@ static void init_imgui() {
     colors[ImGuiCol_ScrollbarGrab]         = ImVec4(0.30f, 0.35f, 0.40f, 1.00f);
     colors[ImGuiCol_ScrollbarGrabHovered]  = ImVec4(0.40f, 0.45f, 0.50f, 1.00f);
 
-    // Tạo OpenGL Texture cho Icon (nếu đã load pixel)
     if (g_icon_texture == 0 && !g_icon_pixels.empty()) {
         glGenTextures(1, &g_icon_texture);
         glBindTexture(GL_TEXTURE_2D, g_icon_texture);
@@ -204,7 +201,7 @@ static ImVec2 ball_pos(0, 0);
 static bool ball_placed = false;
 
 static void DrawBall(float width, float height) {
-    float ball_size = 64.0f; // Kích thước icon vừa phải (64x64)
+    float ball_size = 64.0f; 
 
     if (!ball_placed) {
         ball_pos = ImVec2(width - ball_size - 15.0f, height * 0.35f);
@@ -238,14 +235,13 @@ static void DrawBall(float width, float height) {
     }
     if (ImGui::IsItemDeactivated()) {
         dragging = false;
-        if (drag_total < 14.0f) menu_open = true; // Chạm nhẹ để mở menu
+        if (drag_total < 14.0f) menu_open = true; 
     }
 
     ImVec2 wp = ImGui::GetWindowPos();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     
     if (g_icon_texture != 0) {
-        // Vẽ ảnh và bo tròn (rounding = ball_size / 2)
         dl->AddImageRounded(
             (ImTextureID)(intptr_t)g_icon_texture, 
             wp, ImVec2(wp.x + ball_size, wp.y + ball_size), 
@@ -253,10 +249,10 @@ static void DrawBall(float width, float height) {
             IM_COL32_WHITE, 
             ball_size * 0.5f
         );
-        // Thêm viền trắng mỏng xung quanh để icon nổi bật
-        dl->AddCircle(wp + ImVec2(ball_size * 0.5f, ball_size * 0.5f), ball_size * 0.5f, IM_COL32(255, 255, 255, 200), 32, 2.0f);
+        // FIX LỖI CỘNG VECTOR Ở ĐÂY
+        ImVec2 center(wp.x + ball_size * 0.5f, wp.y + ball_size * 0.5f);
+        dl->AddCircle(center, ball_size * 0.5f, IM_COL32(255, 255, 255, 200), 32, 2.0f);
     } else {
-        // Fallback nếu chưa load được ảnh
         ImVec2 c(wp.x + ball_size * 0.5f, wp.y + ball_size * 0.5f);
         dl->AddCircleFilled(c, ball_size * 0.5f, IM_COL32(244, 247, 251, 255));
         dl->AddCircle(c, ball_size * 0.35f, COL_ACCENT, 0, 3.2f);
@@ -281,15 +277,12 @@ static void DrawMenu() {
 
     const float HDR_H = 46.0f;
 
-    // Header màu Navy nhạt, bo góc
     dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + HDR_H), COL_HDR_BG, style.WindowRounding, ImDrawFlags_RoundCornersTop);
     dl->AddRect(p, ImVec2(p.x + sz.x, p.y + HDR_H), IM_COL32(100, 130, 180, 180), style.WindowRounding, ImDrawFlags_RoundCornersTop, 1.0f);
 
-    // Title
     ImVec2 tsz = font->CalcTextSizeA(fontSize, 100000.0f, 0.0f, MENU_TITLE);
     dl->AddText(font, fontSize, ImVec2(p.x + (sz.x - tsz.x) * 0.5f, p.y + (HDR_H - tsz.y) * 0.5f), COL_TEXT_WHITE, MENU_TITLE);
 
-    // Nút Close (X)
     ImGui::SetCursorPos(ImVec2(sz.x - 42, 9));
     if (ImGui::InvisibleButton("##close", ImVec2(34, 28))) menu_open = false;
     ImVec2 cm = ImGui::GetItemRectMin();
@@ -302,7 +295,6 @@ static void DrawMenu() {
     const float body_y = HDR_H + 10.0f;
     const float body_h = sz.y - body_y - 8.0f;
 
-    // Cột Tab
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.06f, 0.07f, 0.09f, 1.00f));
     ImGui::SetCursorPos(ImVec2(8, body_y));
     ImGui::BeginChild("LeftTabs", ImVec2(180, body_h), true);
@@ -342,7 +334,6 @@ static void DrawMenu() {
     ImGui::EndChild();
     ImGui::PopStyleColor();
 
-    // Cột Nội dung
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.10f, 0.11f, 0.14f, 1.00f));
     ImGui::SetCursorPos(ImVec2(196, body_y)); 
     ImGui::BeginChild("RightContent", ImVec2(sz.x - 204.0f, body_h), true);
