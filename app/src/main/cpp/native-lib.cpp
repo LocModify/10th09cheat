@@ -24,11 +24,8 @@ static char g_crash_path[256] = {0};
 static std::vector<unsigned char> g_font_data;
 
 // ==================== THEME ====================
-// Xanh dương rực rỡ (#3B82F6)
+// Màu xanh dương sáng rực rỡ (chuẩn #3B82F6)
 static const ImU32 COL_ACCENT = IM_COL32(59, 130, 246, 255); 
-// Xanh đậm hơn một chút để làm gradient header (#2563EB)
-static const ImU32 COL_ACCENT_DARK = IM_COL32(37, 99, 235, 255); 
-
 static const ImU32 COL_TAB_IDLE = IM_COL32(50, 56, 66, 255); 
 static const ImU32 COL_TAB_HOVER = IM_COL32(65, 72, 85, 255); 
 static const ImU32 COL_TEXT_WHITE = IM_COL32(255, 255, 255, 255);
@@ -112,10 +109,10 @@ static void init_imgui() {
     colors[ImGuiCol_Text]                  = ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
     colors[ImGuiCol_Border]                = ImVec4(0.20f, 0.25f, 0.30f, 1.00f);
     
-    // Ô COMBO BOX & INPUT (Sáng lên, màu xanh khi active)
+    // Ô COMBO BOX & INPUT (Màu xanh sáng khi active)
     colors[ImGuiCol_FrameBg]               = ImVec4(0.15f, 0.17f, 0.21f, 1.00f);
     colors[ImGuiCol_FrameBgHovered]        = ImVec4(0.20f, 0.23f, 0.28f, 1.00f);
-    colors[ImGuiCol_FrameBgActive]         = ImVec4(0.23f, 0.51f, 0.96f, 1.00f); // Màu xanh sáng
+    colors[ImGuiCol_FrameBgActive]         = ImVec4(0.23f, 0.51f, 0.96f, 1.00f); // Xanh sáng (#3B82F6)
     colors[ImGuiCol_CheckMark]             = ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
     
     // DROPDOWN POPUP (Danh sách xổ xuống)
@@ -172,7 +169,7 @@ static bool CustomCheckbox(const char* label, bool* v) {
     return pressed;
 }
 
-// ==================== FLOATING BALL (Nút bật menu) ====================
+// ==================== FLOATING BALL ====================
 static ImVec2 ball_pos(0, 0);
 static bool ball_placed = false;
 
@@ -236,18 +233,16 @@ static void DrawMenu() {
     ImFont* font = ImGui::GetFont(); 
     float fontSize = ImGui::GetFontSize(); 
 
-    // ===== 1. HEADER (GRADIENT XANH RỰC RỠ) =====
+    // ===== 1. HEADER (MÀU PHẲNG SÁNG, BO GÓC) =====
     const float HDR_H = 46.0f;
 
-    // Vẽ nền gradient từ xanh đậm lên xanh sáng
-    dl->AddRectFilledMultiColor(
-        p, ImVec2(p.x + sz.x, p.y + HDR_H),
-        COL_ACCENT_DARK, COL_ACCENT_DARK, COL_ACCENT, COL_ACCENT
-    );
+    // Màu nền xanh sáng phẳng
+    dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + HDR_H), COL_ACCENT, style.WindowRounding, ImDrawFlags_RoundCornersTop);
     
-    // Viền sáng bóng ở trên
-    dl->AddLine(ImVec2(p.x + style.WindowRounding, p.y + 1), ImVec2(p.x + sz.x - style.WindowRounding, p.y + 1), IM_COL32(255, 255, 255, 100), 1.5f);
-    // Viền ngoài
+    // Đường highlight bóng mờ ở trên cùng
+    dl->AddLine(ImVec2(p.x + style.WindowRounding, p.y + 1.5f), ImVec2(p.x + sz.x - style.WindowRounding, p.y + 1.5f), IM_COL32(255, 255, 255, 120), 1.5f);
+    
+    // Viền mỏng bên ngoài header
     dl->AddRect(p, ImVec2(p.x + sz.x, p.y + HDR_H), IM_COL32(100, 150, 255, 200), style.WindowRounding, ImDrawFlags_RoundCornersTop, 1.0f);
 
     // Title
@@ -321,7 +316,7 @@ static void DrawMenu() {
             CustomCheckbox("ESP Enabled", &esp_enabled);
 
             ImGui::Dummy(ImVec2(0, 4));
-            ImGui::TextColored(ImVec4(0.23f, 0.51f, 0.96f, 1.0f), "Heroes"); // Chữ xanh sáng
+            ImGui::TextColored(ImVec4(0.23f, 0.51f, 0.96f, 1.0f), "Heroes"); 
             ImGui::Separator();
 
             static bool enemy_heroes = false;
@@ -387,7 +382,6 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
             ImGui_ImplOpenGL3_NewFrame();
             ImGui::NewFrame();
 
-            // LOGIC BẬT TẮT MENU VÀ NÚT NỔI
             if (menu_open) {
                 DrawMenu();
             } else {
