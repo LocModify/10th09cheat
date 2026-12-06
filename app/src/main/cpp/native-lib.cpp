@@ -24,12 +24,12 @@ static char g_crash_path[256] = {0};
 static std::vector<unsigned char> g_font_data;
 
 // ==================== THEME ====================
-// Màu xanh chủ đạo, đồng bộ với checkbox và tab active
-static const ImU32 COL_ACCENT = IM_COL32(64, 122, 202, 255);
+// Màu xanh chủ đạo, đồng bộ với checkbox và tab active (chuẩn ảnh demo)
+static const ImU32 COL_ACCENT = IM_COL32(59, 130, 246, 255); // #3B82F6
 
 // Màu nền tab (tối, nhưng không quá đen)
-static const ImU32 COL_TAB_IDLE   = IM_COL32(38, 42, 49, 255);
-static const ImU32 COL_TAB_HOVER  = IM_COL32(53, 60, 70, 255);
+static const ImU32 COL_TAB_IDLE   = IM_COL32(34, 38, 43, 255);
+static const ImU32 COL_TAB_HOVER  = IM_COL32(45, 50, 58, 255);
 
 // Màu chữ tab: Trắng sáng khi active, Xám sáng khi không active
 static const ImU32 COL_TEXT_ACTIVE = IM_COL32(255, 255, 255, 255);
@@ -99,8 +99,8 @@ static void init_imgui() {
     io.FontGlobalScale = 1.0f;
 
     ImGuiStyle& style = ImGui::GetStyle();
-    style.WindowRounding    = 10.0f;
-    style.ChildRounding     = 8.0f;
+    style.WindowRounding    = 8.0f;
+    style.ChildRounding     = 6.0f;
     style.FrameRounding     = 6.0f;
     style.ScrollbarRounding = 8.0f;
     style.GrabRounding      = 8.0f;
@@ -252,21 +252,21 @@ static void DrawMenu() {
     // ===== 1. HEADER GRADIENT BÓNG & TRONG =====
     const float HDR_H = 46.0f;
 
-    // Gradient chính: Từ xanh đậm ở trên xuống xanh sáng hơn ở dưới
-    ImU32 top_col = IM_COL32(30, 60, 110, 255);    // Xanh navy đậm
-    ImU32 bot_col = IM_COL32(60, 130, 220, 255);   // Xanh sáng hơn
+    // Màu gradient cho Header (Xanh đậm ở trên, xanh sáng ở dưới)
+    ImU32 top_col = IM_COL32(30, 55, 100, 255); 
+    ImU32 bot_col = IM_COL32(50, 100, 170, 255); 
 
     // Vẽ nền gradient
     dl->AddRectFilledMultiColor(
         p, ImVec2(p.x + sz.x, p.y + HDR_H),
         top_col, top_col, bot_col, bot_col
     );
-
-    // Lớp phủ gradient trong suốt để tạo hiệu ứng "bóng" (highlight)
+    
+    // Lớp Highlight (bóng) trên cùng để tạo cảm giác kính trong suốt
     dl->AddRectFilledMultiColor(
-        p, ImVec2(p.x + sz.x, p.y + HDR_H * 0.4f),
-        IM_COL32(255, 255, 255, 40), IM_COL32(255, 255, 255, 40),
-        IM_COL32(255, 255, 255, 0),  IM_COL32(255, 255, 255, 0)
+        p, ImVec2(p.x + sz.x, p.y + 2.0f),
+        IM_COL32(255, 255, 255, 80), IM_COL32(255, 255, 255, 80),
+        IM_COL32(255, 255, 255, 0), IM_COL32(255, 255, 255, 0)
     );
 
     // Viền mỏng để tăng độ sắc nét
@@ -298,16 +298,16 @@ static void DrawMenu() {
     const float body_y = HDR_H + 10.0f;
     const float body_h = sz.y - body_y - 8.0f;
 
-    // --- Cột tab trái (Rộng hơn: 170px, nút 150x46) ---
+    // --- Cột tab trái (Kích thước y như ảnh demo) ---
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.039f, 0.047f, 0.059f, 1.00f));
     ImGui::SetCursorPos(ImVec2(8, body_y));
-    ImGui::BeginChild("LeftTabs", ImVec2(170, body_h), true);
+    ImGui::BeginChild("LeftTabs", ImVec2(145, body_h), true); // Thu hẹp lại 145px
     {
         ImGui::SetCursorPos(ImVec2(10, 10));
         auto TabButton = [](const char* label, int id, int& current) {
             ImGui::PushID(id);
             ImVec2 pos = ImGui::GetCursorScreenPos();
-            ImVec2 size(150, 46); // Kích thước lớn hơn
+            ImVec2 size(125, 40); // Thu nhỏ nút lại
 
             bool clicked = ImGui::InvisibleButton(label, size);
             if (clicked) current = id;
@@ -316,9 +316,8 @@ static void DrawMenu() {
             bool hovered = ImGui::IsItemHovered();
 
             ImU32 bg_col = isActive ? COL_ACCENT : (hovered ? COL_TAB_HOVER : COL_TAB_IDLE);
-            ImGui::GetWindowDrawList()->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), bg_col, 7.0f);
+            ImGui::GetWindowDrawList()->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), bg_col, 6.0f);
 
-            // Chữ tab căn giữa hoàn hảo, màu sáng
             ImFont* font = ImGui::GetFont();
             ImVec2 textSize = font->CalcTextSizeA(TAB_FONT_SIZE, 100000.0f, 0.0f, label);
             ImVec2 textPos = ImVec2(pos.x + (size.x - textSize.x) * 0.5f, pos.y + (size.y - textSize.y) * 0.5f);
@@ -326,7 +325,7 @@ static void DrawMenu() {
             ImGui::GetWindowDrawList()->AddText(font, TAB_FONT_SIZE, textPos, text_col, label);
 
             ImGui::PopID();
-            ImGui::Dummy(ImVec2(0, 2));
+            ImGui::Dummy(ImVec2(0, 4)); // Khoảng cách giữa các nút hẹp lại
         };
 
         TabButton("ESP", 0, current_tab);
@@ -339,8 +338,8 @@ static void DrawMenu() {
 
     // --- Cột nội dung phải ---
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.082f, 0.094f, 0.114f, 1.00f));
-    ImGui::SetCursorPos(ImVec2(186, body_y)); // Dịch sang phải do cột trái rộng hơn
-    ImGui::BeginChild("RightContent", ImVec2(sz.x - 194.0f, body_h), true);
+    ImGui::SetCursorPos(ImVec2(161, body_y)); // Vị trí cột phải
+    ImGui::BeginChild("RightContent", ImVec2(sz.x - 169.0f, body_h), true);
     {
         ImGui::Indent(12);
         ImGui::Dummy(ImVec2(0, 4));
