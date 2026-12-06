@@ -25,8 +25,8 @@ static std::vector<unsigned char> g_font_data;
 
 // ==================== THEME ====================
 static const ImU32 COL_ACCENT = IM_COL32(59, 130, 246, 255); // Xanh dương #3B82F6
-static const ImU32 COL_TAB_IDLE = IM_COL32(42, 46, 54, 255); // Xám tối
-static const ImU32 COL_TAB_HOVER = IM_COL32(55, 60, 70, 255); 
+static const ImU32 COL_TAB_IDLE = IM_COL32(50, 56, 66, 255); // Sáng hơn xíu
+static const ImU32 COL_TAB_HOVER = IM_COL32(65, 72, 85, 255); 
 static const ImU32 COL_TEXT_WHITE = IM_COL32(255, 255, 255, 255);
 static const char* MENU_TITLE = "Terraria Mod Menu";
 
@@ -102,19 +102,27 @@ static void init_imgui() {
     style.ItemSpacing       = ImVec2(8, 8);
 
     ImVec4* colors = style.Colors;
-    colors[ImGuiCol_WindowBg]              = ImVec4(0.063f, 0.071f, 0.086f, 0.97f);
-    colors[ImGuiCol_ChildBg]               = ImVec4(0.082f, 0.094f, 0.114f, 1.00f);
+    // NỀN SÁNG HƠN
+    colors[ImGuiCol_WindowBg]              = ImVec4(0.09f, 0.10f, 0.12f, 0.98f);
+    colors[ImGuiCol_ChildBg]               = ImVec4(0.11f, 0.12f, 0.15f, 1.00f);
     colors[ImGuiCol_Text]                  = ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
-    colors[ImGuiCol_Border]                = ImVec4(0.18f, 0.21f, 0.25f, 1.00f);
-    colors[ImGuiCol_FrameBg]               = ImVec4(0.114f, 0.125f, 0.149f, 1.00f);
-    colors[ImGuiCol_FrameBgHovered]        = ImVec4(0.169f, 0.192f, 0.227f, 1.00f);
-    colors[ImGuiCol_FrameBgActive]         = ImVec4(0.251f, 0.478f, 0.792f, 1.00f);
-    colors[ImGuiCol_CheckMark]             = ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
-    colors[ImGuiCol_Separator]             = ImVec4(0.165f, 0.188f, 0.224f, 1.00f);
+    colors[ImGuiCol_Border]                = ImVec4(0.20f, 0.25f, 0.30f, 1.00f);
     
+    // Ô INPUT / COMBO
+    colors[ImGuiCol_FrameBg]               = ImVec4(0.15f, 0.17f, 0.21f, 1.00f);
+    colors[ImGuiCol_FrameBgHovered]        = ImVec4(0.20f, 0.23f, 0.28f, 1.00f);
+    colors[ImGuiCol_FrameBgActive]         = ImVec4(0.25f, 0.50f, 0.85f, 1.00f);
+    colors[ImGuiCol_CheckMark]             = ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
+    
+    // DROPDOWN POPUP (LIST XỔ XUỐNG)
+    colors[ImGuiCol_PopupBg]               = ImVec4(0.12f, 0.14f, 0.18f, 1.00f);
+    colors[ImGuiCol_Header]                = ImVec4(0.25f, 0.50f, 0.85f, 1.00f); // Xanh khi hover
+    colors[ImGuiCol_HeaderHovered]         = ImVec4(0.30f, 0.55f, 0.90f, 1.00f);
+    
+    colors[ImGuiCol_Separator]             = ImVec4(0.20f, 0.25f, 0.30f, 1.00f);
     colors[ImGuiCol_ScrollbarBg]           = ImVec4(0.02f, 0.02f, 0.02f, 0.00f);
-    colors[ImGuiCol_ScrollbarGrab]         = ImVec4(0.28f, 0.32f, 0.38f, 1.00f);
-    colors[ImGuiCol_ScrollbarGrabHovered]  = ImVec4(0.36f, 0.41f, 0.48f, 1.00f);
+    colors[ImGuiCol_ScrollbarGrab]         = ImVec4(0.30f, 0.35f, 0.40f, 1.00f);
+    colors[ImGuiCol_ScrollbarGrabHovered]  = ImVec4(0.40f, 0.45f, 0.50f, 1.00f);
 
     ImGui_ImplOpenGL3_Init("#version 300 es");
     imgui_ready = true;
@@ -143,11 +151,11 @@ static bool CustomCheckbox(const char* label, bool* v) {
 
     const ImRect check_bb(pos, ImVec2(pos.x + square_sz, pos.y + square_sz));
 
-    ImU32 bg_col = *v ? COL_ACCENT : (hovered ? IM_COL32(43, 49, 58, 255) : IM_COL32(29, 32, 38, 255));
+    ImU32 bg_col = *v ? COL_ACCENT : (hovered ? IM_COL32(50, 56, 66, 255) : IM_COL32(35, 40, 48, 255));
 
     window->DrawList->AddRectFilled(check_bb.Min, check_bb.Max, bg_col, style.FrameRounding);
     if (!*v)
-        window->DrawList->AddRect(check_bb.Min, check_bb.Max, IM_COL32(58, 66, 78, 255), style.FrameRounding, 0, 1.3f);
+        window->DrawList->AddRect(check_bb.Min, check_bb.Max, IM_COL32(70, 80, 95, 255), style.FrameRounding, 0, 1.3f);
 
     if (*v) {
         ImVec2 check_pos(check_bb.Min.x + square_sz * 0.22f, check_bb.Min.y + square_sz * 0.22f);
@@ -162,7 +170,7 @@ static bool CustomCheckbox(const char* label, bool* v) {
 
 // ==================== MENU CHINH ====================
 static void DrawMenu() {
-    ImGui::SetNextWindowSize(ImVec2(620, 480), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(650, 500), ImGuiCond_FirstUseEver); // Rộng ra 650
     ImGui::SetNextWindowPos(ImVec2(60, 110), ImGuiCond_FirstUseEver);
     ImGui::Begin("##MainMenu", &menu_open, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoCollapse);
 
@@ -171,18 +179,17 @@ static void DrawMenu() {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImGuiStyle& style = ImGui::GetStyle();
     ImFont* font = ImGui::GetFont(); 
-    float fontSize = ImGui::GetFontSize(); // Lấy size font hiện tại (sửa lỗi FontSize)
+    float fontSize = ImGui::GetFontSize(); 
 
-    // ===== 1. HEADER (PHẲNG, BÓNG, VIỀN SÁNG) =====
+    // ===== 1. HEADER (MÀU XANH SÁNG HƠN) =====
     const float HDR_H = 46.0f;
 
-    dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + HDR_H), IM_COL32(45, 76, 120, 255), style.WindowRounding, ImDrawFlags_RoundCornersTop);
+    // Màu xanh navy sáng (#375A8C)
+    dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + HDR_H), IM_COL32(55, 90, 140, 255), style.WindowRounding, ImDrawFlags_RoundCornersTop);
     
-    // Đường viền sáng bóng ở trên cùng
-    dl->AddLine(ImVec2(p.x + style.WindowRounding, p.y + 1), ImVec2(p.x + sz.x - style.WindowRounding, p.y + 1), IM_COL32(255, 255, 255, 80), 1.0f);
-    
-    // Viền ngoài mỏng
-    dl->AddRect(p, ImVec2(p.x + sz.x, p.y + HDR_H), IM_COL32(100, 150, 255, 100), style.WindowRounding, ImDrawFlags_RoundCornersTop, 1.0f);
+    // Viền sáng bóng
+    dl->AddLine(ImVec2(p.x + style.WindowRounding, p.y + 1), ImVec2(p.x + sz.x - style.WindowRounding, p.y + 1), IM_COL32(255, 255, 255, 100), 1.0f);
+    dl->AddRect(p, ImVec2(p.x + sz.x, p.y + HDR_H), IM_COL32(100, 150, 255, 150), style.WindowRounding, ImDrawFlags_RoundCornersTop, 1.0f);
 
     // Title
     ImVec2 tsz = font->CalcTextSizeA(fontSize, 100000.0f, 0.0f, MENU_TITLE);
@@ -202,17 +209,21 @@ static void DrawMenu() {
     const float body_y = HDR_H + 10.0f;
     const float body_h = sz.y - body_y - 8.0f;
 
-    // --- Cột Tab (Rộng 165px, Nút 145x45, Cách nhau 8px) ---
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.039f, 0.047f, 0.059f, 1.00f));
+    // --- Cột Tab (Rộng 180px) ---
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.06f, 0.07f, 0.09f, 1.00f));
     ImGui::SetCursorPos(ImVec2(8, body_y));
-    ImGui::BeginChild("LeftTabs", ImVec2(165, body_h), true);
+    ImGui::BeginChild("LeftTabs", ImVec2(180, body_h), true);
     {
-        ImGui::SetCursorPos(ImVec2(10, 10)); 
+        float child_width = ImGui::GetWindowWidth();
         
-        auto TabButton = [&font, fontSize](const char* label, int id, int& current) {
+        // Tính toán vị trí để CĂN GIỮA TUYỆT ĐỐI
+        auto TabButton = [&font, fontSize, child_width](const char* label, int id, int& current) {
             ImGui::PushID(id);
+            ImVec2 size(150, 45); 
+            float pos_x = (child_width - size.x) * 0.5f; // Căn giữa X
+            
+            ImGui::SetCursorPosX(pos_x);
             ImVec2 pos = ImGui::GetCursorScreenPos();
-            ImVec2 size(145, 45); 
 
             if (ImGui::InvisibleButton(label, size)) current = id;
 
@@ -230,6 +241,7 @@ static void DrawMenu() {
             ImGui::Dummy(ImVec2(0, 8)); 
         };
 
+        ImGui::SetCursorPosY(10); // Bắt đầu từ trên xuống
         TabButton("ESP", 0, current_tab);
         TabButton("Aim", 1, current_tab);
         TabButton("Function", 2, current_tab);
@@ -239,9 +251,9 @@ static void DrawMenu() {
     ImGui::PopStyleColor();
 
     // --- Cột Nội dung (Bên phải) ---
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.082f, 0.094f, 0.114f, 1.00f));
-    ImGui::SetCursorPos(ImVec2(181, body_y)); 
-    ImGui::BeginChild("RightContent", ImVec2(sz.x - 189.0f, body_h), true);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.10f, 0.11f, 0.14f, 1.00f));
+    ImGui::SetCursorPos(ImVec2(196, body_y)); 
+    ImGui::BeginChild("RightContent", ImVec2(sz.x - 204.0f, body_h), true);
     {
         ImGui::Indent(12);
         ImGui::Dummy(ImVec2(0, 4));
