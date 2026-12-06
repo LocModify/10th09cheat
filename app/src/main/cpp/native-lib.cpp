@@ -108,9 +108,11 @@ static void init_imgui() {
     font_config.FontDataOwnedByAtlas = false;
 
     if (!g_font_data.empty()) {
-        io.Fonts->AddFontFromMemoryTTF(g_font_data.data(), g_font_data.size(), 28.0f, &font_config);
+        io.Fonts->AddFontFromMemoryTTF(g_font_data.data(), g_font_data.size(), 32.0f, &font_config);
+        io.FontGlobalScale = 1.0f;
     } else {
         io.Fonts->AddFontDefault();
+        io.FontGlobalScale = 1.3f; 
     }
 
     ImGuiStyle& style = ImGui::GetStyle();
@@ -201,10 +203,10 @@ static ImVec2 ball_pos(0, 0);
 static bool ball_placed = false;
 
 static void DrawBall(float width, float height) {
-    float ball_size = 64.0f; 
+    float ball_size = 80.0f; 
 
     if (!ball_placed) {
-        ball_pos = ImVec2(width - ball_size - 15.0f, height * 0.35f);
+        ball_pos = ImVec2(width - ball_size - 20.0f, height * 0.35f);
         ball_placed = true;
     }
 
@@ -249,9 +251,8 @@ static void DrawBall(float width, float height) {
             IM_COL32_WHITE, 
             ball_size * 0.5f
         );
-        // FIX LỖI CỘNG VECTOR Ở ĐÂY
         ImVec2 center(wp.x + ball_size * 0.5f, wp.y + ball_size * 0.5f);
-        dl->AddCircle(center, ball_size * 0.5f, IM_COL32(255, 255, 255, 200), 32, 2.0f);
+        dl->AddCircle(center, ball_size * 0.5f - 1.0f, IM_COL32(255, 255, 255, 255), 48, 2.5f);
     } else {
         ImVec2 c(wp.x + ball_size * 0.5f, wp.y + ball_size * 0.5f);
         dl->AddCircleFilled(c, ball_size * 0.5f, IM_COL32(244, 247, 251, 255));
