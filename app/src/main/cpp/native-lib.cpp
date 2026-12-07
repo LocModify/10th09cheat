@@ -306,9 +306,9 @@ static void init_imgui() {
         ImVec4* colors = style.Colors;
         colors[ImGuiCol_WindowBg]              = ImVec4(0.025f, 0.032f, 0.055f, 0.98f);
         colors[ImGuiCol_ChildBg]               = ImVec4(0.035f, 0.045f, 0.075f, 1.00f);
-        colors[ImGuiCol_PopupBg]               = ImVec4(0.04f, 0.05f, 0.08f, 1.00f); // Nền Popup
+        colors[ImGuiCol_PopupBg]               = ImVec4(0.04f, 0.05f, 0.08f, 1.00f); 
         colors[ImGuiCol_Text]                  = ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
-        colors[ImGuiCol_Border]                = ImVec4(0.15f, 0.20f, 0.35f, 1.00f); // Viền
+        colors[ImGuiCol_Border]                = ImVec4(0.15f, 0.20f, 0.35f, 1.00f); 
         colors[ImGuiCol_FrameBg]               = ImVec4(0.07f, 0.09f, 0.15f, 1.00f);
         colors[ImGuiCol_FrameBgHovered]        = ImVec4(0.11f, 0.14f, 0.24f, 1.00f);
         colors[ImGuiCol_FrameBgActive]         = ImVec4(0.29f, 0.46f, 0.88f, 1.00f); 
@@ -406,7 +406,7 @@ static void DrawSparks(const ImVec2& pos, const ImVec2& size, int count) {
 }
 
 // Hàm vẽ Custom Combo Box giống ảnh
-static bool CustomComboBox(const char* label, int* current_item, const char* const items[], int items_count) {
+static bool CustomComboBox(const char* label, int* current_item, const char* const items[], int items_count, float width) {
     ImGuiWindow* window = ImGui::GetCurrentWindow();
     if (window->SkipItems) return false;
 
@@ -416,7 +416,7 @@ static bool CustomComboBox(const char* label, int* current_item, const char* con
     
     const float square_sz = ImGui::GetFrameHeight();
     const ImVec2 pos = window->DC.CursorPos;
-    const ImVec2 size(180, square_sz); // Tăng chiều rộng
+    const ImVec2 size(width, square_sz);
     
     ImGui::ItemSize(ImRect(pos, ImVec2(pos.x + size.x, pos.y + size.y)), style.FramePadding.y);
     if (!ImGui::ItemAdd(ImRect(pos, ImVec2(pos.x + size.x, pos.y + size.y)), id)) return false;
@@ -453,7 +453,7 @@ static bool CustomComboBox(const char* label, int* current_item, const char* con
     bool value_changed = false;
     if (ImGui::BeginPopup(label)) {
         // Set kích thước popup
-        ImGui::SetNextWindowSize(ImVec2(180, 0), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(width, 0), ImGuiCond_Always);
         
         // Thêm sao lấp lánh trong popup
         DrawSparks(ImGui::GetWindowPos(), ImGui::GetWindowSize(), 15);
@@ -586,10 +586,10 @@ static void DrawMenu() {
             // Line position inline
             ImGui::Dummy(ImVec2(0, 4));
             ImGui::AlignTextToFramePadding();
-            ImGui::Text("Line position:"); // Màu trắng
-            ImGui::SameLine();
+            ImGui::Text("Line position:"); 
+            ImGui::SetCursorPosX(180); // Đẩy sang phải
             const char* line_pos_items[] = { "Top", "Center", "Bottom" };
-            CustomComboBox("##LinePos", &esp_line_origin, line_pos_items, 3);
+            CustomComboBox("##LinePos", &esp_line_origin, line_pos_items, 3, 200.0f);
 
             ImGui::Dummy(ImVec2(0, 8)); ImGui::Separator(); 
             ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "Enemies"); 
@@ -601,7 +601,7 @@ static void DrawMenu() {
 
             ImGui::Dummy(ImVec2(0, 8)); ImGui::Separator(); 
             ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "Bosses"); 
-            CustomCheckbox("Boss", &esp_boss);
+            CustomCheckbox("Boss ESP", &esp_boss);
 
         } else if (current_tab == 1) {
             static bool aim_enabled = false; CustomCheckbox("Aim Enabled", &aim_enabled);
