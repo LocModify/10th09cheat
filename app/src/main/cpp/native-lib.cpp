@@ -90,6 +90,16 @@ Java_com_andreo_terraria_MainActivity_loadIconFromAssets(JNIEnv* env, jobject, j
     env->ReleaseIntArrayElements(pixels, arr, JNI_ABORT);
 }
 
+// Thêm hàm Reset khi Context bị hủy
+extern "C" JNIEXPORT void JNICALL
+Java_com_andreo_terraria_MainActivity_resetImgui(JNIEnv*, jobject) {
+    if (imgui_ready) {
+        ImGui_ImplOpenGL3_Shutdown();
+        imgui_ready = false;
+    }
+    g_icon_texture = 0; // Texture cũ đã mất
+}
+
 EGLBoolean (*orig_eglSwapBuffers)(EGLDisplay, EGLSurface) = nullptr;
 static bool imgui_ready = false;
 static int current_tab = 0;
@@ -97,60 +107,62 @@ static bool is_hooked = false;
 static auto last_frame_time = std::chrono::high_resolution_clock::now();
 
 static void init_imgui() {
-    IMGUI_CHECKVERSION();
-    ImGui::CreateContext();
-    ImGuiIO& io = ImGui::GetIO();
-    io.IniFilename = nullptr;
+    if (ImGui::GetCurrentContext() == nullptr) {
+        IMGUI_CHECKVERSION();
+        ImGui::CreateContext();
+        ImGuiIO& io = ImGui::GetIO();
+        io.IniFilename = nullptr;
 
-    ImFontConfig font_config;
-    font_config.OversampleH = 3;
-    font_config.OversampleV = 3;
-    font_config.PixelSnapH = true;
-    font_config.FontDataOwnedByAtlas = false;
+        ImFontConfig font_config;
+        font_config.OversampleH = 3;
+        font_config.OversampleV = 3;
+        font_config.PixelSnapH = true;
+        font_config.FontDataOwnedByAtlas = false;
 
-    if (!g_font_data.empty()) {
-        io.Fonts->AddFontFromMemoryTTF(g_font_data.data(), g_font_data.size(), 32.0f, &font_config);
-        io.FontGlobalScale = 1.0f;
-    } else {
-        io.Fonts->AddFontDefault();
-        io.FontGlobalScale = 1.3f; 
+        if (!g_font_data.empty()) {
+            io.Fonts->AddFontFromMemoryTTF(g_font_data.data(), g_font_data.size(), 32.0f, &font_config);
+            io.FontGlobalScale = 1.0f;
+        } else {
+            io.Fonts->AddFontDefault();
+            io.FontGlobalScale = 1.3f; 
+        }
+
+        ImGuiStyle& style = ImGui::GetStyle();
+        style.WindowRounding    = 8.0f;
+        style.ChildRounding     = 6.0f;
+        style.FrameRounding     = 6.0f;
+        style.ScrollbarRounding = 8.0f;
+        style.GrabRounding      = 8.0f;
+        style.AntiAliasedLines = true;
+        style.AntiAliasedFill = true;
+
+        style.WindowBorderSize  = 1.0f;
+        style.FrameBorderSize   = 1.0f;
+        style.WindowPadding     = ImVec2(0, 0);
+        style.FramePadding      = ImVec2(10, 7);
+        style.ItemSpacing       = ImVec2(8, 8);
+
+        ImVec4* colors = style.Colors;
+        colors[ImGuiCol_WindowBg]              = ImVec4(0.09f, 0.10f, 0.12f, 0.98f);
+        colors[ImGuiCol_ChildBg]               = ImVec4(0.11f, 0.12f, 0.15f, 1.00f);
+        colors[ImGuiCol_Text]                  = ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
+        colors[ImGuiCol_Border]                = ImVec4(0.20f, 0.25f, 0.30f, 1.00f);
+        colors[ImGuiCol_FrameBg]               = ImVec4(0.15f, 0.17f, 0.21f, 1.00f);
+        colors[ImGuiCol_FrameBgHovered]        = ImVec4(0.20f, 0.23f, 0.28f, 1.00f);
+        colors[ImGuiCol_FrameBgActive]         = ImVec4(0.23f, 0.51f, 0.96f, 1.00f); 
+        colors[ImGuiCol_CheckMark]             = ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
+        colors[ImGuiCol_PopupBg]               = ImVec4(0.12f, 0.14f, 0.18f, 1.00f);
+        colors[ImGuiCol_Header]                = ImVec4(0.23f, 0.51f, 0.96f, 1.00f); 
+        colors[ImGuiCol_HeaderHovered]         = ImVec4(0.28f, 0.56f, 1.00f, 1.00f);
+        colors[ImGuiCol_Separator]             = ImVec4(0.20f, 0.25f, 0.30f, 1.00f);
+        colors[ImGuiCol_ScrollbarBg]           = ImVec4(0.02f, 0.02f, 0.02f, 0.00f);
+        colors[ImGuiCol_ScrollbarGrab]         = ImVec4(0.30f, 0.35f, 0.40f, 1.00f);
+        colors[ImGuiCol_ScrollbarGrabHovered]  = ImVec4(0.40f, 0.45f, 0.50f, 1.00f);
+        
+        colors[ImGuiCol_Button]                = ImVec4(0.18f, 0.36f, 0.60f, 1.00f);
+        colors[ImGuiCol_ButtonHovered]         = ImVec4(0.23f, 0.51f, 0.96f, 1.00f);
+        colors[ImGuiCol_ButtonActive]          = ImVec4(0.15f, 0.30f, 0.50f, 1.00f);
     }
-
-    ImGuiStyle& style = ImGui::GetStyle();
-    style.WindowRounding    = 8.0f;
-    style.ChildRounding     = 6.0f;
-    style.FrameRounding     = 6.0f;
-    style.ScrollbarRounding = 8.0f;
-    style.GrabRounding      = 8.0f;
-    style.AntiAliasedLines = true;
-    style.AntiAliasedFill = true;
-
-    style.WindowBorderSize  = 1.0f;
-    style.FrameBorderSize   = 1.0f;
-    style.WindowPadding     = ImVec2(0, 0);
-    style.FramePadding      = ImVec2(10, 7);
-    style.ItemSpacing       = ImVec2(8, 8);
-
-    ImVec4* colors = style.Colors;
-    colors[ImGuiCol_WindowBg]              = ImVec4(0.09f, 0.10f, 0.12f, 0.98f);
-    colors[ImGuiCol_ChildBg]               = ImVec4(0.11f, 0.12f, 0.15f, 1.00f);
-    colors[ImGuiCol_Text]                  = ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
-    colors[ImGuiCol_Border]                = ImVec4(0.20f, 0.25f, 0.30f, 1.00f);
-    colors[ImGuiCol_FrameBg]               = ImVec4(0.15f, 0.17f, 0.21f, 1.00f);
-    colors[ImGuiCol_FrameBgHovered]        = ImVec4(0.20f, 0.23f, 0.28f, 1.00f);
-    colors[ImGuiCol_FrameBgActive]         = ImVec4(0.23f, 0.51f, 0.96f, 1.00f); 
-    colors[ImGuiCol_CheckMark]             = ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
-    colors[ImGuiCol_PopupBg]               = ImVec4(0.12f, 0.14f, 0.18f, 1.00f);
-    colors[ImGuiCol_Header]                = ImVec4(0.23f, 0.51f, 0.96f, 1.00f); 
-    colors[ImGuiCol_HeaderHovered]         = ImVec4(0.28f, 0.56f, 1.00f, 1.00f);
-    colors[ImGuiCol_Separator]             = ImVec4(0.20f, 0.25f, 0.30f, 1.00f);
-    colors[ImGuiCol_ScrollbarBg]           = ImVec4(0.02f, 0.02f, 0.02f, 0.00f);
-    colors[ImGuiCol_ScrollbarGrab]         = ImVec4(0.30f, 0.35f, 0.40f, 1.00f);
-    colors[ImGuiCol_ScrollbarGrabHovered]  = ImVec4(0.40f, 0.45f, 0.50f, 1.00f);
-    
-    colors[ImGuiCol_Button]                = ImVec4(0.18f, 0.36f, 0.60f, 1.00f);
-    colors[ImGuiCol_ButtonHovered]         = ImVec4(0.23f, 0.51f, 0.96f, 1.00f);
-    colors[ImGuiCol_ButtonActive]          = ImVec4(0.15f, 0.30f, 0.50f, 1.00f);
 
     if (g_icon_texture == 0 && !g_icon_pixels.empty()) {
         glGenTextures(1, &g_icon_texture);
@@ -193,7 +205,6 @@ static bool CustomCheckbox(const char* label, bool* v) {
     return pressed;
 }
 
-// ==================== FLOATING BALL (CHỈ CÒN ICON) ====================
 static ImVec2 ball_pos(0, 0);
 static bool ball_placed = false;
 
@@ -248,7 +259,6 @@ static void DrawBall(float width, float height) {
     ImGui::PopStyleColor();
 }
 
-// ==================== MENU CHINH ====================
 static void DrawMenu() {
     ImGui::SetNextWindowSize(ImVec2(650, 500), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowPos(ImVec2(60, 110), ImGuiCond_FirstUseEver);
@@ -268,7 +278,6 @@ static void DrawMenu() {
     ImVec2 tsz = font->CalcTextSizeA(fontSize, 100000.0f, 0.0f, MENU_TITLE);
     dl->AddText(font, fontSize, ImVec2(p.x + (sz.x - tsz.x) * 0.5f, p.y + (HDR_H - tsz.y) * 0.5f), COL_TEXT_WHITE, MENU_TITLE);
 
-    // Nút X (Tắt vĩnh viễn)
     ImGui::SetCursorPos(ImVec2(sz.x - 42, 9));
     if (ImGui::InvisibleButton("##close", ImVec2(34, 28))) show_exit_confirm = true;
     ImVec2 cm = ImGui::GetItemRectMin();
@@ -278,7 +287,6 @@ static void DrawMenu() {
     dl->AddLine(ImVec2(cc.x - xr, cc.y - xr), ImVec2(cc.x + xr, cc.y + xr), COL_TEXT_WHITE, 2.4f);
     dl->AddLine(ImVec2(cc.x + xr, cc.y - xr), ImVec2(cc.x - xr, cc.y + xr), COL_TEXT_WHITE, 2.4f);
 
-    // Nút - (Thu nhỏ)
     ImGui::SetCursorPos(ImVec2(sz.x - 42 - 34, 9));
     if (ImGui::InvisibleButton("##minimize", ImVec2(34, 28))) menu_open = false; 
     ImVec2 mm = ImGui::GetItemRectMin();
@@ -334,7 +342,6 @@ static void DrawMenu() {
             static bool enemies = false; 
             CustomCheckbox("Enemies", &enemies);
             
-            // Chia lại thành 2 cột đều đặn
             static bool line = false, box = false; 
             CustomCheckbox("Line", &line); ImGui::SameLine(200); 
             CustomCheckbox("Box", &box); 
