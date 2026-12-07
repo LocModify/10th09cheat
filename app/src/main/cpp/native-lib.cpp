@@ -31,11 +31,22 @@ static bool menu_disabled = false;
 static bool menu_open = true;
 static bool show_exit_confirm = false; 
 
-// Biến này phải nằm trên cùng để hàm reset có thể dùng
-static bool imgui_ready = false; 
-static int current_tab = 0;
-static bool is_hooked = false;
-static auto last_frame_time = std::chrono::high_resolution_clock::now();
+// Biến trạng thái ESP
+static bool esp_enabled = false;
+static bool esp_enemies = false;
+static bool esp_npc = false; // Biến mới cho NPC ESP
+// ... (các biến esp_line, box, icon, ... giữ nguyên)
+
+// Danh sách tên NPC (đã loại bỏ pet và slime)
+static const char* npc_names[] = {
+    "Guide", "Merchant", "Nurse", "Demolitionist", "Dye Trader",
+    "Angler", "Zoologist", "Dryad", "Painter", "Golfer",
+    "Arms Dealer", "Tavernkeep", "Stylist", "Goblin Tinkerer", "Witch Doctor",
+    "Clothier", "Mechanic", "Party Girl", "Wizard", "Tax Collector",
+    "Truffle", "Pirate", "Steampunker", "Cyborg", "Santa Claus",
+    "Princess", "Old Man", "Traveling Merchant", "Skeleton Merchant"
+};
+static const int npc_count = sizeof(npc_names) / sizeof(npc_names[0]);
 
 // ==================== THEME ====================
 static const ImU32 COL_ACCENT = IM_COL32(59, 130, 246, 255); 
@@ -336,15 +347,13 @@ static void DrawMenu() {
     {
         ImGui::Indent(12); ImGui::Dummy(ImVec2(0, 4));
         if (current_tab == 0) {
-            static bool esp_enabled = false; 
             CustomCheckbox("ESP Enabled", &esp_enabled);
             
             ImGui::Dummy(ImVec2(0, 4)); 
             ImGui::TextColored(ImVec4(0.23f, 0.51f, 0.96f, 1.0f), "Enemies"); 
             ImGui::Separator();
             
-            static bool enemies = false; 
-            CustomCheckbox("Enemies", &enemies);
+            CustomCheckbox("Enemies", &esp_enemies);
             
             static bool line = false, box = false; 
             CustomCheckbox("Line", &line); ImGui::SameLine(200); 
@@ -361,6 +370,20 @@ static void DrawMenu() {
             static bool distance = false, ult_hud = false; 
             CustomCheckbox("Distance", &distance); ImGui::SameLine(200); 
             CustomCheckbox("Ult HUD", &ult_hud);
+
+            // ===== PHẦN NPCs =====
+            ImGui::Dummy(ImVec2(0, 10));
+            ImGui::TextColored(ImVec4(0.23f, 0.51f, 0.96f, 1.0f), "NPCs");
+            ImGui::Separator();
+            CustomCheckbox("NPC ESP", &esp_npc);
+            ImGui::Dummy(ImVec2(0, 5));
+
+            // Danh sách tên NPC (có thanh cuộn)
+            ImGui::BeginChild("NPCList", ImVec2(0, 150), true);
+            for (int i = 0; i < npc_count; i++) {
+                ImGui::TextUnformatted(npc_names[i]);
+            }
+            ImGui::EndChild();
 
         } else if (current_tab == 1) {
             static bool aim_enabled = false; CustomCheckbox("Aim Enabled", &aim_enabled);
