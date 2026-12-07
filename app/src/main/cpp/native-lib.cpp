@@ -45,6 +45,9 @@ static bool esp_boss = false;
 // Mảng lưu trạng thái các chức năng ESP Settings
 static bool esp_settings[8] = {false};
 
+// Biến lưu vị trí Line (0: Top, 1: Center, 2: Bottom)
+static int esp_line_origin = 2;
+
 // Danh sách NPC rút gọn
 static const char* npc_names[] = {
     "Golfer", "Wizard", "Tortured Soul", "Skeleton Merchant",
@@ -126,20 +129,23 @@ static void EspDrawHPBar(ImDrawList* dl, float x, float y, float h, float hp, fl
 
 // ==================== BOSS INDICATOR ====================
 static void DrawBossIndicator(ImDrawList* dl, float sw, float sh, float bx, float by, ImU32 color) {
-    ImVec2 center(sw * 0.5f, sh * 0.5f);
-    float dx = bx - center.x;
-    float dy = by - center.y;
-    float angle = atan2f(dy, dx);
-    
     float margin = 40.0f;
     bool on_screen = (bx > margin && bx < sw - margin && by > margin && by < sh - margin);
     
-    ImVec2 arrowPos;
     if (on_screen) {
-        // Nếu Boss trong màn hình, vẽ mũi tên ngay trên đầu Boss
-        arrowPos = ImVec2(bx, by - 40.0f); 
+        // Nếu Boss trong màn hình: Vẽ mũi tên ngay trên đầu Boss, chĩa xuống
+        float arrowY = by - 55.0f; 
+        ImVec2 p1(bx, arrowY + 12.0f); // Mũi nhọn chĩa xuống
+        ImVec2 p2(bx - 10.0f, arrowY);
+        ImVec2 p3(bx + 10.0f, arrowY);
+        dl->AddTriangleFilled(p1, p2, p3, color);
     } else {
-        // Nếu Boss ngoài màn hình, kẹp mũi tên ở mép màn hình
+        // Nếu Boss ngoài màn hình: Kẹp mũi tên ở mép màn hình, xoay theo góc
+        ImVec2 center(sw * 0.5f, sh * 0.5f);
+        float dx = bx - center.x;
+        float dy = by - center.y;
+        float angle = atan2f(dy, dx);
+        
         float t_x = 999999.0f;
         float t_y = 999999.0f;
         if (dx > 0.1f) t_x = (sw - margin - center.x) / dx;
@@ -149,17 +155,16 @@ static void DrawBossIndicator(ImDrawList* dl, float sw, float sh, float bx, floa
         else if (dy < -0.1f) t_y = (margin - center.y) / dy;
         
         float t = fminf(t_x, t_y);
-        arrowPos = ImVec2(center.x + dx * t, center.y + dy * t);
+        ImVec2 arrowPos(center.x + dx * t, center.y + dy * t);
+        
+        float size = 16.0f;
+        ImVec2 p1(arrowPos.x + cosf(angle) * size, arrowPos.y + sinf(angle) * size);
+        ImVec2 p2(arrowPos.x + cosf(angle + 2.5f) * size, arrowPos.y + sinf(angle + 2.5f) * size);
+        ImVec2 p3(arrowPos.x + cosf(angle - 2.5f) * size, arrowPos.y + sinf(angle - 2.5f) * size);
+        
+        dl->AddTriangleFilled(p1, p2, p3, color);
+        // Đã bỏ viền trắng
     }
-    
-    // Vẽ tam giác mũi tên
-    float size = 16.0f;
-    ImVec2 p1(arrowPos.x + cosf(angle) * size, arrowPos.y + sinf(angle) * size);
-    ImVec2 p2(arrowPos.x + cosf(angle + 2.5f) * size, arrowPos.y + sinf(angle + 2.5f) * size);
-    ImVec2 p3(arrowPos.x + cosf(angle - 2.5f) * size, arrowPos.y + sinf(angle - 2.5f) * size);
-    
-    dl->AddTriangleFilled(p1, p2, p3, color);
-    dl->AddTriangle(p1, p2, p3, IM_COL32(255, 255, 255, 255), 2.0f); // Viền trắng
 }
 
 // ==================== DEMO GIẢ LẬP MỤC TIÊU ====================
@@ -217,7 +222,14 @@ static void RunESP() {
     if (!font) return; 
 
     CollectDemoTargets(sw, sh);
-    ImVec2 origin(sw * 0.5f, sh);   
+    
+    // Xử lý vị trí Line Origin
+    ImVec2 origin(sw * 0.5f, sh); // Mặc định dưới cùng
+    if (esp_line_origin == 0) {
+        origin = ImVec2(sw * 0.5f, 0.0f); // Trên cùng
+    } else if (esp_line_origin == 1) {
+        origin = ImVec2(sw * 0.5f, sh * 0.5f); // Giữa màn hình
+    }
 
     for (size_t i = 0; i < g_esp_targets.size(); i++) {
         EspTarget& e = g_esp_targets[i];
@@ -241,7 +253,6 @@ static void RunESP() {
             EspText(dl, font, 18.0f, below_y, e.cx, IM_COL32(150, 200, 255, 235), dbuf);
         }
         
-        // Boss Indicator (Chỉ áp dụng cho con có maxhp lớn - Demo: Eye of Cthulhu)
         if (esp_settings[7] && e.maxhp > 500.0f) {
             DrawBossIndicator(dl, sw, sh, e.cx, e.cy, IM_COL32(255, 50, 50, 255));
         }
@@ -528,6 +539,13 @@ static void DrawMenu() {
             CustomCheckbox("Icon", &esp_settings[2]); ImGui::SameLine(180); CustomCheckbox("HP Bar", &esp_settings[3]);
             CustomCheckbox("HP Text", &esp_settings[4]); ImGui::SameLine(180); CustomCheckbox("Names", &esp_settings[5]);
             CustomCheckbox("Distance", &esp_settings[6]); ImGui::SameLine(180); CustomCheckbox("Boss Indicator", &esp_settings[7]);
+
+            // Line Origin Settings
+            ImGui::Dummy(ImVec2(0, 4));
+            ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "Line Origin");
+            ImGui::RadioButton("Top", &esp_line_origin, 0); ImGui::SameLine(100);
+            ImGui::RadioButton("Center", &esp_line_origin, 1); ImGui::SameLine(200);
+            ImGui::RadioButton("Bottom", &esp_line_origin, 2);
 
             ImGui::Dummy(ImVec2(0, 8)); ImGui::Separator(); 
             ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "Enemies"); 
