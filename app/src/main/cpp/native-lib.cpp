@@ -31,6 +31,12 @@ static bool menu_disabled = false;
 static bool menu_open = true;
 static bool show_exit_confirm = false; 
 
+// Biến này phải nằm trên cùng để hàm reset có thể dùng
+static bool imgui_ready = false; 
+static int current_tab = 0;
+static bool is_hooked = false;
+static auto last_frame_time = std::chrono::high_resolution_clock::now();
+
 // ==================== THEME ====================
 static const ImU32 COL_ACCENT = IM_COL32(59, 130, 246, 255); 
 static const ImU32 COL_HDR_BG = IM_COL32(45, 75, 120, 255); 
@@ -90,21 +96,17 @@ Java_com_andreo_terraria_MainActivity_loadIconFromAssets(JNIEnv* env, jobject, j
     env->ReleaseIntArrayElements(pixels, arr, JNI_ABORT);
 }
 
-// Thêm hàm Reset khi Context bị hủy
+// Reset ImGui khi Context bị hủy (thu nhỏ app)
 extern "C" JNIEXPORT void JNICALL
 Java_com_andreo_terraria_MainActivity_resetImgui(JNIEnv*, jobject) {
     if (imgui_ready) {
         ImGui_ImplOpenGL3_Shutdown();
         imgui_ready = false;
     }
-    g_icon_texture = 0; // Texture cũ đã mất
+    g_icon_texture = 0; 
 }
 
 EGLBoolean (*orig_eglSwapBuffers)(EGLDisplay, EGLSurface) = nullptr;
-static bool imgui_ready = false;
-static int current_tab = 0;
-static bool is_hooked = false;
-static auto last_frame_time = std::chrono::high_resolution_clock::now();
 
 static void init_imgui() {
     if (ImGui::GetCurrentContext() == nullptr) {
@@ -205,6 +207,7 @@ static bool CustomCheckbox(const char* label, bool* v) {
     return pressed;
 }
 
+// ==================== FLOATING BALL (CHỈ CÒN ICON) ====================
 static ImVec2 ball_pos(0, 0);
 static bool ball_placed = false;
 
@@ -259,6 +262,7 @@ static void DrawBall(float width, float height) {
     ImGui::PopStyleColor();
 }
 
+// ==================== MENU CHINH ====================
 static void DrawMenu() {
     ImGui::SetNextWindowSize(ImVec2(650, 500), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowPos(ImVec2(60, 110), ImGuiCond_FirstUseEver);
