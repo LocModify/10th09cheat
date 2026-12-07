@@ -334,18 +334,25 @@ static void DrawMenu() {
             static bool enemies = false; 
             CustomCheckbox("Enemies", &enemies);
             
-            static bool box = false, icon = false; 
-            CustomCheckbox("Box", &box); ImGui::SameLine(200); CustomCheckbox("Icon", &icon);
+            // Hàng 1: Line - Box - Icon
+            static bool line = false, box = false, icon = false; 
+            CustomCheckbox("Line", &line); ImGui::SameLine(130); 
+            CustomCheckbox("Box", &box); ImGui::SameLine(260); 
+            CustomCheckbox("Icon", &icon);
             
+            // Hàng 2: HP Arc - HP Text
             static bool hp_arc = false, hp_text = false; 
-            CustomCheckbox("HP Arc", &hp_arc); ImGui::SameLine(200); CustomCheckbox("HP Text", &hp_text);
+            CustomCheckbox("HP Arc", &hp_arc); ImGui::SameLine(200); 
+            CustomCheckbox("HP Text", &hp_text);
             
+            // Hàng 3: Names - Distance
             static bool names = false, distance = false; 
-            CustomCheckbox("Names", &names); ImGui::SameLine(200); CustomCheckbox("Distance", &distance);
+            CustomCheckbox("Names", &names); ImGui::SameLine(200); 
+            CustomCheckbox("Distance", &distance);
             
-            // Đã xóa Skill CD, thay bằng các chức năng gợi ý
-            static bool item_esp = false; 
-            CustomCheckbox("Item ESP", &item_esp); ImGui::SameLine(200); CustomCheckbox("Ult HUD", &item_esp); // Tạm giữ Ult HUD hoặc đổi thành Ore ESP
+            // Hàng 4: Ult HUD (Item ESP đã bị xóa)
+            static bool ult_hud = false;
+            CustomCheckbox("Ult HUD", &ult_hud);
 
         } else if (current_tab == 1) {
             static bool aim_enabled = false; CustomCheckbox("Aim Enabled", &aim_enabled);
@@ -389,9 +396,7 @@ static void DrawMenu() {
             bool hovered = ImGui::IsItemHovered();
             ImU32 bg = ImGui::GetColorU32(hovered ? ImGuiCol_ButtonHovered : ImGuiCol_Button);
             if (pressed) bg = ImGui::GetColorU32(ImGuiCol_ButtonActive);
-            
             ImGui::GetWindowDrawList()->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), bg, 4.0f);
-            
             ImVec2 textSize = ImGui::CalcTextSize(label);
             ImVec2 textPos = ImVec2(pos.x + (size.x - textSize.x) * 0.5f, pos.y + (size.y - textSize.y) * 0.5f - 1.0f);
             ImGui::GetWindowDrawList()->AddText(textPos, IM_COL32(255, 255, 255, 255), label);
