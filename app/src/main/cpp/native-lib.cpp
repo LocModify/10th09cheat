@@ -208,32 +208,26 @@ static bool CustomCheckbox(const char* label, bool* v) {
     const float square_sz = ImGui::GetFrameHeight();
     const ImVec2 pos = window->DC.CursorPos;
     
-    // Khung tổng (bao gồm cả chữ) để tính toán layout
     const ImRect total_bb(pos, ImVec2(pos.x + square_sz + (label_size.x > 0.0f ? style.ItemInnerSpacing.x + label_size.x : 0.0f), pos.y + square_sz));
     
     ImGui::ItemSize(total_bb, style.FramePadding.y);
     if (!ImGui::ItemAdd(total_bb, id)) return false;
 
-    // Khung ô vuông (chỉ khung này mới nhận tương tác)
     const ImRect check_bb(pos, ImVec2(pos.x + square_sz, pos.y + square_sz));
 
-    // Gắn ID và xử lý click vào RIÊNG ô vuông
     bool hovered, held;
     bool pressed = ImGui::ButtonBehavior(check_bb, id, &hovered, &held);
     if (pressed) { *v = !(*v); ImGui::MarkItemEdited(id); }
 
-    // Vẽ nền và viền
     ImU32 bg_col = *v ? COL_ACCENT : ((hovered && held) ? IM_COL32(50, 56, 66, 255) : IM_COL32(35, 40, 48, 255));
     window->DrawList->AddRectFilled(check_bb.Min, check_bb.Max, bg_col, style.FrameRounding);
     if (!*v) window->DrawList->AddRect(check_bb.Min, check_bb.Max, IM_COL32(70, 80, 95, 255), style.FrameRounding, 0, 1.3f);
 
-    // Vẽ dấu tích
     if (*v) {
         ImVec2 check_pos(check_bb.Min.x + square_sz * 0.22f, check_bb.Min.y + square_sz * 0.22f);
         ImGui::RenderCheckMark(window->DrawList, check_pos, IM_COL32(255, 255, 255, 255), square_sz * 0.56f);
     }
 
-    // Vẽ chữ (RenderText không tạo Item ID nên không bị click nhầm)
     if (label_size.x > 0.0f) {
         ImGui::RenderText(ImVec2(check_bb.Max.x + style.ItemInnerSpacing.x, check_bb.Min.y + (square_sz - label_size.y) * 0.5f), label);
     }
@@ -394,17 +388,14 @@ static void DrawMenu() {
             ImGui::Separator();
             CustomCheckbox("Enemies", &esp_enemies);
 
-            // --- NPC ---
+            // --- NPC (1 CỘT) ---
             ImGui::Dummy(ImVec2(0, 8));
             ImGui::TextColored(ImVec4(0.23f, 0.51f, 0.96f, 1.0f), "NPC"); 
             ImGui::Separator();
             
-            // Danh sách 7 NPC chia 2 cột, khoảng cách 180 để không đè chữ
             for (int i = 0; i < npc_count; i++) {
                 CustomCheckbox(npc_names[i], &npc_toggles[i]);
-                if (i % 2 == 0 && i != npc_count - 1) {
-                    ImGui::SameLine(180); 
-                }
+                // Không dùng SameLine nữa, tự động xuống dòng
             }
 
         } else if (current_tab == 1) {
