@@ -33,6 +33,7 @@ static bool menu_open = true;
 static bool show_exit_confirm = false; 
 
 static bool imgui_ready = false; 
+static bool imgui_needs_init = true; // Cờ khởi tạo lại
 static int current_tab = 0;
 static bool is_hooked = false;
 static auto last_frame_time = std::chrono::high_resolution_clock::now();
@@ -43,8 +44,8 @@ static bool esp_enemies = false;
 static bool esp_boss = false;
 static bool esp_settings[8] = {false};
 
-// Biến lưu vị trí Line (0: Top, 1: Center, 2: Bottom)
-static int esp_line_origin = 2;
+// Mặc định vị trí Top (0)
+static int esp_line_origin = 0; 
 
 // Danh sách NPC rút gọn
 static const char* npc_names[] = {
@@ -268,12 +269,13 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_andreo_terraria_MainActivity_resetImgui(JNIEnv*, jobject) {
     if (imgui_ready) { ImGui_ImplOpenGL3_Shutdown(); imgui_ready = false; }
     g_icon_texture = 0; 
+    imgui_needs_init = true;
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_andreo_terraria_MainActivity_pauseImgui(JNIEnv*, jobject) {
-    // Dọn dẹp an toàn khi app vào background để tránh crash
     if (imgui_ready) { ImGui_ImplOpenGL3_Shutdown(); imgui_ready = false; }
+    imgui_needs_init = true;
 }
 
 EGLBoolean (*orig_eglSwapBuffers)(EGLDisplay, EGLSurface) = nullptr;
@@ -329,8 +331,9 @@ static void init_imgui() {
         }
 
         ImGui_ImplOpenGL3_Init("#version 300 es");
+        imgui_ready = true;
+        imgui_needs_init = false;
     }
-    imgui_ready = true;
 }
 
 static bool CustomCheckbox(const char* label, bool* v) {
@@ -362,38 +365,6 @@ static bool CustomCheckbox(const char* label, bool* v) {
     }
     if (label_size.x > 0.0f) ImGui::RenderText(ImVec2(check_bb.Max.x + style.ItemInnerSpacing.x, check_bb.Min.y + (square_sz - label_size.y) * 0.5f), label);
     return pressed;
-}
-
-static ImVec2 ball_pos(0, 0); static bool ball_placed = false;
-
-static void DrawBall(float width, float height) {
-    float base_size = 90.0f;   
-    if (!ball_placed) { ball_pos = ImVec2(width - base_size - 20.0f, height * 0.35f); ball_placed = true; }
-
-    ImGui::SetNextWindowPos(ball_pos, ImGuiCond_Always); ImGui::SetNextWindowSize(ImVec2(base_size, base_size));
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
-    ImGui::Begin("##BallWindow", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBackground);
-    ImGui::InvisibleButton("##ballbtn", ImVec2(base_size, base_size));
-
-    static bool dragging = false; static ImVec2 drag_off(0, 0); static float drag_total = 0;
-    ImGuiIO& io = ImGui::GetIO();
-    if (ImGui::IsItemActivated()) { dragging = true; drag_total = 0; drag_off = ImVec2(io.MousePos.x - ball_pos.x, io.MousePos.y - ball_pos.y); }
-    if (dragging && ImGui::IsItemActive()) {
-        ImVec2 np(io.MousePos.x - drag_off.x, io.MousePos.y - drag_off.y);
-        drag_total += ImFabs(np.x - ball_pos.x) + ImFabs(np.y - ball_pos.y);
-        np.x = ImClamp(np.x, 6.0f, width - base_size - 6.0f); np.y = ImClamp(np.y, 6.0f, height - base_size - 6.0f);
-        ball_pos = np;
-    }
-    if (ImGui::IsItemDeactivated()) { dragging = false; if (drag_total < 14.0f) menu_open = true; }
-
-    ImVec2 wp = ImGui::GetWindowPos(); ImDrawList* dl = ImGui::GetWindowDrawList();
-    if (g_icon_texture != 0) {
-        ImVec2 icon_p1(wp.x, wp.y); ImVec2 icon_p2(wp.x + base_size, wp.y + base_size);
-        dl->AddImageRounded((ImTextureID)(intptr_t)g_icon_texture, icon_p1, icon_p2, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, base_size * 0.5f, ImDrawFlags_RoundCornersAll);
-        ImVec2 center(wp.x + base_size * 0.5f, wp.y + base_size * 0.5f);
-        dl->AddCircle(center, base_size * 0.5f - 1.0f, IM_COL32(255, 255, 255, 255), 64, 1.5f);
-    }
-    ImGui::End(); ImGui::PopStyleColor();
 }
 
 struct Spark { float x, y, size, speed, phase, bright; };
@@ -444,7 +415,7 @@ static bool CustomComboBox(const char* label, int* current_item, const char* con
     
     const float square_sz = ImGui::GetFrameHeight();
     const ImVec2 pos = window->DC.CursorPos;
-    const ImVec2 size(160, square_sz);
+    const ImVec2 size(180, square_sz); // To hơn
     
     ImGui::ItemSize(ImRect(pos, ImVec2(pos.x + size.x, pos.y + size.y)), style.FramePadding.y);
     if (!ImGui::ItemAdd(ImRect(pos, ImVec2(pos.x + size.x, pos.y + size.y)), id)) return false;
@@ -453,7 +424,6 @@ static bool CustomComboBox(const char* label, int* current_item, const char* con
     bool pressed = ImGui::ButtonBehavior(ImRect(pos, ImVec2(pos.x + size.x, pos.y + size.y)), id, &hovered, &held);
     if (pressed) ImGui::OpenPopup(label);
 
-    // Màu nền giống ảnh
     ImU32 bg_col = IM_COL32(37, 55, 85, 255);
     ImU32 arrow_bg_col = IM_COL32(59, 89, 140, 255);
     ImDrawList* dl = window->DrawList;
@@ -478,15 +448,52 @@ static bool CustomComboBox(const char* label, int* current_item, const char* con
 
     bool value_changed = false;
     if (ImGui::BeginPopup(label)) {
+        // Thêm sao lấp lánh trong popup
+        DrawSparks(ImGui::GetWindowPos(), ImGui::GetWindowSize(), 15);
+        
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10, 8));
         for (int i = 0; i < items_count; i++) {
             if (ImGui::Selectable(items[i], *current_item == i)) {
                 *current_item = i;
                 value_changed = true;
             }
         }
+        ImGui::PopStyleVar();
         ImGui::EndPopup();
     }
     return value_changed;
+}
+
+static ImVec2 ball_pos(0, 0); static bool ball_placed = false;
+
+static void DrawBall(float width, float height) {
+    float base_size = 90.0f;   
+    if (!ball_placed) { ball_pos = ImVec2(width - base_size - 20.0f, height * 0.35f); ball_placed = true; }
+
+    ImGui::SetNextWindowPos(ball_pos, ImGuiCond_Always); ImGui::SetNextWindowSize(ImVec2(base_size, base_size));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
+    ImGui::Begin("##BallWindow", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBackground);
+    ImGui::InvisibleButton("##ballbtn", ImVec2(base_size, base_size));
+
+    static bool dragging = false; static ImVec2 drag_off(0, 0); static float drag_total = 0;
+    ImGuiIO& io = ImGui::GetIO();
+    if (ImGui::IsItemActivated()) { dragging = true; drag_total = 0; drag_off = ImVec2(io.MousePos.x - ball_pos.x, io.MousePos.y - ball_pos.y); }
+    if (dragging && ImGui::IsItemActive()) {
+        ImVec2 np(io.MousePos.x - drag_off.x, io.MousePos.y - drag_off.y);
+        drag_total += ImFabs(np.x - ball_pos.x) + ImFabs(np.y - ball_pos.y);
+        np.x = ImClamp(np.x, 6.0f, width - base_size - 6.0f); np.y = ImClamp(np.y, 6.0f, height - base_size - 6.0f);
+        ball_pos = np;
+    }
+    if (ImGui::IsItemDeactivated()) { dragging = false; if (drag_total < 14.0f) menu_open = true; }
+
+    ImVec2 wp = ImGui::GetWindowPos(); ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (g_icon_texture != 0) {
+        ImVec2 icon_p1(wp.x, wp.y); ImVec2 icon_p2(wp.x + base_size, wp.y + base_size);
+        dl->AddImageRounded((ImTextureID)(intptr_t)g_icon_texture, icon_p1, icon_p2, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, base_size * 0.5f, ImDrawFlags_RoundCornersAll);
+        ImVec2 center(wp.x + base_size * 0.5f, wp.y + base_size * 0.5f);
+        dl->AddCircle(center, base_size * 0.5f - 1.0f, IM_COL32(255, 255, 255, 255), 64, 1.5f);
+    }
+    ImGui::End(); ImGui::PopStyleColor();
 }
 
 static void DrawMenu() {
@@ -569,9 +576,10 @@ static void DrawMenu() {
             CustomCheckbox("HP Text", &esp_settings[4]); ImGui::SameLine(180); CustomCheckbox("Names", &esp_settings[5]);
             CustomCheckbox("Distance", &esp_settings[6]); ImGui::SameLine(180); CustomCheckbox("Boss Indicator", &esp_settings[7]);
 
-            // Line position custom combo
+            // Line position inline
             ImGui::Dummy(ImVec2(0, 4));
-            ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "Line position");
+            ImGui::Text("Line position:"); // Màu trắng
+            ImGui::SameLine();
             const char* line_pos_items[] = { "Top", "Center", "Bottom" };
             CustomComboBox("##LinePos", &esp_line_origin, line_pos_items, 3);
 
@@ -637,7 +645,10 @@ static void DrawMenu() {
 static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
     if (menu_disabled) return orig_eglSwapBuffers(dpy, surf);
     if (!orig_eglSwapBuffers) return EGL_FALSE;
-    if (!imgui_ready) init_imgui();
+    
+    if (imgui_needs_init && !imgui_ready) {
+        init_imgui();
+    }
 
     if (imgui_ready && surf != EGL_NO_SURFACE) {
         EGLint width = 0, height = 0;
