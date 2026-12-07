@@ -334,24 +334,21 @@ static void DrawMenu() {
             static bool enemies = false; 
             CustomCheckbox("Enemies", &enemies);
             
-            // Hàng 1: Line - Box - Icon
-            static bool line = false, box = false, icon = false; 
-            CustomCheckbox("Line", &line); ImGui::SameLine(130); 
-            CustomCheckbox("Box", &box); ImGui::SameLine(260); 
-            CustomCheckbox("Icon", &icon);
-            
-            // Hàng 2: HP Arc - HP Text
-            static bool hp_arc = false, hp_text = false; 
-            CustomCheckbox("HP Arc", &hp_arc); ImGui::SameLine(200); 
-            CustomCheckbox("HP Text", &hp_text);
-            
-            // Hàng 3: Names - Distance
-            static bool names = false, distance = false; 
-            CustomCheckbox("Names", &names); ImGui::SameLine(200); 
-            CustomCheckbox("Distance", &distance);
-            
-            // Hàng 4: Ult HUD (Item ESP đã bị xóa)
-            static bool ult_hud = false;
+            // Chia lại thành 2 cột đều đặn
+            static bool line = false, box = false; 
+            CustomCheckbox("Line", &line); ImGui::SameLine(200); 
+            CustomCheckbox("Box", &box); 
+
+            static bool icon = false, hp_arc = false; 
+            CustomCheckbox("Icon", &icon); ImGui::SameLine(200); 
+            CustomCheckbox("HP Arc", &hp_arc);
+
+            static bool hp_text = false, names = false; 
+            CustomCheckbox("HP Text", &hp_text); ImGui::SameLine(200); 
+            CustomCheckbox("Names", &names);
+
+            static bool distance = false, ult_hud = false; 
+            CustomCheckbox("Distance", &distance); ImGui::SameLine(200); 
             CustomCheckbox("Ult HUD", &ult_hud);
 
         } else if (current_tab == 1) {
