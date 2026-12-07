@@ -10,6 +10,7 @@
 #include <cstring>
 #include <cstdio>
 #include <chrono>
+#include <cmath>
 #include <vector>
 
 #include "imgui.h"
@@ -55,12 +56,24 @@ static const int npc_count = sizeof(npc_names) / sizeof(npc_names[0]);
 static bool npc_toggles[7] = {false}; 
 
 // ==================== THEME ====================
-static const ImU32 COL_ACCENT = IM_COL32(59, 130, 246, 255); 
-static const ImU32 COL_HDR_BG = IM_COL32(45, 75, 120, 255); 
-static const ImU32 COL_TAB_IDLE = IM_COL32(50, 56, 66, 255); 
-static const ImU32 COL_TAB_HOVER = IM_COL32(65, 72, 85, 255); 
+static const ImU32 COL_HDR_TOP    = IM_COL32(60, 100, 164, 255);  // gradient header - xanh demo (top)
+static const ImU32 COL_HDR_BOT    = IM_COL32(38, 66, 114, 255);   // gradient header - xanh demo (bottom)
+static const ImU32 COL_ACCENT     = IM_COL32(64, 122, 202, 255);  // màu nhấn theo demo
+static const ImU32 COL_TAB_IDLE   = IM_COL32(50, 56, 66, 255);
+static const ImU32 COL_TAB_HOVER  = IM_COL32(65, 72, 85, 255);
 static const ImU32 COL_TEXT_WHITE = IM_COL32(255, 255, 255, 255);
-static const char* MENU_TITLE = "Terraria Mod Menu";
+static const char* MENU_TITLE     = "Terraria Mod Menu";
+static const float TAB_FONT_SIZE  = 22.0f;
+
+// Nội suy màu giữa 2 màu IM_COL32
+static ImU32 LerpCol(ImU32 a, ImU32 b, float f) {
+    int ar = a & 0xFF, ag = (a >> 8) & 0xFF, ab = (a >> 16) & 0xFF, aa = (a >> 24) & 0xFF;
+    int br = b & 0xFF, bg = (b >> 8) & 0xFF, bb = (b >> 16) & 0xFF, ba = (b >> 24) & 0xFF;
+    return IM_COL32(ar + (int)((br - ar) * f),
+                    ag + (int)((bg - ag) * f),
+                    ab + (int)((bb - ab) * f),
+                    aa + (int)((ba - aa) * f));
+}
 
 void native_crash_handler(int sig) {
     int fd = open(g_crash_path, O_WRONLY | O_CREAT | O_APPEND, 0666);
@@ -289,6 +302,50 @@ static void DrawBall(float width, float height) {
     ImGui::PopStyleColor();
 }
 
+// ==================== HẠT LẤP LÁNH (SPARKLE) ====================
+struct Spark { float x, y, size, speed, phase, bright; };
+static const int SPARK_MAX = 128;
+static Spark g_sparks[SPARK_MAX];
+static bool  g_sparks_ready = false;
+
+static float SparkHash(int i, int salt) {
+    float v = sinf((float)(i * 127 + salt * 311)) * 43758.5453f;
+    return v - ImFloor(v);
+}
+
+static void InitSparks() {
+    for (int i = 0; i < SPARK_MAX; i++) {
+        Spark& s = g_sparks[i];
+        s.x      = SparkHash(i, 1);
+        s.y      = SparkHash(i, 2);
+        s.size   = 0.9f + SparkHash(i, 3) * 1.5f;       // 0.9 -> 2.4 px
+        s.speed  = 0.015f + SparkHash(i, 4) * 0.035f;   // tốc độ trôi lên
+        s.phase  = SparkHash(i, 5) * 6.2831f;
+        s.bright = 0.45f + SparkHash(i, 6) * 0.55f;
+    }
+    g_sparks_ready = true;
+}
+
+// Vẽ hạt lấp lánh: nhấp nháy + trôi chậm lên trên, wrap vô hạn
+static void DrawSparks(const ImVec2& pos, const ImVec2& size, int count) {
+    if (count > SPARK_MAX) count = SPARK_MAX;
+    if (!g_sparks_ready) InitSparks();
+    float t = (float)ImGui::GetTime();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    for (int i = 0; i < count; i++) {
+        Spark& s = g_sparks[i];
+        float y = s.y - t * s.speed;
+        y -= ImFloor(y);                                    // trôi lên + wrap
+        ImVec2 pt(pos.x + s.x * size.x, pos.y + y * size.y);
+        float tw = 0.5f + 0.5f * sinf(t * 1.7f + s.phase);  // twinkle
+        int alpha = (int)((s.bright * (0.20f + 0.80f * tw)) * 200.0f);
+        if (alpha < 6) continue;
+        dl->AddCircleFilled(pt, s.size, IM_COL32(215, 228, 255, alpha));
+        if (s.size > 1.7f)
+            dl->AddCircle(pt, s.size * 2.4f, IM_COL32(190, 215, 255, alpha / 6), 12, 1.0f);
+    }
+}
+
 // ==================== MENU CHINH ====================
 static void DrawMenu() {
     ImGui::SetNextWindowSize(ImVec2(650, 500), ImGuiCond_FirstUseEver);
@@ -299,15 +356,31 @@ static void DrawMenu() {
     ImVec2 sz = ImGui::GetWindowSize();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImGuiStyle& style = ImGui::GetStyle();
-    ImFont* font = ImGui::GetFont(); 
-    float fontSize = ImGui::GetFontSize(); 
+    ImFont* font = ImGui::GetFont();
     const float HDR_H = 46.0f;
 
-    dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + HDR_H), COL_HDR_BG, style.WindowRounding, ImDrawFlags_RoundCornersTop);
-    dl->AddRect(p, ImVec2(p.x + sz.x, p.y + HDR_H), IM_COL32(100, 130, 180, 180), style.WindowRounding, ImDrawFlags_RoundCornersTop, 1.0f);
+    // --- Header: gradient xanh demo 24 đoạn (each +1px đè lên khe AA) ---
+    {
+        const int   NSEG  = 24;
+        const float seg_h = HDR_H / (float)NSEG;
+        for (int i = 0; i < NSEG; i++) {
+            float f = (float)i / (float)(NSEG - 1);
+            ImU32 c = LerpCol(COL_HDR_TOP, COL_HDR_BOT, f);
+            float y0 = p.y + seg_h * (float)i;
+            float y1 = p.y + seg_h * (float)(i + 1) + 1.0f;   // +1px lấp khe AA
+            float rnd = 0.0f;
+            ImDrawFlags fl = 0;
+            if (i == 0) { rnd = style.WindowRounding; fl = ImDrawFlags_RoundCornersTop; y1 = p.y + seg_h + 12.0f; }
+            dl->AddRectFilled(ImVec2(p.x, y0), ImVec2(p.x + sz.x, y1), c, rnd, fl);
+        }
+        dl->AddRect(p, ImVec2(p.x + sz.x, p.y + HDR_H), IM_COL32(120, 150, 200, 160), style.WindowRounding, ImDrawFlags_RoundCornersTop, 1.0f);
+    }
 
-    ImVec2 tsz = font->CalcTextSizeA(fontSize, 100000.0f, 0.0f, MENU_TITLE);
-    dl->AddText(font, fontSize, ImVec2(p.x + (sz.x - tsz.x) * 0.5f, p.y + (HDR_H - tsz.y) * 0.5f), COL_TEXT_WHITE, MENU_TITLE);
+    // --- Hạt lấp lánh trên header ---
+    DrawSparks(ImVec2(p.x, p.y), ImVec2(sz.x, HDR_H), 14);
+
+    ImVec2 tsz = font->CalcTextSizeA(TAB_FONT_SIZE, 100000.0f, 0.0f, MENU_TITLE);
+    dl->AddText(font, TAB_FONT_SIZE, ImVec2(p.x + (sz.x - tsz.x) * 0.5f, p.y + (HDR_H - tsz.y) * 0.5f), COL_TEXT_WHITE, MENU_TITLE);
 
     ImGui::SetCursorPos(ImVec2(sz.x - 42, 9));
     if (ImGui::InvisibleButton("##close", ImVec2(34, 28))) show_exit_confirm = true;
@@ -330,23 +403,26 @@ static void DrawMenu() {
 
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.06f, 0.07f, 0.09f, 1.00f));
     ImGui::SetCursorPos(ImVec2(8, body_y));
-    ImGui::BeginChild("LeftTabs", ImVec2(180, body_h), true);
+    ImGui::BeginChild("LeftTabs", ImVec2(150, body_h), true);
     {
+        // Hạt lấp lánh trong cột tab (vẽ trước widget)
+        DrawSparks(ImGui::GetWindowPos(), ImGui::GetWindowSize(), 22);
+
         float child_width = ImGui::GetWindowWidth();
-        auto TabButton = [&font, fontSize, child_width](const char* label, int id, int& current) {
+        auto TabButton = [&font, child_width](const char* label, int id, int& current) {
             ImGui::PushID(id);
-            ImVec2 size(150, 45); 
+            ImVec2 size(130, 44); 
             ImGui::SetCursorPosX((child_width - size.x) * 0.5f);
             ImVec2 pos = ImGui::GetCursorScreenPos();
             if (ImGui::InvisibleButton(label, size)) current = id;
             bool isActive = (current == id);
             bool hovered = ImGui::IsItemHovered();
             ImU32 bg_col = isActive ? COL_ACCENT : (hovered ? COL_TAB_HOVER : COL_TAB_IDLE);
-            ImGui::GetWindowDrawList()->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), bg_col, 6.0f);
-            ImVec2 textSize = font->CalcTextSizeA(fontSize, 100000.0f, 0.0f, label);
-            ImGui::GetWindowDrawList()->AddText(font, fontSize, ImVec2(pos.x + (size.x - textSize.x) * 0.5f, pos.y + (size.y - textSize.y) * 0.5f), COL_TEXT_WHITE, label);
+            ImGui::GetWindowDrawList()->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), bg_col, 7.0f);
+            ImVec2 textSize = font->CalcTextSizeA(TAB_FONT_SIZE, 100000.0f, 0.0f, label);
+            ImGui::GetWindowDrawList()->AddText(font, TAB_FONT_SIZE, ImVec2(pos.x + (size.x - textSize.x) * 0.5f, pos.y + (size.y - textSize.y) * 0.5f), COL_TEXT_WHITE, label);
             ImGui::PopID();
-            ImGui::Dummy(ImVec2(0, 8)); 
+            ImGui::Dummy(ImVec2(0, 2)); 
         };
         ImGui::SetCursorPosY(10); 
         TabButton("ESP", 0, current_tab);
@@ -358,9 +434,12 @@ static void DrawMenu() {
     ImGui::PopStyleColor();
 
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.10f, 0.11f, 0.14f, 1.00f));
-    ImGui::SetCursorPos(ImVec2(196, body_y)); 
-    ImGui::BeginChild("RightContent", ImVec2(sz.x - 204.0f, body_h), true);
+    ImGui::SetCursorPos(ImVec2(166, body_y)); 
+    ImGui::BeginChild("RightContent", ImVec2(sz.x - 174.0f, body_h), true);
     {
+        // Hạt lấp lánh vùng nội dung (vẽ trước widget)
+        DrawSparks(ImGui::GetWindowPos(), ImGui::GetWindowSize(), 48);
+
         ImGui::Indent(12); ImGui::Dummy(ImVec2(0, 4));
         if (current_tab == 0) {
             CustomCheckbox("ESP Enabled", &esp_enabled);
