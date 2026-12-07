@@ -27,7 +27,6 @@ static int g_icon_w = 0, g_icon_h = 0;
 static std::vector<unsigned int> g_icon_pixels;
 static GLuint g_icon_texture = 0;
 
-// Biến trạng thái
 static bool menu_disabled = false; 
 static bool menu_open = true;
 static bool show_exit_confirm = false; 
@@ -269,12 +268,9 @@ static void DrawMenu() {
     ImVec2 tsz = font->CalcTextSizeA(fontSize, 100000.0f, 0.0f, MENU_TITLE);
     dl->AddText(font, fontSize, ImVec2(p.x + (sz.x - tsz.x) * 0.5f, p.y + (HDR_H - tsz.y) * 0.5f), COL_TEXT_WHITE, MENU_TITLE);
 
-    // ================== NÚT X VÀ NÚT - ==================
-    // 1. Nút X (Tắt vĩnh viễn)
+    // Nút X (Tắt vĩnh viễn)
     ImGui::SetCursorPos(ImVec2(sz.x - 42, 9));
-    if (ImGui::InvisibleButton("##close", ImVec2(34, 28))) {
-        show_exit_confirm = true;
-    }
+    if (ImGui::InvisibleButton("##close", ImVec2(34, 28))) show_exit_confirm = true;
     ImVec2 cm = ImGui::GetItemRectMin();
     ImVec2 cx = ImGui::GetItemRectMax();
     ImVec2 cc((cm.x + cx.x) * 0.5f, (cm.y + cx.y) * 0.5f);
@@ -282,11 +278,9 @@ static void DrawMenu() {
     dl->AddLine(ImVec2(cc.x - xr, cc.y - xr), ImVec2(cc.x + xr, cc.y + xr), COL_TEXT_WHITE, 2.4f);
     dl->AddLine(ImVec2(cc.x + xr, cc.y - xr), ImVec2(cc.x - xr, cc.y + xr), COL_TEXT_WHITE, 2.4f);
 
-    // 2. Nút - (Thu nhỏ)
+    // Nút - (Thu nhỏ)
     ImGui::SetCursorPos(ImVec2(sz.x - 42 - 34, 9));
-    if (ImGui::InvisibleButton("##minimize", ImVec2(34, 28))) {
-        menu_open = false; 
-    }
+    if (ImGui::InvisibleButton("##minimize", ImVec2(34, 28))) menu_open = false; 
     ImVec2 mm = ImGui::GetItemRectMin();
     ImVec2 mx = ImGui::GetItemRectMax();
     ImVec2 mc((mm.x + mx.x) * 0.5f, (mm.y + mx.y) * 0.5f);
@@ -330,25 +324,42 @@ static void DrawMenu() {
     {
         ImGui::Indent(12); ImGui::Dummy(ImVec2(0, 4));
         if (current_tab == 0) {
-            static bool esp_enabled = false; CustomCheckbox("ESP Enabled", &esp_enabled);
-            ImGui::Dummy(ImVec2(0, 4)); ImGui::TextColored(ImVec4(0.23f, 0.51f, 0.96f, 1.0f), "Heroes"); ImGui::Separator();
-            static bool enemy_heroes = false; CustomCheckbox("Enemy Heroes", &enemy_heroes);
-            static bool box = false, icon = false; CustomCheckbox("Box", &box); ImGui::SameLine(200); CustomCheckbox("Icon", &icon);
-            static bool hp_arc = false, hp_text = false; CustomCheckbox("HP Arc", &hp_arc); ImGui::SameLine(200); CustomCheckbox("HP Text", &hp_text);
-            static bool names = false, distance = false; CustomCheckbox("Names", &names); ImGui::SameLine(200); CustomCheckbox("Distance", &distance);
-            static bool skill_cd = false, ult_hud = false; CustomCheckbox("Skill CD", &skill_cd); ImGui::SameLine(200); CustomCheckbox("Ult HUD", &ult_hud);
-            ImGui::Dummy(ImVec2(0, 4));
-            static int combo_idx = 0; ImGui::SetNextItemWidth(180); ImGui::Combo("##skillcd_mode", &combo_idx, "Always\0Enemy\0Local\0"); ImGui::SameLine(); ImGui::Text("Skill CD");
+            static bool esp_enabled = false; 
+            CustomCheckbox("ESP Enabled", &esp_enabled);
+            
+            ImGui::Dummy(ImVec2(0, 4)); 
+            ImGui::TextColored(ImVec4(0.23f, 0.51f, 0.96f, 1.0f), "Enemies"); 
+            ImGui::Separator();
+            
+            static bool enemies = false; 
+            CustomCheckbox("Enemies", &enemies);
+            
+            static bool box = false, icon = false; 
+            CustomCheckbox("Box", &box); ImGui::SameLine(200); CustomCheckbox("Icon", &icon);
+            
+            static bool hp_arc = false, hp_text = false; 
+            CustomCheckbox("HP Arc", &hp_arc); ImGui::SameLine(200); CustomCheckbox("HP Text", &hp_text);
+            
+            static bool names = false, distance = false; 
+            CustomCheckbox("Names", &names); ImGui::SameLine(200); CustomCheckbox("Distance", &distance);
+            
+            // Đã xóa Skill CD, thay bằng các chức năng gợi ý
+            static bool item_esp = false; 
+            CustomCheckbox("Item ESP", &item_esp); ImGui::SameLine(200); CustomCheckbox("Ult HUD", &item_esp); // Tạm giữ Ult HUD hoặc đổi thành Ore ESP
+
         } else if (current_tab == 1) {
             static bool aim_enabled = false; CustomCheckbox("Aim Enabled", &aim_enabled);
-        } else { ImGui::Text("Coming soon..."); }
+        } else if (current_tab == 2) {
+            ImGui::Text("Function Settings - Coming soon");
+        } else if (current_tab == 3) {
+            ImGui::Text("Item Settings - Coming soon");
+        }
         ImGui::Unindent(12);
     }
     ImGui::EndChild();
     ImGui::PopStyleColor();
     ImGui::End();
 
-    // ================== HỘP THOẠI XÁC NHẬN ==================
     if (show_exit_confirm) {
         ImGui::OpenPopup("Close Confirmation");
         show_exit_confirm = false;
@@ -360,24 +371,18 @@ static void DrawMenu() {
 
     if (ImGui::BeginPopupModal("Close Confirmation", NULL, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize)) {
         float win_w = ImGui::GetWindowWidth();
-        
-        // Căn giữa chữ "Close Menu?"
         const char* text = "Close Menu?";
         float tw = ImGui::CalcTextSize(text).x;
         ImGui::Dummy(ImVec2(0, 20));
         ImGui::SetCursorPosX((win_w - tw) * 0.5f);
         ImGui::TextColored(ImVec4(1,1,1,1), "%s", text);
-        
         ImGui::Dummy(ImVec2(0, 25));
         
-        // Căn giữa 2 nút Yes / No
         float bw = 90.0f; 
         float spacing = 20.0f;
         float start_x = (win_w - (bw * 2 + spacing)) * 0.5f;
-        
         ImGui::SetCursorPosX(start_x);
         
-        // Vẽ nút tùy chỉnh để căn giữa chữ hoàn hảo
         auto CenterButton = [](const char* label, ImVec2 size) {
             ImVec2 pos = ImGui::GetCursorScreenPos();
             bool pressed = ImGui::InvisibleButton(label, size);
@@ -388,7 +393,6 @@ static void DrawMenu() {
             ImGui::GetWindowDrawList()->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), bg, 4.0f);
             
             ImVec2 textSize = ImGui::CalcTextSize(label);
-            // Trừ đi 1.0f để chữ dịch lên trên một chút, khớp với font
             ImVec2 textPos = ImVec2(pos.x + (size.x - textSize.x) * 0.5f, pos.y + (size.y - textSize.y) * 0.5f - 1.0f);
             ImGui::GetWindowDrawList()->AddText(textPos, IM_COL32(255, 255, 255, 255), label);
             return pressed;
