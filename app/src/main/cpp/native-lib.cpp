@@ -43,19 +43,15 @@ static bool esp_enemies = false;
 // Mảng lưu trạng thái các chức năng ESP Settings
 static bool esp_settings[8] = {false};
 
-// Danh sách tên NPC
+// Danh sách NPC rút gọn (chỉ giữ các con khó tìm/ở hang động)
 static const char* npc_names[] = {
-    "Guide", "Merchant", "Nurse", "Demolitionist", "Dye Trader",
-    "Angler", "Zoologist", "Dryad", "Painter", "Golfer",
-    "Arms Dealer", "Tavernkeep", "Stylist", "Goblin Tinkerer", "Witch Doctor",
-    "Clothier", "Mechanic", "Party Girl", "Wizard", "Tax Collector",
-    "Truffle", "Pirate", "Steampunker", "Cyborg", "Santa Claus",
-    "Princess", "Old Man", "Traveling Merchant", "Skeleton Merchant"
+    "Golfer", "Wizard", "Tortured Soul", "Skeleton Merchant",
+    "Mechanic", "Tavernkeep", "Bound Goblin"
 };
 static const int npc_count = sizeof(npc_names) / sizeof(npc_names[0]);
 
-// Mảng lưu trạng thái bật/tắt của từng NPC
-static bool npc_toggles[29] = {false}; 
+// Mảng lưu trạng thái bật/tắt của từng NPC (7 phần tử)
+static bool npc_toggles[7] = {false}; 
 
 // ==================== THEME ====================
 static const ImU32 COL_ACCENT = IM_COL32(59, 130, 246, 255); 
@@ -199,30 +195,48 @@ static void init_imgui() {
     imgui_ready = true;
 }
 
+// SỬA LẠI: Chỉ ô vuông mới nhận click, click vào chữ không ăn
 static bool CustomCheckbox(const char* label, bool* v) {
     ImGuiWindow* window = ImGui::GetCurrentWindow();
     if (window->SkipItems) return false;
+    
     ImGuiContext& g = *GImGui;
     const ImGuiStyle& style = g.Style;
     const ImGuiID id = window->GetID(label);
     const ImVec2 label_size = ImGui::CalcTextSize(label, NULL, true);
+
     const float square_sz = ImGui::GetFrameHeight();
     const ImVec2 pos = window->DC.CursorPos;
+    
+    // Khung tổng (bao gồm cả chữ) để tính toán layout
     const ImRect total_bb(pos, ImVec2(pos.x + square_sz + (label_size.x > 0.0f ? style.ItemInnerSpacing.x + label_size.x : 0.0f), pos.y + square_sz));
+    
     ImGui::ItemSize(total_bb, style.FramePadding.y);
     if (!ImGui::ItemAdd(total_bb, id)) return false;
-    bool hovered, held;
-    bool pressed = ImGui::ButtonBehavior(total_bb, id, &hovered, &held);
-    if (pressed) { *v = !(*v); ImGui::MarkItemEdited(id); }
+
+    // Khung ô vuông (chỉ khung này mới nhận tương tác)
     const ImRect check_bb(pos, ImVec2(pos.x + square_sz, pos.y + square_sz));
-    ImU32 bg_col = *v ? COL_ACCENT : (hovered ? IM_COL32(50, 56, 66, 255) : IM_COL32(35, 40, 48, 255));
+
+    // Gắn ID và xử lý click vào RIÊNG ô vuông
+    bool hovered, held;
+    bool pressed = ImGui::ButtonBehavior(check_bb, id, &hovered, &held);
+    if (pressed) { *v = !(*v); ImGui::MarkItemEdited(id); }
+
+    // Vẽ nền và viền
+    ImU32 bg_col = *v ? COL_ACCENT : ((hovered && held) ? IM_COL32(50, 56, 66, 255) : IM_COL32(35, 40, 48, 255));
     window->DrawList->AddRectFilled(check_bb.Min, check_bb.Max, bg_col, style.FrameRounding);
     if (!*v) window->DrawList->AddRect(check_bb.Min, check_bb.Max, IM_COL32(70, 80, 95, 255), style.FrameRounding, 0, 1.3f);
+
+    // Vẽ dấu tích
     if (*v) {
         ImVec2 check_pos(check_bb.Min.x + square_sz * 0.22f, check_bb.Min.y + square_sz * 0.22f);
         ImGui::RenderCheckMark(window->DrawList, check_pos, IM_COL32(255, 255, 255, 255), square_sz * 0.56f);
     }
-    if (label_size.x > 0.0f) ImGui::RenderText(ImVec2(check_bb.Max.x + style.ItemInnerSpacing.x, check_bb.Min.y + (square_sz - label_size.y) * 0.5f), label);
+
+    // Vẽ chữ (RenderText không tạo Item ID nên không bị click nhầm)
+    if (label_size.x > 0.0f) {
+        ImGui::RenderText(ImVec2(check_bb.Max.x + style.ItemInnerSpacing.x, check_bb.Min.y + (square_sz - label_size.y) * 0.5f), label);
+    }
     return pressed;
 }
 
@@ -362,16 +376,16 @@ static void DrawMenu() {
             ImGui::TextColored(ImVec4(0.23f, 0.51f, 0.96f, 1.0f), "ESP Settings"); 
             ImGui::Separator();
             
-            CustomCheckbox("Line", &esp_settings[0]); ImGui::SameLine(200); 
+            CustomCheckbox("Line", &esp_settings[0]); ImGui::SameLine(180); 
             CustomCheckbox("Box", &esp_settings[1]); 
 
-            CustomCheckbox("Icon", &esp_settings[2]); ImGui::SameLine(200); 
+            CustomCheckbox("Icon", &esp_settings[2]); ImGui::SameLine(180); 
             CustomCheckbox("HP Arc", &esp_settings[3]);
 
-            CustomCheckbox("HP Text", &esp_settings[4]); ImGui::SameLine(200); 
+            CustomCheckbox("HP Text", &esp_settings[4]); ImGui::SameLine(180); 
             CustomCheckbox("Names", &esp_settings[5]);
 
-            CustomCheckbox("Distance", &esp_settings[6]); ImGui::SameLine(200); 
+            CustomCheckbox("Distance", &esp_settings[6]); ImGui::SameLine(180); 
             CustomCheckbox("Ult HUD", &esp_settings[7]);
 
             // --- Enemies ---
@@ -385,11 +399,11 @@ static void DrawMenu() {
             ImGui::TextColored(ImVec4(0.23f, 0.51f, 0.96f, 1.0f), "NPC"); 
             ImGui::Separator();
             
-            // Danh sách NPC chia 2 cột
+            // Danh sách 7 NPC chia 2 cột, khoảng cách 180 để không đè chữ
             for (int i = 0; i < npc_count; i++) {
                 CustomCheckbox(npc_names[i], &npc_toggles[i]);
                 if (i % 2 == 0 && i != npc_count - 1) {
-                    ImGui::SameLine(200); // Căn cột thứ 2
+                    ImGui::SameLine(180); 
                 }
             }
 
