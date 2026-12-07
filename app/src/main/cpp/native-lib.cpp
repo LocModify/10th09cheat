@@ -31,7 +31,6 @@ static bool menu_disabled = false;
 static bool menu_open = true;
 static bool show_exit_confirm = false; 
 
-// Khôi phục lại các biến trạng thái quan trọng
 static bool imgui_ready = false; 
 static int current_tab = 0;
 static bool is_hooked = false;
@@ -40,9 +39,11 @@ static auto last_frame_time = std::chrono::high_resolution_clock::now();
 // Biến trạng thái ESP
 static bool esp_enabled = false;
 static bool esp_enemies = false;
-static bool esp_npc = false;
 
-// Danh sách tên NPC (đã loại bỏ pet và slime)
+// Mảng lưu trạng thái các chức năng ESP Settings
+static bool esp_settings[8] = {false};
+
+// Danh sách tên NPC
 static const char* npc_names[] = {
     "Guide", "Merchant", "Nurse", "Demolitionist", "Dye Trader",
     "Angler", "Zoologist", "Dryad", "Painter", "Golfer",
@@ -52,6 +53,9 @@ static const char* npc_names[] = {
     "Princess", "Old Man", "Traveling Merchant", "Skeleton Merchant"
 };
 static const int npc_count = sizeof(npc_names) / sizeof(npc_names[0]);
+
+// Mảng lưu trạng thái bật/tắt của từng NPC
+static bool npc_toggles[29] = {false}; 
 
 // ==================== THEME ====================
 static const ImU32 COL_ACCENT = IM_COL32(59, 130, 246, 255); 
@@ -112,7 +116,6 @@ Java_com_andreo_terraria_MainActivity_loadIconFromAssets(JNIEnv* env, jobject, j
     env->ReleaseIntArrayElements(pixels, arr, JNI_ABORT);
 }
 
-// Reset ImGui khi Context bị hủy (thu nhỏ app)
 extern "C" JNIEXPORT void JNICALL
 Java_com_andreo_terraria_MainActivity_resetImgui(JNIEnv*, jobject) {
     if (imgui_ready) {
@@ -223,7 +226,7 @@ static bool CustomCheckbox(const char* label, bool* v) {
     return pressed;
 }
 
-// ==================== FLOATING BALL (CHỈ CÒN ICON) ====================
+// ==================== FLOATING BALL ====================
 static ImVec2 ball_pos(0, 0);
 static bool ball_placed = false;
 
@@ -354,41 +357,41 @@ static void DrawMenu() {
         if (current_tab == 0) {
             CustomCheckbox("ESP Enabled", &esp_enabled);
             
+            // --- ESP Settings ---
             ImGui::Dummy(ImVec2(0, 4)); 
+            ImGui::TextColored(ImVec4(0.23f, 0.51f, 0.96f, 1.0f), "ESP Settings"); 
+            ImGui::Separator();
+            
+            CustomCheckbox("Line", &esp_settings[0]); ImGui::SameLine(200); 
+            CustomCheckbox("Box", &esp_settings[1]); 
+
+            CustomCheckbox("Icon", &esp_settings[2]); ImGui::SameLine(200); 
+            CustomCheckbox("HP Arc", &esp_settings[3]);
+
+            CustomCheckbox("HP Text", &esp_settings[4]); ImGui::SameLine(200); 
+            CustomCheckbox("Names", &esp_settings[5]);
+
+            CustomCheckbox("Distance", &esp_settings[6]); ImGui::SameLine(200); 
+            CustomCheckbox("Ult HUD", &esp_settings[7]);
+
+            // --- Enemies ---
+            ImGui::Dummy(ImVec2(0, 8));
             ImGui::TextColored(ImVec4(0.23f, 0.51f, 0.96f, 1.0f), "Enemies"); 
             ImGui::Separator();
-            
             CustomCheckbox("Enemies", &esp_enemies);
-            
-            static bool line = false, box = false; 
-            CustomCheckbox("Line", &line); ImGui::SameLine(200); 
-            CustomCheckbox("Box", &box); 
 
-            static bool icon = false, hp_arc = false; 
-            CustomCheckbox("Icon", &icon); ImGui::SameLine(200); 
-            CustomCheckbox("HP Arc", &hp_arc);
-
-            static bool hp_text = false, names = false; 
-            CustomCheckbox("HP Text", &hp_text); ImGui::SameLine(200); 
-            CustomCheckbox("Names", &names);
-
-            static bool distance = false, ult_hud = false; 
-            CustomCheckbox("Distance", &distance); ImGui::SameLine(200); 
-            CustomCheckbox("Ult HUD", &ult_hud);
-
-            // ===== PHẦN NPCs =====
-            ImGui::Dummy(ImVec2(0, 10));
-            ImGui::TextColored(ImVec4(0.23f, 0.51f, 0.96f, 1.0f), "NPCs");
+            // --- NPC ---
+            ImGui::Dummy(ImVec2(0, 8));
+            ImGui::TextColored(ImVec4(0.23f, 0.51f, 0.96f, 1.0f), "NPC"); 
             ImGui::Separator();
-            CustomCheckbox("NPC ESP", &esp_npc);
-            ImGui::Dummy(ImVec2(0, 5));
-
-            // Danh sách tên NPC (có thanh cuộn)
-            ImGui::BeginChild("NPCList", ImVec2(0, 150), true);
+            
+            // Danh sách NPC chia 2 cột
             for (int i = 0; i < npc_count; i++) {
-                ImGui::TextUnformatted(npc_names[i]);
+                CustomCheckbox(npc_names[i], &npc_toggles[i]);
+                if (i % 2 == 0 && i != npc_count - 1) {
+                    ImGui::SameLine(200); // Căn cột thứ 2
+                }
             }
-            ImGui::EndChild();
 
         } else if (current_tab == 1) {
             static bool aim_enabled = false; CustomCheckbox("Aim Enabled", &aim_enabled);
