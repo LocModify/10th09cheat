@@ -33,7 +33,6 @@ static bool menu_open = true;
 static bool show_exit_confirm = false; 
 
 static bool imgui_ready = false; 
-static bool imgui_needs_init = true; 
 static int current_tab = 0;
 static bool is_hooked = false;
 static auto last_frame_time = std::chrono::high_resolution_clock::now();
@@ -265,24 +264,34 @@ Java_com_andreo_terraria_MainActivity_loadIconFromAssets(JNIEnv* env, jobject, j
     env->ReleaseIntArrayElements(pixels, arr, JNI_ABORT);
 }
 
+// Xóa sạch Context để chuẩn bị tạo mới
 extern "C" JNIEXPORT void JNICALL
 Java_com_andreo_terraria_MainActivity_resetImgui(JNIEnv*, jobject) {
-    if (imgui_ready) { ImGui_ImplOpenGL3_Shutdown(); imgui_ready = false; }
+    if (ImGui::GetCurrentContext() != nullptr) {
+        ImGui_ImplOpenGL3_Shutdown();
+        ImGui::DestroyContext();
+    }
+    imgui_ready = false;
     g_icon_texture = 0; 
-    imgui_needs_init = true;
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_andreo_terraria_MainActivity_pauseImgui(JNIEnv*, jobject) {
-    if (imgui_ready) { ImGui_ImplOpenGL3_Shutdown(); imgui_ready = false; }
-    imgui_needs_init = true;
+    if (ImGui::GetCurrentContext() != nullptr) {
+        ImGui_ImplOpenGL3_Shutdown();
+        ImGui::DestroyContext();
+    }
+    imgui_ready = false;
 }
 
 EGLBoolean (*orig_eglSwapBuffers)(EGLDisplay, EGLSurface) = nullptr;
 
 static void init_imgui() {
-    if (ImGui::GetCurrentContext() == nullptr) {
-        IMGUI_CHECKVERSION(); ImGui::CreateContext(); ImGuiIO& io = ImGui::GetIO(); io.IniFilename = nullptr;
+    if (!imgui_ready) {
+        IMGUI_CHECKVERSION(); 
+        ImGui::CreateContext(); 
+        ImGuiIO& io = ImGui::GetIO(); 
+        io.IniFilename = nullptr;
 
         ImFontConfig font_config;
         font_config.OversampleH = 3; font_config.OversampleV = 3; font_config.PixelSnapH = true; font_config.FontDataOwnedByAtlas = false;
@@ -333,7 +342,6 @@ static void init_imgui() {
 
         ImGui_ImplOpenGL3_Init("#version 300 es");
         imgui_ready = true;
-        imgui_needs_init = false;
     }
 }
 
@@ -405,7 +413,7 @@ static void DrawSparks(const ImVec2& pos, const ImVec2& size, int count) {
     }
 }
 
-// Hàm vẽ Custom Combo Box giống ảnh
+// Viết lại Custom Combo Box chuẩn xác
 static bool CustomComboBox(const char* label, int* current_item, const char* const items[], int items_count, float width) {
     ImGuiWindow* window = ImGui::GetCurrentWindow();
     if (window->SkipItems) return false;
@@ -433,34 +441,35 @@ static bool CustomComboBox(const char* label, int* current_item, const char* con
     ImDrawList* dl = window->DrawList;
     
     // Nền chính (bo góc trái)
-    dl->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), bg_col, 6.0f, ImDrawFlags_RoundCornersLeft);
+    dl->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), bg_col, 4.0f, ImDrawFlags_RoundCornersLeft);
     // Nền mũi tên (bo góc phải)
-    dl->AddRectFilled(ImVec2(pos.x + size.x - 40, pos.y), ImVec2(pos.x + size.x, pos.y + size.y), arrow_bg_col, 6.0f, ImDrawFlags_RoundCornersRight);
+    dl->AddRectFilled(ImVec2(pos.x + size.x - 30, pos.y), ImVec2(pos.x + size.x, pos.y + size.y), arrow_bg_col, 4.0f, ImDrawFlags_RoundCornersRight);
 
     // Vẽ text hiện tại
     ImGui::RenderText(ImVec2(pos.x + 10, pos.y + style.FramePadding.y), items[*current_item]);
 
     // Vẽ mũi tên
-    float arrow_x = pos.x + size.x - 20;
+    float arrow_x = pos.x + size.x - 15;
     float arrow_y = pos.y + size.y * 0.5f;
     dl->AddTriangleFilled(
-        ImVec2(arrow_x - 6, arrow_y - 4),
-        ImVec2(arrow_x + 6, arrow_y - 4),
-        ImVec2(arrow_x, arrow_y + 4),
+        ImVec2(arrow_x - 5, arrow_y - 3),
+        ImVec2(arrow_x + 5, arrow_y - 3),
+        ImVec2(arrow_x, arrow_y + 3),
         IM_COL32(255, 255, 255, 255)
     );
 
     bool value_changed = false;
     if (ImGui::BeginPopup(label)) {
-        // Set kích thước popup
-        ImGui::SetNextWindowSize(ImVec2(width, 0), ImGuiCond_Always);
-        
+        // Đặt vị trí Popup ngay dưới hộp Combo
+        ImGui::SetWindowPos(ImVec2(pos.x, pos.y + size.y + 2.0f));
+        ImGui::SetWindowSize(ImVec2(width, 0));
+
         // Thêm sao lấp lánh trong popup
         DrawSparks(ImGui::GetWindowPos(), ImGui::GetWindowSize(), 15);
         
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10, 8));
         for (int i = 0; i < items_count; i++) {
-            if (ImGui::Selectable(items[i], *current_item == i, 0, ImVec2(0, 30))) {
+            if (ImGui::Selectable(items[i], *current_item == i, 0, ImVec2(width, 30))) {
                 *current_item = i;
                 value_changed = true;
             }
@@ -586,10 +595,10 @@ static void DrawMenu() {
             // Line position inline
             ImGui::Dummy(ImVec2(0, 4));
             ImGui::AlignTextToFramePadding();
-            ImGui::Text("Line position:"); 
-            ImGui::SetCursorPosX(180); // Đẩy sang phải
+            ImGui::Text("Line position:");
+            ImGui::SameLine(); // Đưa sang ngang
             const char* line_pos_items[] = { "Top", "Center", "Bottom" };
-            CustomComboBox("##LinePos", &esp_line_origin, line_pos_items, 3, 200.0f);
+            CustomComboBox("##LinePos", &esp_line_origin, line_pos_items, 3, 120.0f); // Thu gọn độ rộng
 
             ImGui::Dummy(ImVec2(0, 8)); ImGui::Separator(); 
             ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "Enemies"); 
@@ -654,7 +663,7 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
     if (menu_disabled) return orig_eglSwapBuffers(dpy, surf);
     if (!orig_eglSwapBuffers) return EGL_FALSE;
     
-    if (imgui_needs_init && !imgui_ready) {
+    if (!imgui_ready) {
         init_imgui();
     }
 
