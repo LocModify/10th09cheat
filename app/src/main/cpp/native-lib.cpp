@@ -39,18 +39,19 @@ static auto last_frame_time = std::chrono::high_resolution_clock::now();
 // Biến trạng thái ESP
 static bool esp_enabled = false;
 static bool esp_enemies = false;
+static bool esp_boss = false; // Thêm biến cho Boss
 
 // Mảng lưu trạng thái các chức năng ESP Settings
 static bool esp_settings[8] = {false};
 
-// Danh sách NPC rút gọn (chỉ giữ các con khó tìm/ở hang động)
+// Danh sách NPC rút gọn
 static const char* npc_names[] = {
     "Golfer", "Wizard", "Tortured Soul", "Skeleton Merchant",
     "Mechanic", "Tavernkeep", "Bound Goblin"
 };
 static const int npc_count = sizeof(npc_names) / sizeof(npc_names[0]);
 
-// Mảng lưu trạng thái bật/tắt của từng NPC (7 phần tử)
+// Mảng lưu trạng thái bật/tắt của từng NPC
 static bool npc_toggles[7] = {false}; 
 
 // ==================== THEME ====================
@@ -195,7 +196,6 @@ static void init_imgui() {
     imgui_ready = true;
 }
 
-// SỬA LẠI: Chỉ ô vuông mới nhận click, click vào chữ không ăn
 static bool CustomCheckbox(const char* label, bool* v) {
     ImGuiWindow* window = ImGui::GetCurrentWindow();
     if (window->SkipItems) return false;
@@ -364,11 +364,12 @@ static void DrawMenu() {
         ImGui::Indent(12); ImGui::Dummy(ImVec2(0, 4));
         if (current_tab == 0) {
             CustomCheckbox("ESP Enabled", &esp_enabled);
+            ImGui::Separator(); // Đường kẻ dưới ESP Enabled
             
             // --- ESP Settings ---
             ImGui::Dummy(ImVec2(0, 4)); 
+            ImGui::Separator(); // Đường kẻ trên ESP Settings
             ImGui::TextColored(ImVec4(0.23f, 0.51f, 0.96f, 1.0f), "ESP Settings"); 
-            ImGui::Separator();
             
             CustomCheckbox("Line", &esp_settings[0]); ImGui::SameLine(180); 
             CustomCheckbox("Box", &esp_settings[1]); 
@@ -384,19 +385,24 @@ static void DrawMenu() {
 
             // --- Enemies ---
             ImGui::Dummy(ImVec2(0, 8));
+            ImGui::Separator(); // Đường kẻ trên Enemies
             ImGui::TextColored(ImVec4(0.23f, 0.51f, 0.96f, 1.0f), "Enemies"); 
-            ImGui::Separator();
             CustomCheckbox("Enemies", &esp_enemies);
 
-            // --- NPC (1 CỘT) ---
+            // --- NPC ---
             ImGui::Dummy(ImVec2(0, 8));
+            ImGui::Separator(); // Đường kẻ trên NPC
             ImGui::TextColored(ImVec4(0.23f, 0.51f, 0.96f, 1.0f), "NPC"); 
-            ImGui::Separator();
             
             for (int i = 0; i < npc_count; i++) {
                 CustomCheckbox(npc_names[i], &npc_toggles[i]);
-                // Không dùng SameLine nữa, tự động xuống dòng
             }
+
+            // --- Boss ---
+            ImGui::Dummy(ImVec2(0, 8));
+            ImGui::Separator(); // Đường kẻ trên Boss
+            ImGui::TextColored(ImVec4(0.23f, 0.51f, 0.96f, 1.0f), "Boss"); 
+            CustomCheckbox("Boss ESP", &esp_boss);
 
         } else if (current_tab == 1) {
             static bool aim_enabled = false; CustomCheckbox("Aim Enabled", &aim_enabled);
