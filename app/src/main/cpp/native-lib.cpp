@@ -601,7 +601,7 @@ static void DrawMenu() {
 
             ImGui::Dummy(ImVec2(0, 8)); ImGui::Separator(); 
             ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "Bosses"); 
-            CustomCheckbox("Boss ESP", &esp_boss);
+            CustomCheckbox("Boss", &esp_boss);
 
         } else if (current_tab == 1) {
             static bool aim_enabled = false; CustomCheckbox("Aim Enabled", &aim_enabled);
