@@ -31,11 +31,16 @@ static bool menu_disabled = false;
 static bool menu_open = true;
 static bool show_exit_confirm = false; 
 
+// Khôi phục lại các biến trạng thái quan trọng
+static bool imgui_ready = false; 
+static int current_tab = 0;
+static bool is_hooked = false;
+static auto last_frame_time = std::chrono::high_resolution_clock::now();
+
 // Biến trạng thái ESP
 static bool esp_enabled = false;
 static bool esp_enemies = false;
-static bool esp_npc = false; // Biến mới cho NPC ESP
-// ... (các biến esp_line, box, icon, ... giữ nguyên)
+static bool esp_npc = false;
 
 // Danh sách tên NPC (đã loại bỏ pet và slime)
 static const char* npc_names[] = {
