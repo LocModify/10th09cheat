@@ -65,7 +65,6 @@ static const ImU32 COL_TEXT_WHITE = IM_COL32(255, 255, 255, 255);
 static const char* MENU_TITLE     = "Terraria Mod Menu";
 static const float TAB_FONT_SIZE  = 22.0f;
 
-// Nội suy màu giữa 2 màu IM_COL32
 static ImU32 LerpCol(ImU32 a, ImU32 b, float f) {
     int ar = a & 0xFF, ag = (a >> 8) & 0xFF, ab = (a >> 16) & 0xFF, aa = (a >> 24) & 0xFF;
     int br = b & 0xFF, bg = (b >> 8) & 0xFF, bb = (b >> 16) & 0xFF, ba = (b >> 24) & 0xFF;
@@ -87,9 +86,8 @@ struct EspTarget {
 
 static std::vector<EspTarget> g_esp_targets;
 
-static void EspText(ImDrawList* dl, ImFont* font, float size, float y,
-                    float center_x, ImU32 col, const char* txt) {
-    if (!font) return; // Fix crash null font
+static void EspText(ImDrawList* dl, ImFont* font, float size, float y, float center_x, ImU32 col, const char* txt) {
+    if (!font) return; 
     ImVec2 ts = font->CalcTextSizeA(size, 100000.0f, 0.0f, txt);
     ImVec2 p(center_x - ts.x * 0.5f, y);
     dl->AddText(font, size, ImVec2(p.x + 1.0f, p.y + 1.0f), IM_COL32(0, 0, 0, 190), txt);
@@ -124,6 +122,44 @@ static void EspDrawHPBar(ImDrawList* dl, float x, float y, float h, float hp, fl
     dl->AddRectFilled(ImVec2(x, y), ImVec2(x + bw, y + h), IM_COL32(0, 0, 0, 200));
     float fh = h * pct;
     if (fh > 1.0f) dl->AddRectFilled(ImVec2(x + 1, y + h - fh), ImVec2(x + bw - 1, y + h - 1), fill);
+}
+
+// ==================== BOSS INDICATOR ====================
+static void DrawBossIndicator(ImDrawList* dl, float sw, float sh, float bx, float by, ImU32 color) {
+    ImVec2 center(sw * 0.5f, sh * 0.5f);
+    float dx = bx - center.x;
+    float dy = by - center.y;
+    float angle = atan2f(dy, dx);
+    
+    float margin = 40.0f;
+    bool on_screen = (bx > margin && bx < sw - margin && by > margin && by < sh - margin);
+    
+    ImVec2 arrowPos;
+    if (on_screen) {
+        // Nếu Boss trong màn hình, vẽ mũi tên ngay trên đầu Boss
+        arrowPos = ImVec2(bx, by - 40.0f); 
+    } else {
+        // Nếu Boss ngoài màn hình, kẹp mũi tên ở mép màn hình
+        float t_x = 999999.0f;
+        float t_y = 999999.0f;
+        if (dx > 0.1f) t_x = (sw - margin - center.x) / dx;
+        else if (dx < -0.1f) t_x = (margin - center.x) / dx;
+        
+        if (dy > 0.1f) t_y = (sh - margin - center.y) / dy;
+        else if (dy < -0.1f) t_y = (margin - center.y) / dy;
+        
+        float t = fminf(t_x, t_y);
+        arrowPos = ImVec2(center.x + dx * t, center.y + dy * t);
+    }
+    
+    // Vẽ tam giác mũi tên
+    float size = 16.0f;
+    ImVec2 p1(arrowPos.x + cosf(angle) * size, arrowPos.y + sinf(angle) * size);
+    ImVec2 p2(arrowPos.x + cosf(angle + 2.5f) * size, arrowPos.y + sinf(angle + 2.5f) * size);
+    ImVec2 p3(arrowPos.x + cosf(angle - 2.5f) * size, arrowPos.y + sinf(angle - 2.5f) * size);
+    
+    dl->AddTriangleFilled(p1, p2, p3, color);
+    dl->AddTriangle(p1, p2, p3, IM_COL32(255, 255, 255, 255), 2.0f); // Viền trắng
 }
 
 // ==================== DEMO GIẢ LẬP MỤC TIÊU ====================
@@ -178,7 +214,7 @@ static void RunESP() {
     if (!dl) return;
     
     ImFont* font = ImGui::GetFont();
-    if (!font) return; // Fix crash null font
+    if (!font) return; 
 
     CollectDemoTargets(sw, sh);
     ImVec2 origin(sw * 0.5f, sh);   
@@ -203,6 +239,11 @@ static void RunESP() {
         if (esp_settings[6]) { 
             char dbuf[32]; snprintf(dbuf, sizeof(dbuf), "%.0fm", e.dist_tiles);
             EspText(dl, font, 18.0f, below_y, e.cx, IM_COL32(150, 200, 255, 235), dbuf);
+        }
+        
+        // Boss Indicator (Chỉ áp dụng cho con có maxhp lớn - Demo: Eye of Cthulhu)
+        if (esp_settings[7] && e.maxhp > 500.0f) {
+            DrawBossIndicator(dl, sw, sh, e.cx, e.cy, IM_COL32(255, 50, 50, 255));
         }
     }
     g_esp_targets.clear();
@@ -260,7 +301,6 @@ static void init_imgui() {
         ImFontConfig font_config;
         font_config.OversampleH = 3; font_config.OversampleV = 3; font_config.PixelSnapH = true; font_config.FontDataOwnedByAtlas = false;
 
-        // FIX CRASH: Kiểm tra nếu font load lỗi thì dùng font mặc định
         if (!g_font_data.empty()) {
             ImFont* f = io.Fonts->AddFontFromMemoryTTF(g_font_data.data(), g_font_data.size(), 32.0f, &font_config);
             if (!f) io.Fonts->AddFontDefault();
@@ -340,7 +380,6 @@ static bool CustomCheckbox(const char* label, bool* v) {
     return pressed;
 }
 
-// ==================== FLOATING BALL ====================
 static ImVec2 ball_pos(0, 0); static bool ball_placed = false;
 
 static void DrawBall(float width, float height) {
@@ -373,13 +412,12 @@ static void DrawBall(float width, float height) {
     ImGui::End(); ImGui::PopStyleColor();
 }
 
-// ==================== HẠT LẤP LÁNH ====================
 struct Spark { float x, y, size, speed, phase, bright; };
 static const int SPARK_MAX = 128; static Spark g_sparks[SPARK_MAX]; static bool g_sparks_ready = false;
 
 static float SparkHash(int i, int salt) {
     float v = sinf((float)(i * 127 + salt * 311)) * 43758.5453f;
-    return v - std::floor(v); // Dùng std::floor thay ImFloor để an toàn
+    return v - std::floor(v); 
 }
 
 static void InitSparks() {
@@ -411,31 +449,26 @@ static void DrawSparks(const ImVec2& pos, const ImVec2& size, int count) {
     }
 }
 
-// ==================== MENU CHINH ====================
 static void DrawMenu() {
     ImGui::SetNextWindowSize(ImVec2(650, 500), ImGuiCond_FirstUseEver); ImGui::SetNextWindowPos(ImVec2(60, 110), ImGuiCond_FirstUseEver);
     ImGui::Begin("##MainMenu", &menu_open, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoCollapse);
 
     ImVec2 p = ImGui::GetWindowPos(); ImVec2 sz = ImGui::GetWindowSize(); ImDrawList* dl = ImGui::GetWindowDrawList();
     ImGuiStyle& style = ImGui::GetStyle(); ImFont* font = ImGui::GetFont();
-    if (!font) { ImGui::End(); return; } // FIX CRASH NULL FONT
+    if (!font) { ImGui::End(); return; } 
 
     const float HDR_H = 46.0f;
-
-    // Fix lỗi tràn viền gradient
-    {
-        const int NSEG = 24; const float seg_h = HDR_H / (float)NSEG;
-        for (int i = 0; i < NSEG; i++) {
-            float f = (float)i / (float)(NSEG - 1);
-            ImU32 c = LerpCol(COL_HDR_TOP, COL_HDR_BOT, f);
-            float y0 = p.y + seg_h * (float)i;
-            float y1 = p.y + seg_h * (float)(i + 1) + 0.5f; 
-            float rnd = (i == 0) ? style.WindowRounding : 0.0f;
-            ImDrawFlags fl = (i == 0) ? ImDrawFlags_RoundCornersTop : 0;
-            dl->AddRectFilled(ImVec2(p.x, y0), ImVec2(p.x + sz.x, y1), c, rnd, fl);
-        }
-        dl->AddRect(p, ImVec2(p.x + sz.x, p.y + HDR_H), IM_COL32(90, 120, 190, 140), style.WindowRounding, ImDrawFlags_RoundCornersTop, 1.0f);
+    const int NSEG = 24; const float seg_h = HDR_H / (float)NSEG;
+    for (int i = 0; i < NSEG; i++) {
+        float f = (float)i / (float)(NSEG - 1);
+        ImU32 c = LerpCol(COL_HDR_TOP, COL_HDR_BOT, f);
+        float y0 = p.y + seg_h * (float)i;
+        float y1 = p.y + seg_h * (float)(i + 1) + 0.5f; 
+        float rnd = (i == 0) ? style.WindowRounding : 0.0f;
+        ImDrawFlags fl = (i == 0) ? ImDrawFlags_RoundCornersTop : 0;
+        dl->AddRectFilled(ImVec2(p.x, y0), ImVec2(p.x + sz.x, y1), c, rnd, fl);
     }
+    dl->AddRect(p, ImVec2(p.x + sz.x, p.y + HDR_H), IM_COL32(90, 120, 190, 140), style.WindowRounding, ImDrawFlags_RoundCornersTop, 1.0f);
 
     DrawSparks(ImVec2(p.x, p.y), ImVec2(sz.x, HDR_H), 14);
     ImVec2 tsz = font->CalcTextSizeA(TAB_FONT_SIZE, 100000.0f, 0.0f, MENU_TITLE);
@@ -494,7 +527,7 @@ static void DrawMenu() {
             CustomCheckbox("Line", &esp_settings[0]); ImGui::SameLine(180); CustomCheckbox("Box", &esp_settings[1]); 
             CustomCheckbox("Icon", &esp_settings[2]); ImGui::SameLine(180); CustomCheckbox("HP Bar", &esp_settings[3]);
             CustomCheckbox("HP Text", &esp_settings[4]); ImGui::SameLine(180); CustomCheckbox("Names", &esp_settings[5]);
-            CustomCheckbox("Distance", &esp_settings[6]); ImGui::SameLine(180); CustomCheckbox("Ult HUD", &esp_settings[7]);
+            CustomCheckbox("Distance", &esp_settings[6]); ImGui::SameLine(180); CustomCheckbox("Boss Indicator", &esp_settings[7]);
 
             ImGui::Dummy(ImVec2(0, 8)); ImGui::Separator(); 
             ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "Enemies"); 
