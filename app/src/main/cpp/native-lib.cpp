@@ -55,12 +55,12 @@ static const int npc_count = sizeof(npc_names) / sizeof(npc_names[0]);
 // Mảng lưu trạng thái bật/tắt của từng NPC
 static bool npc_toggles[7] = {false}; 
 
-// ==================== THEME ====================
-static const ImU32 COL_HDR_TOP    = IM_COL32(60, 100, 164, 255);  // gradient header - xanh demo (top)
-static const ImU32 COL_HDR_BOT    = IM_COL32(38, 66, 114, 255);   // gradient header - xanh demo (bottom)
-static const ImU32 COL_ACCENT     = IM_COL32(64, 122, 202, 255);  // màu nhấn theo demo
-static const ImU32 COL_TAB_IDLE   = IM_COL32(50, 56, 66, 255);
-static const ImU32 COL_TAB_HOVER  = IM_COL32(65, 72, 85, 255);
+// ==================== THEME (DEEP SPACE) ====================
+static const ImU32 COL_HDR_TOP    = IM_COL32(28, 40, 78, 255);    // gradient header - nebula navy (top)
+static const ImU32 COL_HDR_BOT    = IM_COL32(9, 13, 28, 255);     // gradient header - deep space (bottom)
+static const ImU32 COL_ACCENT     = IM_COL32(74, 118, 224, 255);  // màu nhấn xanh sao
+static const ImU32 COL_TAB_IDLE   = IM_COL32(20, 24, 38, 255);    // tab nền tối
+static const ImU32 COL_TAB_HOVER  = IM_COL32(34, 42, 64, 255);    // tab hover
 static const ImU32 COL_TEXT_WHITE = IM_COL32(255, 255, 255, 255);
 static const char* MENU_TITLE     = "Terraria Mod Menu";
 static const float TAB_FONT_SIZE  = 22.0f;
@@ -174,25 +174,25 @@ static void init_imgui() {
         style.ItemSpacing       = ImVec2(8, 8);
 
         ImVec4* colors = style.Colors;
-        colors[ImGuiCol_WindowBg]              = ImVec4(0.09f, 0.10f, 0.12f, 0.98f);
-        colors[ImGuiCol_ChildBg]               = ImVec4(0.11f, 0.12f, 0.15f, 1.00f);
+        colors[ImGuiCol_WindowBg]              = ImVec4(0.025f, 0.032f, 0.055f, 0.98f);
+        colors[ImGuiCol_ChildBg]               = ImVec4(0.035f, 0.045f, 0.075f, 1.00f);
         colors[ImGuiCol_Text]                  = ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
-        colors[ImGuiCol_Border]                = ImVec4(0.20f, 0.25f, 0.30f, 1.00f);
-        colors[ImGuiCol_FrameBg]               = ImVec4(0.15f, 0.17f, 0.21f, 1.00f);
-        colors[ImGuiCol_FrameBgHovered]        = ImVec4(0.20f, 0.23f, 0.28f, 1.00f);
-        colors[ImGuiCol_FrameBgActive]         = ImVec4(0.23f, 0.51f, 0.96f, 1.00f); 
+        colors[ImGuiCol_Border]                = ImVec4(0.10f, 0.13f, 0.22f, 1.00f);
+        colors[ImGuiCol_FrameBg]               = ImVec4(0.07f, 0.09f, 0.15f, 1.00f);
+        colors[ImGuiCol_FrameBgHovered]        = ImVec4(0.11f, 0.14f, 0.24f, 1.00f);
+        colors[ImGuiCol_FrameBgActive]         = ImVec4(0.29f, 0.46f, 0.88f, 1.00f); 
         colors[ImGuiCol_CheckMark]             = ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
-        colors[ImGuiCol_PopupBg]               = ImVec4(0.12f, 0.14f, 0.18f, 1.00f);
-        colors[ImGuiCol_Header]                = ImVec4(0.23f, 0.51f, 0.96f, 1.00f); 
-        colors[ImGuiCol_HeaderHovered]         = ImVec4(0.28f, 0.56f, 1.00f, 1.00f);
-        colors[ImGuiCol_Separator]             = ImVec4(0.20f, 0.25f, 0.30f, 1.00f);
+        colors[ImGuiCol_PopupBg]               = ImVec4(0.03f, 0.04f, 0.075f, 0.98f);
+        colors[ImGuiCol_Header]                = ImVec4(0.29f, 0.46f, 0.88f, 1.00f); 
+        colors[ImGuiCol_HeaderHovered]         = ImVec4(0.34f, 0.52f, 0.94f, 1.00f);
+        colors[ImGuiCol_Separator]             = ImVec4(0.10f, 0.13f, 0.22f, 1.00f);
         colors[ImGuiCol_ScrollbarBg]           = ImVec4(0.02f, 0.02f, 0.02f, 0.00f);
-        colors[ImGuiCol_ScrollbarGrab]         = ImVec4(0.30f, 0.35f, 0.40f, 1.00f);
-        colors[ImGuiCol_ScrollbarGrabHovered]  = ImVec4(0.40f, 0.45f, 0.50f, 1.00f);
+        colors[ImGuiCol_ScrollbarGrab]         = ImVec4(0.18f, 0.22f, 0.34f, 1.00f);
+        colors[ImGuiCol_ScrollbarGrabHovered]  = ImVec4(0.26f, 0.32f, 0.46f, 1.00f);
         
-        colors[ImGuiCol_Button]                = ImVec4(0.18f, 0.36f, 0.60f, 1.00f);
-        colors[ImGuiCol_ButtonHovered]         = ImVec4(0.23f, 0.51f, 0.96f, 1.00f);
-        colors[ImGuiCol_ButtonActive]          = ImVec4(0.15f, 0.30f, 0.50f, 1.00f);
+        colors[ImGuiCol_Button]                = ImVec4(0.11f, 0.17f, 0.34f, 1.00f);
+        colors[ImGuiCol_ButtonHovered]         = ImVec4(0.29f, 0.46f, 0.88f, 1.00f);
+        colors[ImGuiCol_ButtonActive]          = ImVec4(0.09f, 0.14f, 0.27f, 1.00f);
     }
 
     if (g_icon_texture == 0 && !g_icon_pixels.empty()) {
@@ -232,9 +232,9 @@ static bool CustomCheckbox(const char* label, bool* v) {
     bool pressed = ImGui::ButtonBehavior(check_bb, id, &hovered, &held);
     if (pressed) { *v = !(*v); ImGui::MarkItemEdited(id); }
 
-    ImU32 bg_col = *v ? COL_ACCENT : ((hovered && held) ? IM_COL32(50, 56, 66, 255) : IM_COL32(35, 40, 48, 255));
+    ImU32 bg_col = *v ? COL_ACCENT : ((hovered && held) ? IM_COL32(36, 44, 66, 255) : IM_COL32(21, 26, 41, 255));
     window->DrawList->AddRectFilled(check_bb.Min, check_bb.Max, bg_col, style.FrameRounding);
-    if (!*v) window->DrawList->AddRect(check_bb.Min, check_bb.Max, IM_COL32(70, 80, 95, 255), style.FrameRounding, 0, 1.3f);
+    if (!*v) window->DrawList->AddRect(check_bb.Min, check_bb.Max, IM_COL32(56, 66, 96, 255), style.FrameRounding, 0, 1.3f);
 
     if (*v) {
         ImVec2 check_pos(check_bb.Min.x + square_sz * 0.22f, check_bb.Min.y + square_sz * 0.22f);
@@ -302,7 +302,7 @@ static void DrawBall(float width, float height) {
     ImGui::PopStyleColor();
 }
 
-// ==================== HẠT LẤP LÁNH (SPARKLE) ====================
+// ==================== HẠT LẤP LÁNH (SPARKLE - SAO VŨ TRỤ) ====================
 struct Spark { float x, y, size, speed, phase, bright; };
 static const int SPARK_MAX = 128;
 static Spark g_sparks[SPARK_MAX];
@@ -321,12 +321,12 @@ static void InitSparks() {
         s.size   = 0.9f + SparkHash(i, 3) * 1.5f;       // 0.9 -> 2.4 px
         s.speed  = 0.015f + SparkHash(i, 4) * 0.035f;   // tốc độ trôi lên
         s.phase  = SparkHash(i, 5) * 6.2831f;
-        s.bright = 0.45f + SparkHash(i, 6) * 0.55f;
+        s.bright = 0.50f + SparkHash(i, 6) * 0.50f;     // nền tối -> sáng hơn 1 chút
     }
     g_sparks_ready = true;
 }
 
-// Vẽ hạt lấp lánh: nhấp nháy + trôi chậm lên trên, wrap vô hạn
+// Vẽ hạt lấp lánh: nhấp nháy + trôi chậm lên trên, wrap vô hạn (giống sao trời)
 static void DrawSparks(const ImVec2& pos, const ImVec2& size, int count) {
     if (count > SPARK_MAX) count = SPARK_MAX;
     if (!g_sparks_ready) InitSparks();
@@ -338,9 +338,9 @@ static void DrawSparks(const ImVec2& pos, const ImVec2& size, int count) {
         y -= ImFloor(y);                                    // trôi lên + wrap
         ImVec2 pt(pos.x + s.x * size.x, pos.y + y * size.y);
         float tw = 0.5f + 0.5f * sinf(t * 1.7f + s.phase);  // twinkle
-        int alpha = (int)((s.bright * (0.20f + 0.80f * tw)) * 200.0f);
+        int alpha = (int)((s.bright * (0.20f + 0.80f * tw)) * 230.0f);
         if (alpha < 6) continue;
-        dl->AddCircleFilled(pt, s.size, IM_COL32(215, 228, 255, alpha));
+        dl->AddCircleFilled(pt, s.size, IM_COL32(220, 232, 255, alpha));
         if (s.size > 1.7f)
             dl->AddCircle(pt, s.size * 2.4f, IM_COL32(190, 215, 255, alpha / 6), 12, 1.0f);
     }
@@ -359,7 +359,7 @@ static void DrawMenu() {
     ImFont* font = ImGui::GetFont();
     const float HDR_H = 46.0f;
 
-    // --- Header: gradient xanh demo 24 đoạn (each +1px đè lên khe AA) ---
+    // --- Header: gradient deep space 24 đoạn (mỗi đoạn +1px đè khe AA) ---
     {
         const int   NSEG  = 24;
         const float seg_h = HDR_H / (float)NSEG;
@@ -373,10 +373,10 @@ static void DrawMenu() {
             if (i == 0) { rnd = style.WindowRounding; fl = ImDrawFlags_RoundCornersTop; y1 = p.y + seg_h + 12.0f; }
             dl->AddRectFilled(ImVec2(p.x, y0), ImVec2(p.x + sz.x, y1), c, rnd, fl);
         }
-        dl->AddRect(p, ImVec2(p.x + sz.x, p.y + HDR_H), IM_COL32(120, 150, 200, 160), style.WindowRounding, ImDrawFlags_RoundCornersTop, 1.0f);
+        dl->AddRect(p, ImVec2(p.x + sz.x, p.y + HDR_H), IM_COL32(90, 120, 190, 140), style.WindowRounding, ImDrawFlags_RoundCornersTop, 1.0f);
     }
 
-    // --- Hạt lấp lánh trên header ---
+    // --- Sao lấp lánh trên header ---
     DrawSparks(ImVec2(p.x, p.y), ImVec2(sz.x, HDR_H), 14);
 
     ImVec2 tsz = font->CalcTextSizeA(TAB_FONT_SIZE, 100000.0f, 0.0f, MENU_TITLE);
@@ -401,11 +401,11 @@ static void DrawMenu() {
     const float body_y = HDR_H + 10.0f;
     const float body_h = sz.y - body_y - 8.0f;
 
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.06f, 0.07f, 0.09f, 1.00f));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.015f, 0.02f, 0.038f, 1.00f));
     ImGui::SetCursorPos(ImVec2(8, body_y));
     ImGui::BeginChild("LeftTabs", ImVec2(150, body_h), true);
     {
-        // Hạt lấp lánh trong cột tab (vẽ trước widget)
+        // Sao lấp lánh trong cột tab (vẽ trước widget)
         DrawSparks(ImGui::GetWindowPos(), ImGui::GetWindowSize(), 22);
 
         float child_width = ImGui::GetWindowWidth();
@@ -433,11 +433,11 @@ static void DrawMenu() {
     ImGui::EndChild();
     ImGui::PopStyleColor();
 
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.10f, 0.11f, 0.14f, 1.00f));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.045f, 0.055f, 0.095f, 1.00f));
     ImGui::SetCursorPos(ImVec2(166, body_y)); 
     ImGui::BeginChild("RightContent", ImVec2(sz.x - 174.0f, body_h), true);
     {
-        // Hạt lấp lánh vùng nội dung (vẽ trước widget)
+        // Sao lấp lánh vùng nội dung (vẽ trước widget)
         DrawSparks(ImGui::GetWindowPos(), ImGui::GetWindowSize(), 48);
 
         ImGui::Indent(12); ImGui::Dummy(ImVec2(0, 4));
@@ -448,7 +448,7 @@ static void DrawMenu() {
             // --- ESP Settings ---
             ImGui::Dummy(ImVec2(0, 4)); 
             ImGui::Separator(); 
-            ImGui::TextColored(ImVec4(0.23f, 0.51f, 0.96f, 1.0f), "ESP Settings"); 
+            ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "ESP Settings"); 
             
             CustomCheckbox("Line", &esp_settings[0]); ImGui::SameLine(180); 
             CustomCheckbox("Box", &esp_settings[1]); 
@@ -465,13 +465,13 @@ static void DrawMenu() {
             // --- Enemies ---
             ImGui::Dummy(ImVec2(0, 8));
             ImGui::Separator(); 
-            ImGui::TextColored(ImVec4(0.23f, 0.51f, 0.96f, 1.0f), "Enemies"); 
+            ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "Enemies"); 
             CustomCheckbox("Enemies", &esp_enemies);
 
             // --- NPC ---
             ImGui::Dummy(ImVec2(0, 8));
             ImGui::Separator(); 
-            ImGui::TextColored(ImVec4(0.23f, 0.51f, 0.96f, 1.0f), "NPC"); 
+            ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "NPC"); 
             
             for (int i = 0; i < npc_count; i++) {
                 CustomCheckbox(npc_names[i], &npc_toggles[i]);
@@ -480,7 +480,7 @@ static void DrawMenu() {
             // --- Bosses ---
             ImGui::Dummy(ImVec2(0, 8));
             ImGui::Separator(); 
-            ImGui::TextColored(ImVec4(0.23f, 0.51f, 0.96f, 1.0f), "Bosses"); // Đã sửa thành Bosses
+            ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "Bosses"); 
             CustomCheckbox("Boss ESP", &esp_boss);
 
         } else if (current_tab == 1) {
