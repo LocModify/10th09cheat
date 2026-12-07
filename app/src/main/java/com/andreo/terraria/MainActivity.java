@@ -28,7 +28,8 @@ public class MainActivity extends Activity {
     public native void initNativeCrashHandler(String path);
     public native void loadFontFromAssets(byte[] fontData);
     public native void loadIconFromAssets(int w, int h, int[] pixels);
-    public native void resetImgui(); // Thêm hàm reset
+    public native void resetImgui();
+    public native void pauseImgui(); // Thêm hàm pause
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -89,8 +90,7 @@ public class MainActivity extends Activity {
         glView.setRenderer(new GLSurfaceView.Renderer() {
             @Override
             public void onSurfaceCreated(GL10 gl, EGLConfig config) {
-                // Fix lỗi mất menu khi thu nhỏ app
-                resetImgui();
+                resetImgui(); // Khởi tạo lại khi Context được tạo
             }
             @Override
             public void onSurfaceChanged(GL10 gl, int width, int height) {}
@@ -115,7 +115,15 @@ public class MainActivity extends Activity {
     }
 
     @Override
-    protected void onResume() { super.onResume(); if (glView != null) glView.onResume(); }
+    protected void onResume() { 
+        super.onResume(); 
+        if (glView != null) glView.onResume(); 
+    }
+
     @Override
-    protected void onPause() { super.onPause(); if (glView != null) glView.onPause(); }
+    protected void onPause() { 
+        super.onPause(); 
+        pauseImgui(); // Gọi hàm pause để dọn dẹp an toàn trước khi mất context
+        if (glView != null) glView.onPause(); 
+    }
 }
