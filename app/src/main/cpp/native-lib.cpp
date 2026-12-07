@@ -75,6 +75,167 @@ static ImU32 LerpCol(ImU32 a, ImU32 b, float f) {
                     aa + (int)((ba - aa) * f));
 }
 
+// ==================== ESP ENGINE (BOX / LINE / HP / NAME / DISTANCE) ====================
+// Phần vẽ dùng chung. Dữ liệu mục tiêu nằm trong g_esp_targets:
+//  - Bản demo bên dưới tự tạo mục tiêu giả để xem thử ngay trên app.
+//  - Khi tích hợp vào Terraria APK: chỉ cần thay CollectDemoTargets() bằng
+//    bộ đọc thực thể thật (Main.player / Main.npc), phần vẽ giữ nguyên.
+struct EspTarget {
+    float cx, cy;          // tâm đối tượng trên màn hình (px)
+    float w, h;            // kích thước khung (px)
+    float hp, maxhp;
+    float dist_tiles;      // khoảng cách (tiles: 1 tile = 16 px)
+    const char* name;
+    ImU32 color;
+};
+
+static std::vector<EspTarget> g_esp_targets;
+
+// Vẽ chữ có bóng đen phía sau cho dễ đọc trên nền game
+static void EspText(ImDrawList* dl, ImFont* font, float size, float y,
+                    float center_x, ImU32 col, const char* txt) {
+    ImVec2 ts = font->CalcTextSizeA(size, 100000.0f, 0.0f, txt);
+    ImVec2 p(center_x - ts.x * 0.5f, y);
+    dl->AddText(font, size, ImVec2(p.x + 1.0f, p.y + 1.0f), IM_COL32(0, 0, 0, 190), txt);
+    dl->AddText(font, size, p, col, txt);
+}
+
+// Khung 4 góc (corner style) + bóng đen nổi nền
+static void EspDrawCornerBox(ImDrawList* dl, float x, float y, float w, float h, ImU32 col) {
+    const float lw = w * 0.25f, lh = h * 0.25f, th = 1.8f;
+    const ImU32 sh = IM_COL32(0, 0, 0, 150);
+    auto corner = [&](ImVec2 p1, ImVec2 p2, ImVec2 p3) {
+        dl->AddLine(ImVec2(p1.x + 1, p1.y + 1), ImVec2(p2.x + 1, p2.y + 1), sh, th);
+        dl->AddLine(ImVec2(p1.x + 1, p1.y + 1), ImVec2(p3.x + 1, p3.y + 1), sh, th);
+        dl->AddLine(p1, p2, col, th);
+        dl->AddLine(p1, p3, col, th);
+    };
+    corner(ImVec2(x,     y),     ImVec2(x + lw,     y),     ImVec2(x,     y + lh));
+    corner(ImVec2(x + w, y),     ImVec2(x + w - lw, y),     ImVec2(x + w, y + lh));
+    corner(ImVec2(x,     y + h), ImVec2(x + lw,     y + h), ImVec2(x,     y + h - lh));
+    corner(ImVec2(x + w, y + h), ImVec2(x + w - lw, y + h), ImVec2(x + w, y + h - lh));
+}
+
+// Thanh máu dọc bên phải khung: xanh -> vàng -> đỏ theo %
+static void EspDrawHPBar(ImDrawList* dl, float x, float y, float h, float hp, float maxhp) {
+    float pct = (maxhp > 0.0f) ? hp / maxhp : 0.0f;
+    if (pct < 0.0f) pct = 0.0f;
+    if (pct > 1.0f) pct = 1.0f;
+    float bw = h * 0.10f;
+    if (bw < 3.0f) bw = 3.0f;
+    if (bw > 10.0f) bw = 10.0f;
+    ImU32 fill = (pct > 0.6f) ? IM_COL32(60, 230, 110, 255)
+               : (pct > 0.3f) ? IM_COL32(255, 205, 60, 255)
+                              : IM_COL32(255, 70, 70, 255);
+    dl->AddRectFilled(ImVec2(x, y), ImVec2(x + bw, y + h), IM_COL32(0, 0, 0, 200));
+    float fh = h * pct;
+    if (fh > 1.0f) dl->AddRectFilled(ImVec2(x + 1, y + h - fh), ImVec2(x + bw - 1, y + h - 1), fill);
+}
+
+// ==================== DEMO GIẢ LẬP MỤC TIÊU ====================
+// (chỉ để xem thử ESP ngay trên app; sau này thay bằng đọc thực thể Terraria thật)
+struct DemoEnt {
+    float frac;        // vị trí ngang = frac * chiều rộng màn hình
+    int   kind;        // 0 = đi bộ trên mặt đất, 1 = bay lượn
+    float w, h;        // kích thước khung (px màn hình)
+    float hp, maxhp;
+    float dist0, dist_amp;
+    const char* name;
+    ImU32 color;
+};
+
+static DemoEnt g_demo_ents[] = {
+    { 0.30f, 0,  60.0f, 126.0f,  100.0f, 100.0f,  8.0f, 3.0f, "Steve",          IM_COL32(255, 64, 64, 255) },
+    { 0.62f, 0,  60.0f, 126.0f,   34.0f, 100.0f, 14.0f, 5.0f, "MaxFire99",      IM_COL32(255, 64, 64, 255) },
+    { 0.14f, 0,  54.0f, 120.0f,   45.0f,  45.0f, 21.0f, 4.0f, "Zombie",         IM_COL32(255,150, 40, 255) },
+    { 0.80f, 0,  48.0f,  66.0f,   25.0f,  25.0f, 26.0f, 6.0f, "Blue Slime",     IM_COL32(255,150, 40, 255) },
+    { 0.42f, 1,  66.0f,  60.0f,   40.0f,  40.0f, 18.0f, 7.0f, "Demon Eye",      IM_COL32(255,150, 40, 255) },
+    { 0.52f, 1, 200.0f, 230.0f,  860.0f,1400.0f, 33.0f, 8.0f, "Eye of Cthulhu", IM_COL32(178, 70,255, 255) },
+};
+static const int DEMO_N = (int)(sizeof(g_demo_ents) / sizeof(g_demo_ents[0]));
+
+static void CollectDemoTargets(float screenW, float screenH) {
+    g_esp_targets.clear();
+    float t = (float)ImGui::GetTime();
+    float ground_y = screenH * 0.72f;
+
+    for (int i = 0; i < DEMO_N; i++) {
+        DemoEnt& e = g_demo_ents[i];
+        EspTarget tgt;
+        tgt.name  = e.name;
+        tgt.color = e.color;
+        tgt.hp    = e.hp;
+        tgt.maxhp = e.maxhp;
+        tgt.w     = e.w;
+        tgt.h     = e.h;
+        tgt.dist_tiles = e.dist0 + sinf(t * 0.25f + (float)i * 1.7f) * e.dist_amp;
+
+        if (e.kind == 0) {
+            // đi bộ ngang + nhấp nhô bước chân
+            float hop = fabsf(sinf(t * 1.6f + (float)i)) * 6.0f;
+            tgt.cx = screenW * e.frac + sinf(t * 0.35f + (float)i * 2.1f) * screenW * 0.07f;
+            tgt.cy = ground_y + hop - e.h * 0.5f;
+        } else {
+            // bay lượn (boss to bay cao hơn)
+            float fly_y = (e.h > 100.0f) ? 0.30f : 0.42f;
+            tgt.cx = screenW * e.frac + sinf(t * 0.30f + (float)i) * screenW * 0.13f;
+            tgt.cy = screenH * fly_y + cosf(t * 0.9f + (float)i) * 26.0f;
+        }
+        g_esp_targets.push_back(tgt);
+    }
+}
+
+// ==================== VẼ ESP ====================
+static void RunESP() {
+    if (!esp_enabled) return;
+
+    ImVec2 disp = ImGui::GetIO().DisplaySize;
+    float sw = disp.x, sh = disp.y;
+    if (sw <= 1.0f || sh <= 1.0f) return;
+
+    ImDrawList* dl = ImGui::GetBackgroundDrawList();
+    if (!dl) return;
+    ImFont* font = ImGui::GetFont();
+
+    CollectDemoTargets(sw, sh);
+
+    ImVec2 origin(sw * 0.5f, sh);   // mốc line: chân giữa màn hình
+
+    for (size_t i = 0; i < g_esp_targets.size(); i++) {
+        EspTarget& e = g_esp_targets[i];
+        float bx = e.cx - e.w * 0.5f;
+        float by = e.cy - e.h * 0.5f;
+
+        if (esp_settings[0])   // Line: kéo từ chân giữa màn hình tới đối tượng
+            dl->AddLine(origin, ImVec2(e.cx, e.cy), IM_COL32(120, 160, 255, 140), 1.4f);
+
+        if (esp_settings[1])   // Box
+            EspDrawCornerBox(dl, bx, by, e.w, e.h, e.color);
+
+        if (esp_settings[3])   // HP Bar (cột bên phải khung)
+            EspDrawHPBar(dl, bx + e.w + 3.0f, by, e.h, e.hp, e.maxhp);
+
+        float below_y = by + e.h + 3.0f;
+
+        if (esp_settings[5])   // Name (trên khung)
+            EspText(dl, font, 20.0f, by - 24.0f, e.cx, IM_COL32(235, 240, 255, 255), e.name);
+
+        if (esp_settings[4]) { // HP Text "hp/max" (dưới khung)
+            char hbuf[32];
+            snprintf(hbuf, sizeof(hbuf), "%d/%d", (int)e.hp, (int)e.maxhp);
+            EspText(dl, font, 18.0f, below_y, e.cx, IM_COL32(255, 255, 255, 235), hbuf);
+            below_y += 21.0f;
+        }
+
+        if (esp_settings[6]) { // Distance (dưới cùng, đơn vị tiles)
+            char dbuf[32];
+            snprintf(dbuf, sizeof(dbuf), "%.0fm", e.dist_tiles);
+            EspText(dl, font, 18.0f, below_y, e.cx, IM_COL32(150, 200, 255, 235), dbuf);
+        }
+    }
+    g_esp_targets.clear();
+}
+
 void native_crash_handler(int sig) {
     int fd = open(g_crash_path, O_WRONLY | O_CREAT | O_APPEND, 0666);
     if (fd != -1) {
@@ -87,16 +248,6 @@ void native_crash_handler(int sig) {
     }
     signal(sig, SIG_DFL);
     raise(sig);
-}
-
-extern "C" JNIEXPORT void JNICALL
-Java_com_andreo_terraria_MainActivity_initNativeCrashHandler(JNIEnv* env, jobject, jstring path) {
-    const char* c_path = env->GetStringUTFChars(path, 0);
-    strncpy(g_crash_path, c_path, sizeof(g_crash_path) - 1);
-    env->ReleaseStringUTFChars(path, c_path);
-    signal(SIGSEGV, native_crash_handler);
-    signal(SIGABRT, native_crash_handler);
-    signal(SIGFPE, native_crash_handler);
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -454,7 +605,7 @@ static void DrawMenu() {
             CustomCheckbox("Box", &esp_settings[1]); 
 
             CustomCheckbox("Icon", &esp_settings[2]); ImGui::SameLine(180); 
-            CustomCheckbox("HP Arc", &esp_settings[3]);
+            CustomCheckbox("HP Bar", &esp_settings[3]);
 
             CustomCheckbox("HP Text", &esp_settings[4]); ImGui::SameLine(180); 
             CustomCheckbox("Names", &esp_settings[5]);
@@ -567,6 +718,8 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
             glViewport(0, 0, width, height);
             ImGui_ImplOpenGL3_NewFrame();
             ImGui::NewFrame();
+
+            RunESP();   // ESP vẽ TRƯỚC menu -> menu đè lên ESP, ESP đè lên game
 
             if (menu_open) {
                 DrawMenu();
