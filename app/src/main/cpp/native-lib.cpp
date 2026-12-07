@@ -33,7 +33,7 @@ static bool menu_open = true;
 static bool show_exit_confirm = false; 
 
 static bool imgui_ready = false; 
-static bool imgui_needs_init = true; // Cờ khởi tạo lại
+static bool imgui_needs_init = true; 
 static int current_tab = 0;
 static bool is_hooked = false;
 static auto last_frame_time = std::chrono::high_resolution_clock::now();
@@ -298,20 +298,21 @@ static void init_imgui() {
         ImGuiStyle& style = ImGui::GetStyle();
         style.WindowRounding = 8.0f; style.ChildRounding = 6.0f; style.FrameRounding = 6.0f;
         style.ScrollbarRounding = 8.0f; style.GrabRounding = 8.0f;
+        style.PopupRounding = 8.0f; // Bo góc Popup
         style.AntiAliasedLines = true; style.AntiAliasedFill = true;
-        style.WindowBorderSize = 1.0f; style.FrameBorderSize = 1.0f;
+        style.WindowBorderSize = 1.0f; style.FrameBorderSize = 1.0f; style.PopupBorderSize = 1.0f;
         style.WindowPadding = ImVec2(0, 0); style.FramePadding = ImVec2(10, 7); style.ItemSpacing = ImVec2(8, 8);
 
         ImVec4* colors = style.Colors;
         colors[ImGuiCol_WindowBg]              = ImVec4(0.025f, 0.032f, 0.055f, 0.98f);
         colors[ImGuiCol_ChildBg]               = ImVec4(0.035f, 0.045f, 0.075f, 1.00f);
+        colors[ImGuiCol_PopupBg]               = ImVec4(0.04f, 0.05f, 0.08f, 1.00f); // Nền Popup
         colors[ImGuiCol_Text]                  = ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
-        colors[ImGuiCol_Border]                = ImVec4(0.10f, 0.13f, 0.22f, 1.00f);
+        colors[ImGuiCol_Border]                = ImVec4(0.15f, 0.20f, 0.35f, 1.00f); // Viền
         colors[ImGuiCol_FrameBg]               = ImVec4(0.07f, 0.09f, 0.15f, 1.00f);
         colors[ImGuiCol_FrameBgHovered]        = ImVec4(0.11f, 0.14f, 0.24f, 1.00f);
         colors[ImGuiCol_FrameBgActive]         = ImVec4(0.29f, 0.46f, 0.88f, 1.00f); 
         colors[ImGuiCol_CheckMark]             = ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
-        colors[ImGuiCol_PopupBg]               = ImVec4(0.03f, 0.04f, 0.075f, 0.98f);
         colors[ImGuiCol_Header]                = ImVec4(0.29f, 0.46f, 0.88f, 1.00f); 
         colors[ImGuiCol_HeaderHovered]         = ImVec4(0.34f, 0.52f, 0.94f, 1.00f);
         colors[ImGuiCol_Separator]             = ImVec4(0.10f, 0.13f, 0.22f, 1.00f);
@@ -415,14 +416,17 @@ static bool CustomComboBox(const char* label, int* current_item, const char* con
     
     const float square_sz = ImGui::GetFrameHeight();
     const ImVec2 pos = window->DC.CursorPos;
-    const ImVec2 size(180, square_sz); // To hơn
+    const ImVec2 size(180, square_sz); // Tăng chiều rộng
     
     ImGui::ItemSize(ImRect(pos, ImVec2(pos.x + size.x, pos.y + size.y)), style.FramePadding.y);
     if (!ImGui::ItemAdd(ImRect(pos, ImVec2(pos.x + size.x, pos.y + size.y)), id)) return false;
 
     bool hovered, held;
     bool pressed = ImGui::ButtonBehavior(ImRect(pos, ImVec2(pos.x + size.x, pos.y + size.y)), id, &hovered, &held);
-    if (pressed) ImGui::OpenPopup(label);
+    
+    if (pressed) {
+        ImGui::OpenPopup(label);
+    }
 
     ImU32 bg_col = IM_COL32(37, 55, 85, 255);
     ImU32 arrow_bg_col = IM_COL32(59, 89, 140, 255);
@@ -448,12 +452,15 @@ static bool CustomComboBox(const char* label, int* current_item, const char* con
 
     bool value_changed = false;
     if (ImGui::BeginPopup(label)) {
+        // Set kích thước popup
+        ImGui::SetNextWindowSize(ImVec2(180, 0), ImGuiCond_Always);
+        
         // Thêm sao lấp lánh trong popup
         DrawSparks(ImGui::GetWindowPos(), ImGui::GetWindowSize(), 15);
         
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10, 8));
         for (int i = 0; i < items_count; i++) {
-            if (ImGui::Selectable(items[i], *current_item == i)) {
+            if (ImGui::Selectable(items[i], *current_item == i, 0, ImVec2(0, 30))) {
                 *current_item = i;
                 value_changed = true;
             }
@@ -578,6 +585,7 @@ static void DrawMenu() {
 
             // Line position inline
             ImGui::Dummy(ImVec2(0, 4));
+            ImGui::AlignTextToFramePadding();
             ImGui::Text("Line position:"); // Màu trắng
             ImGui::SameLine();
             const char* line_pos_items[] = { "Top", "Center", "Bottom" };
