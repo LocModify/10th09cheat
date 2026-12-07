@@ -264,7 +264,6 @@ Java_com_andreo_terraria_MainActivity_loadIconFromAssets(JNIEnv* env, jobject, j
     env->ReleaseIntArrayElements(pixels, arr, JNI_ABORT);
 }
 
-// Xóa sạch Context để chuẩn bị tạo mới
 extern "C" JNIEXPORT void JNICALL
 Java_com_andreo_terraria_MainActivity_resetImgui(JNIEnv*, jobject) {
     if (ImGui::GetCurrentContext() != nullptr) {
@@ -307,7 +306,7 @@ static void init_imgui() {
         ImGuiStyle& style = ImGui::GetStyle();
         style.WindowRounding = 8.0f; style.ChildRounding = 6.0f; style.FrameRounding = 6.0f;
         style.ScrollbarRounding = 8.0f; style.GrabRounding = 8.0f;
-        style.PopupRounding = 8.0f; // Bo góc Popup
+        style.PopupRounding = 6.0f; // Bo góc Popup
         style.AntiAliasedLines = true; style.AntiAliasedFill = true;
         style.WindowBorderSize = 1.0f; style.FrameBorderSize = 1.0f; style.PopupBorderSize = 1.0f;
         style.WindowPadding = ImVec2(0, 0); style.FramePadding = ImVec2(10, 7); style.ItemSpacing = ImVec2(8, 8);
@@ -445,9 +444,10 @@ static bool CustomComboBox(const char* label, int* current_item, const char* con
     // Nền mũi tên (bo góc phải)
     dl->AddRectFilled(ImVec2(pos.x + size.x - 30, pos.y), ImVec2(pos.x + size.x, pos.y + size.y), arrow_bg_col, 4.0f, ImDrawFlags_RoundCornersRight);
 
-    // Vẽ text hiện tại
-    ImGui::RenderText(ImVec2(pos.x + 10, pos.y + style.FramePadding.y), items[*current_item]);
-
+    // Vẽ text hiện tại, căn giữa theo chiều dọc
+    ImGui::SetCursorPosY(pos.y + (size.y - ImGui::GetTextLineHeight()) * 0.5f); // Canh giữa chữ
+    ImGui::RenderText(ImVec2(pos.x + 10, ImGui::GetCursorPosY()), items[*current_item]);
+    
     // Vẽ mũi tên
     float arrow_x = pos.x + size.x - 15;
     float arrow_y = pos.y + size.y * 0.5f;
@@ -469,6 +469,7 @@ static bool CustomComboBox(const char* label, int* current_item, const char* con
         
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10, 8));
         for (int i = 0; i < items_count; i++) {
+            // Căn lề chữ trong item
             if (ImGui::Selectable(items[i], *current_item == i, 0, ImVec2(width, 30))) {
                 *current_item = i;
                 value_changed = true;
@@ -596,9 +597,9 @@ static void DrawMenu() {
             ImGui::Dummy(ImVec2(0, 4));
             ImGui::AlignTextToFramePadding();
             ImGui::Text("Line position:");
-            ImGui::SameLine(); // Đưa sang ngang
+            ImGui::SameLine(180); // Đưa sang ngang, thẳng hàng với cột 2
             const char* line_pos_items[] = { "Top", "Center", "Bottom" };
-            CustomComboBox("##LinePos", &esp_line_origin, line_pos_items, 3, 120.0f); // Thu gọn độ rộng
+            CustomComboBox("##LinePos", &esp_line_origin, line_pos_items, 3, 160.0f); // Tăng độ rộng lên 160
 
             ImGui::Dummy(ImVec2(0, 8)); ImGui::Separator(); 
             ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "Enemies"); 
@@ -663,6 +664,7 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
     if (menu_disabled) return orig_eglSwapBuffers(dpy, surf);
     if (!orig_eglSwapBuffers) return EGL_FALSE;
     
+    // Cơ chế tự phục hồi: Nếu Context bị mất (sau khi resume), tự động init lại
     if (!imgui_ready) {
         init_imgui();
     }
