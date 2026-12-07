@@ -41,8 +41,6 @@ static auto last_frame_time = std::chrono::high_resolution_clock::now();
 static bool esp_enabled = false;
 static bool esp_enemies = false;
 static bool esp_boss = false;
-
-// Mảng lưu trạng thái các chức năng ESP Settings
 static bool esp_settings[8] = {false};
 
 // Biến lưu vị trí Line (0: Top, 1: Center, 2: Bottom)
@@ -54,8 +52,6 @@ static const char* npc_names[] = {
     "Mechanic", "Tavernkeep", "Bound Goblin"
 };
 static const int npc_count = sizeof(npc_names) / sizeof(npc_names[0]);
-
-// Mảng lưu trạng thái bật/tắt của từng NPC
 static bool npc_toggles[7] = {false}; 
 
 // ==================== THEME (DEEP SPACE) ====================
@@ -79,12 +75,7 @@ static ImU32 LerpCol(ImU32 a, ImU32 b, float f) {
 
 // ==================== ESP ENGINE ====================
 struct EspTarget {
-    float cx, cy;          
-    float w, h;            
-    float hp, maxhp;
-    float dist_tiles;      
-    const char* name;
-    ImU32 color;
+    float cx, cy; float w, h; float hp, maxhp; float dist_tiles; const char* name; ImU32 color;
 };
 
 static std::vector<EspTarget> g_esp_targets;
@@ -98,30 +89,23 @@ static void EspText(ImDrawList* dl, ImFont* font, float size, float y, float cen
 }
 
 static void EspDrawCornerBox(ImDrawList* dl, float x, float y, float w, float h, ImU32 col) {
-    const float lw = w * 0.25f, lh = h * 0.25f, th = 1.8f;
-    const ImU32 sh = IM_COL32(0, 0, 0, 150);
+    const float lw = w * 0.25f, lh = h * 0.25f, th = 1.8f; const ImU32 sh = IM_COL32(0, 0, 0, 150);
     auto corner = [&](ImVec2 p1, ImVec2 p2, ImVec2 p3) {
         dl->AddLine(ImVec2(p1.x + 1, p1.y + 1), ImVec2(p2.x + 1, p2.y + 1), sh, th);
         dl->AddLine(ImVec2(p1.x + 1, p1.y + 1), ImVec2(p3.x + 1, p3.y + 1), sh, th);
-        dl->AddLine(p1, p2, col, th);
-        dl->AddLine(p1, p3, col, th);
+        dl->AddLine(p1, p2, col, th); dl->AddLine(p1, p3, col, th);
     };
-    corner(ImVec2(x,     y),     ImVec2(x + lw,     y),     ImVec2(x,     y + lh));
-    corner(ImVec2(x + w, y),     ImVec2(x + w - lw, y),     ImVec2(x + w, y + lh));
-    corner(ImVec2(x,     y + h), ImVec2(x + lw,     y + h), ImVec2(x,     y + h - lh));
+    corner(ImVec2(x, y), ImVec2(x + lw, y), ImVec2(x, y + lh));
+    corner(ImVec2(x + w, y), ImVec2(x + w - lw, y), ImVec2(x + w, y + lh));
+    corner(ImVec2(x, y + h), ImVec2(x + lw, y + h), ImVec2(x, y + h - lh));
     corner(ImVec2(x + w, y + h), ImVec2(x + w - lw, y + h), ImVec2(x + w, y + h - lh));
 }
 
 static void EspDrawHPBar(ImDrawList* dl, float x, float y, float h, float hp, float maxhp) {
     float pct = (maxhp > 0.0f) ? hp / maxhp : 0.0f;
-    if (pct < 0.0f) pct = 0.0f;
-    if (pct > 1.0f) pct = 1.0f;
-    float bw = h * 0.10f;
-    if (bw < 3.0f) bw = 3.0f;
-    if (bw > 10.0f) bw = 10.0f;
-    ImU32 fill = (pct > 0.6f) ? IM_COL32(60, 230, 110, 255)
-               : (pct > 0.3f) ? IM_COL32(255, 205, 60, 255)
-                              : IM_COL32(255, 70, 70, 255);
+    if (pct < 0.0f) pct = 0.0f; if (pct > 1.0f) pct = 1.0f;
+    float bw = h * 0.10f; if (bw < 3.0f) bw = 3.0f; if (bw > 10.0f) bw = 10.0f;
+    ImU32 fill = (pct > 0.6f) ? IM_COL32(60, 230, 110, 255) : (pct > 0.3f) ? IM_COL32(255, 205, 60, 255) : IM_COL32(255, 70, 70, 255);
     dl->AddRectFilled(ImVec2(x, y), ImVec2(x + bw, y + h), IM_COL32(0, 0, 0, 200));
     float fh = h * pct;
     if (fh > 1.0f) dl->AddRectFilled(ImVec2(x + 1, y + h - fh), ImVec2(x + bw - 1, y + h - 1), fill);
@@ -133,46 +117,33 @@ static void DrawBossIndicator(ImDrawList* dl, float sw, float sh, float bx, floa
     bool on_screen = (bx > margin && bx < sw - margin && by > margin && by < sh - margin);
     
     if (on_screen) {
-        // Nếu Boss trong màn hình: Vẽ mũi tên ngay trên đầu Boss, chĩa xuống
         float arrowY = by - 55.0f; 
-        ImVec2 p1(bx, arrowY + 12.0f); // Mũi nhọn chĩa xuống
+        ImVec2 p1(bx, arrowY + 12.0f); 
         ImVec2 p2(bx - 10.0f, arrowY);
         ImVec2 p3(bx + 10.0f, arrowY);
         dl->AddTriangleFilled(p1, p2, p3, color);
     } else {
-        // Nếu Boss ngoài màn hình: Kẹp mũi tên ở mép màn hình, xoay theo góc
         ImVec2 center(sw * 0.5f, sh * 0.5f);
-        float dx = bx - center.x;
-        float dy = by - center.y;
+        float dx = bx - center.x; float dy = by - center.y;
         float angle = atan2f(dy, dx);
         
-        float t_x = 999999.0f;
-        float t_y = 999999.0f;
-        if (dx > 0.1f) t_x = (sw - margin - center.x) / dx;
-        else if (dx < -0.1f) t_x = (margin - center.x) / dx;
-        
-        if (dy > 0.1f) t_y = (sh - margin - center.y) / dy;
-        else if (dy < -0.1f) t_y = (margin - center.y) / dy;
+        float t_x = 999999.0f; float t_y = 999999.0f;
+        if (dx > 0.1f) t_x = (sw - margin - center.x) / dx; else if (dx < -0.1f) t_x = (margin - center.x) / dx;
+        if (dy > 0.1f) t_y = (sh - margin - center.y) / dy; else if (dy < -0.1f) t_y = (margin - center.y) / dy;
         
         float t = fminf(t_x, t_y);
         ImVec2 arrowPos(center.x + dx * t, center.y + dy * t);
-        
         float size = 16.0f;
         ImVec2 p1(arrowPos.x + cosf(angle) * size, arrowPos.y + sinf(angle) * size);
         ImVec2 p2(arrowPos.x + cosf(angle + 2.5f) * size, arrowPos.y + sinf(angle + 2.5f) * size);
         ImVec2 p3(arrowPos.x + cosf(angle - 2.5f) * size, arrowPos.y + sinf(angle - 2.5f) * size);
         
         dl->AddTriangleFilled(p1, p2, p3, color);
-        // Đã bỏ viền trắng
     }
 }
 
 // ==================== DEMO GIẢ LẬP MỤC TIÊU ====================
-struct DemoEnt {
-    float frac;        int   kind;        float w, h;        float hp, maxhp;
-    float dist0, dist_amp;    const char* name;    ImU32 color;
-};
-
+struct DemoEnt { float frac; int kind; float w, h; float hp, maxhp; float dist0, dist_amp; const char* name; ImU32 color; };
 static DemoEnt g_demo_ents[] = {
     { 0.30f, 0,  60.0f, 126.0f,  100.0f, 100.0f,  8.0f, 3.0f, "Steve",          IM_COL32(255, 64, 64, 255) },
     { 0.62f, 0,  60.0f, 126.0f,   34.0f, 100.0f, 14.0f, 5.0f, "MaxFire99",      IM_COL32(255, 64, 64, 255) },
@@ -223,13 +194,9 @@ static void RunESP() {
 
     CollectDemoTargets(sw, sh);
     
-    // Xử lý vị trí Line Origin
-    ImVec2 origin(sw * 0.5f, sh); // Mặc định dưới cùng
-    if (esp_line_origin == 0) {
-        origin = ImVec2(sw * 0.5f, 0.0f); // Trên cùng
-    } else if (esp_line_origin == 1) {
-        origin = ImVec2(sw * 0.5f, sh * 0.5f); // Giữa màn hình
-    }
+    ImVec2 origin(sw * 0.5f, sh); 
+    if (esp_line_origin == 0) origin = ImVec2(sw * 0.5f, 0.0f);
+    else if (esp_line_origin == 1) origin = ImVec2(sw * 0.5f, sh * 0.5f);
 
     for (size_t i = 0; i < g_esp_targets.size(); i++) {
         EspTarget& e = g_esp_targets[i];
@@ -301,6 +268,12 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_andreo_terraria_MainActivity_resetImgui(JNIEnv*, jobject) {
     if (imgui_ready) { ImGui_ImplOpenGL3_Shutdown(); imgui_ready = false; }
     g_icon_texture = 0; 
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_andreo_terraria_MainActivity_pauseImgui(JNIEnv*, jobject) {
+    // Dọn dẹp an toàn khi app vào background để tránh crash
+    if (imgui_ready) { ImGui_ImplOpenGL3_Shutdown(); imgui_ready = false; }
 }
 
 EGLBoolean (*orig_eglSwapBuffers)(EGLDisplay, EGLSurface) = nullptr;
@@ -460,6 +433,62 @@ static void DrawSparks(const ImVec2& pos, const ImVec2& size, int count) {
     }
 }
 
+// Hàm vẽ Custom Combo Box giống ảnh
+static bool CustomComboBox(const char* label, int* current_item, const char* const items[], int items_count) {
+    ImGuiWindow* window = ImGui::GetCurrentWindow();
+    if (window->SkipItems) return false;
+
+    ImGuiContext& g = *GImGui;
+    const ImGuiStyle& style = g.Style;
+    const ImGuiID id = window->GetID(label);
+    
+    const float square_sz = ImGui::GetFrameHeight();
+    const ImVec2 pos = window->DC.CursorPos;
+    const ImVec2 size(160, square_sz);
+    
+    ImGui::ItemSize(ImRect(pos, ImVec2(pos.x + size.x, pos.y + size.y)), style.FramePadding.y);
+    if (!ImGui::ItemAdd(ImRect(pos, ImVec2(pos.x + size.x, pos.y + size.y)), id)) return false;
+
+    bool hovered, held;
+    bool pressed = ImGui::ButtonBehavior(ImRect(pos, ImVec2(pos.x + size.x, pos.y + size.y)), id, &hovered, &held);
+    if (pressed) ImGui::OpenPopup(label);
+
+    // Màu nền giống ảnh
+    ImU32 bg_col = IM_COL32(37, 55, 85, 255);
+    ImU32 arrow_bg_col = IM_COL32(59, 89, 140, 255);
+    ImDrawList* dl = window->DrawList;
+    
+    // Nền chính (bo góc trái)
+    dl->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), bg_col, 6.0f, ImDrawFlags_RoundCornersLeft);
+    // Nền mũi tên (bo góc phải)
+    dl->AddRectFilled(ImVec2(pos.x + size.x - 40, pos.y), ImVec2(pos.x + size.x, pos.y + size.y), arrow_bg_col, 6.0f, ImDrawFlags_RoundCornersRight);
+
+    // Vẽ text hiện tại
+    ImGui::RenderText(ImVec2(pos.x + 10, pos.y + style.FramePadding.y), items[*current_item]);
+
+    // Vẽ mũi tên
+    float arrow_x = pos.x + size.x - 20;
+    float arrow_y = pos.y + size.y * 0.5f;
+    dl->AddTriangleFilled(
+        ImVec2(arrow_x - 6, arrow_y - 4),
+        ImVec2(arrow_x + 6, arrow_y - 4),
+        ImVec2(arrow_x, arrow_y + 4),
+        IM_COL32(255, 255, 255, 255)
+    );
+
+    bool value_changed = false;
+    if (ImGui::BeginPopup(label)) {
+        for (int i = 0; i < items_count; i++) {
+            if (ImGui::Selectable(items[i], *current_item == i)) {
+                *current_item = i;
+                value_changed = true;
+            }
+        }
+        ImGui::EndPopup();
+    }
+    return value_changed;
+}
+
 static void DrawMenu() {
     ImGui::SetNextWindowSize(ImVec2(650, 500), ImGuiCond_FirstUseEver); ImGui::SetNextWindowPos(ImVec2(60, 110), ImGuiCond_FirstUseEver);
     ImGui::Begin("##MainMenu", &menu_open, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoCollapse);
@@ -540,12 +569,11 @@ static void DrawMenu() {
             CustomCheckbox("HP Text", &esp_settings[4]); ImGui::SameLine(180); CustomCheckbox("Names", &esp_settings[5]);
             CustomCheckbox("Distance", &esp_settings[6]); ImGui::SameLine(180); CustomCheckbox("Boss Indicator", &esp_settings[7]);
 
-            // Line Origin Settings
+            // Line position custom combo
             ImGui::Dummy(ImVec2(0, 4));
-            ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "Line Origin");
-            ImGui::RadioButton("Top", &esp_line_origin, 0); ImGui::SameLine(100);
-            ImGui::RadioButton("Center", &esp_line_origin, 1); ImGui::SameLine(200);
-            ImGui::RadioButton("Bottom", &esp_line_origin, 2);
+            ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "Line position");
+            const char* line_pos_items[] = { "Top", "Center", "Bottom" };
+            CustomComboBox("##LinePos", &esp_line_origin, line_pos_items, 3);
 
             ImGui::Dummy(ImVec2(0, 8)); ImGui::Separator(); 
             ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "Enemies"); 
