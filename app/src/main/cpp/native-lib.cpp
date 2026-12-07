@@ -39,7 +39,7 @@ static auto last_frame_time = std::chrono::high_resolution_clock::now();
 // Biến trạng thái ESP
 static bool esp_enabled = false;
 static bool esp_enemies = false;
-static bool esp_boss = false; // Thêm biến cho Boss
+static bool esp_boss = false;
 
 // Mảng lưu trạng thái các chức năng ESP Settings
 static bool esp_settings[8] = {false};
@@ -364,11 +364,11 @@ static void DrawMenu() {
         ImGui::Indent(12); ImGui::Dummy(ImVec2(0, 4));
         if (current_tab == 0) {
             CustomCheckbox("ESP Enabled", &esp_enabled);
-            ImGui::Separator(); // Đường kẻ dưới ESP Enabled
+            // Đã bỏ đường kẻ ở đây để tránh bị trùng lặp
             
             // --- ESP Settings ---
             ImGui::Dummy(ImVec2(0, 4)); 
-            ImGui::Separator(); // Đường kẻ trên ESP Settings
+            ImGui::Separator(); 
             ImGui::TextColored(ImVec4(0.23f, 0.51f, 0.96f, 1.0f), "ESP Settings"); 
             
             CustomCheckbox("Line", &esp_settings[0]); ImGui::SameLine(180); 
@@ -385,23 +385,23 @@ static void DrawMenu() {
 
             // --- Enemies ---
             ImGui::Dummy(ImVec2(0, 8));
-            ImGui::Separator(); // Đường kẻ trên Enemies
+            ImGui::Separator(); 
             ImGui::TextColored(ImVec4(0.23f, 0.51f, 0.96f, 1.0f), "Enemies"); 
             CustomCheckbox("Enemies", &esp_enemies);
 
             // --- NPC ---
             ImGui::Dummy(ImVec2(0, 8));
-            ImGui::Separator(); // Đường kẻ trên NPC
+            ImGui::Separator(); 
             ImGui::TextColored(ImVec4(0.23f, 0.51f, 0.96f, 1.0f), "NPC"); 
             
             for (int i = 0; i < npc_count; i++) {
                 CustomCheckbox(npc_names[i], &npc_toggles[i]);
             }
 
-            // --- Boss ---
+            // --- Bosses ---
             ImGui::Dummy(ImVec2(0, 8));
-            ImGui::Separator(); // Đường kẻ trên Boss
-            ImGui::TextColored(ImVec4(0.23f, 0.51f, 0.96f, 1.0f), "Boss"); 
+            ImGui::Separator(); 
+            ImGui::TextColored(ImVec4(0.23f, 0.51f, 0.96f, 1.0f), "Bosses"); // Đã sửa thành Bosses
             CustomCheckbox("Boss ESP", &esp_boss);
 
         } else if (current_tab == 1) {
