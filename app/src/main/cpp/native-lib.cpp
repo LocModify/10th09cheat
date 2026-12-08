@@ -304,9 +304,9 @@ static void init_imgui() {
         }
 
         ImGuiStyle& style = ImGui::GetStyle();
-        style.WindowRounding = 8.0f; style.ChildRounding = 6.0f; style.FrameRounding = 8.0f; // Tăng độ bo góc
+        style.WindowRounding = 8.0f; style.ChildRounding = 6.0f; style.FrameRounding = 8.0f; 
         style.ScrollbarRounding = 8.0f; style.GrabRounding = 8.0f;
-        style.PopupRounding = 8.0f; // Tăng bo góc Popup
+        style.PopupRounding = 8.0f; 
         style.AntiAliasedLines = true; style.AntiAliasedFill = true;
         style.WindowBorderSize = 1.0f; style.FrameBorderSize = 1.0f; style.PopupBorderSize = 1.0f;
         style.WindowPadding = ImVec2(0, 0); style.FramePadding = ImVec2(10, 7); style.ItemSpacing = ImVec2(8, 8);
@@ -519,7 +519,8 @@ static void DrawBall(float width, float height) {
 
 static void DrawMenu() {
     ImGui::SetNextWindowSize(ImVec2(650, 500), ImGuiCond_FirstUseEver); ImGui::SetNextWindowPos(ImVec2(60, 110), ImGuiCond_FirstUseEver);
-    ImGui::Begin("##MainMenu", &menu_open, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove);
+    // Bỏ ImGuiWindowFlags_NoMove để có thể kéo
+    ImGui::Begin("##MainMenu", &menu_open, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoCollapse);
 
     ImVec2 p = ImGui::GetWindowPos(); ImVec2 sz = ImGui::GetWindowSize(); ImDrawList* dl = ImGui::GetWindowDrawList();
     ImGuiStyle& style = ImGui::GetStyle(); ImFont* font = ImGui::GetFont();
@@ -527,12 +528,18 @@ static void DrawMenu() {
 
     const float HDR_H = 46.0f;
 
-    // --- Thanh kéo thả (Invisible Button) ---
+    // --- Thanh kéo thả MƯỢT MÀ (Invisible Button) ---
     ImGui::SetCursorPos(ImVec2(0, 0));
     ImGui::InvisibleButton("##title_drag", ImVec2(sz.x - 80, HDR_H));
+    
+    static ImVec2 drag_offset(0, 0);
+    if (ImGui::IsItemActivated()) {
+        // Lưu khoảng cách từ chuột đến góc trái trên của menu khi bắt đầu kéo
+        drag_offset = ImGui::GetIO().MousePos - p;
+    }
     if (ImGui::IsItemActive()) {
-        ImVec2 delta = ImGui::GetIO().MouseDelta;
-        ImGui::SetWindowPos(ImVec2(p.x + delta.x, p.y + delta.y));
+        // Cập nhật vị trí menu = vị trí chuột hiện tại - khoảng cách ban đầu
+        ImGui::SetWindowPos(ImVec2(ImGui::GetIO().MousePos.x - drag_offset.x, ImGui::GetIO().MousePos.y - drag_offset.y));
     }
 
     // --- Vẽ Header Gradient ---
@@ -613,7 +620,7 @@ static void DrawMenu() {
             CustomComboBox("##LinePos", &esp_line_origin, line_pos_items, 3, 160.0f); 
             ImGui::SameLine();
             ImGui::AlignTextToFramePadding();
-            ImGui::Text("Line Position"); // Đã bỏ dấu : và viết hoa chữ P
+            ImGui::Text("Line Position"); 
 
             ImGui::Dummy(ImVec2(0, 8)); ImGui::Separator(); 
             ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "Enemies"); 
