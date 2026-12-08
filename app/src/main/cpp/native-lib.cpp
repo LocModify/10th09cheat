@@ -304,9 +304,9 @@ static void init_imgui() {
         }
 
         ImGuiStyle& style = ImGui::GetStyle();
-        style.WindowRounding = 8.0f; style.ChildRounding = 6.0f; style.FrameRounding = 6.0f;
+        style.WindowRounding = 8.0f; style.ChildRounding = 6.0f; style.FrameRounding = 8.0f; // Tăng độ bo góc
         style.ScrollbarRounding = 8.0f; style.GrabRounding = 8.0f;
-        style.PopupRounding = 6.0f; // Bo góc Popup
+        style.PopupRounding = 8.0f; // Tăng bo góc Popup
         style.AntiAliasedLines = true; style.AntiAliasedFill = true;
         style.WindowBorderSize = 1.0f; style.FrameBorderSize = 1.0f; style.PopupBorderSize = 1.0f;
         style.WindowPadding = ImVec2(0, 0); style.FramePadding = ImVec2(10, 7); style.ItemSpacing = ImVec2(8, 8);
@@ -439,33 +439,30 @@ static bool CustomComboBox(const char* label, int* current_item, const char* con
     ImU32 arrow_bg_col = IM_COL32(59, 89, 140, 255);
     ImDrawList* dl = window->DrawList;
     
-    // Nền chính (bo góc trái)
-    dl->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), bg_col, 4.0f, ImDrawFlags_RoundCornersLeft);
-    // Nền mũi tên (bo góc phải)
-    dl->AddRectFilled(ImVec2(pos.x + size.x - 30, pos.y), ImVec2(pos.x + size.x, pos.y + size.y), arrow_bg_col, 4.0f, ImDrawFlags_RoundCornersRight);
+    // Bo góc to hơn (8.0f)
+    dl->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), bg_col, 8.0f, ImDrawFlags_RoundCornersLeft);
+    dl->AddRectFilled(ImVec2(pos.x + size.x - 30, pos.y), ImVec2(pos.x + size.x, pos.y + size.y), arrow_bg_col, 8.0f, ImDrawFlags_RoundCornersRight);
 
     // Vẽ text hiện tại, CĂN GIỮA
     ImVec2 txtSize = ImGui::CalcTextSize(items[*current_item]);
     float textX = pos.x + (size.x - 30 - txtSize.x) * 0.5f;
     ImGui::RenderText(ImVec2(textX, pos.y + style.FramePadding.y), items[*current_item]);
     
-    // Vẽ mũi tên
+    // Vẽ mũi tên TO HƠN
     float arrow_x = pos.x + size.x - 15;
     float arrow_y = pos.y + size.y * 0.5f;
     dl->AddTriangleFilled(
-        ImVec2(arrow_x - 5, arrow_y - 3),
-        ImVec2(arrow_x + 5, arrow_y - 3),
-        ImVec2(arrow_x, arrow_y + 3),
+        ImVec2(arrow_x - 7, arrow_y - 4),
+        ImVec2(arrow_x + 7, arrow_y - 4),
+        ImVec2(arrow_x, arrow_y + 5),
         IM_COL32(255, 255, 255, 255)
     );
 
     bool value_changed = false;
     if (ImGui::BeginPopup(label)) {
-        // Đặt vị trí Popup ngay dưới hộp Combo
         ImGui::SetWindowPos(ImVec2(pos.x, pos.y + size.y + 2.0f));
         ImGui::SetWindowSize(ImVec2(width, 0));
 
-        // Thêm sao lấp lánh trong popup
         DrawSparks(ImGui::GetWindowPos(), ImGui::GetWindowSize(), 15);
         
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10, 8));
@@ -610,13 +607,13 @@ static void DrawMenu() {
             CustomCheckbox("HP Text", &esp_settings[4]); ImGui::SameLine(180); CustomCheckbox("Names", &esp_settings[5]);
             CustomCheckbox("Distance", &esp_settings[6]); ImGui::SameLine(180); CustomCheckbox("Boss Indicator", &esp_settings[7]);
 
-            // ====== SỬA LẠI LINE POSITION ======
+            // Line position inline
             ImGui::Dummy(ImVec2(0, 4));
             const char* line_pos_items[] = { "Top", "Center", "Bottom" };
-            CustomComboBox("##LinePos", &esp_line_origin, line_pos_items, 3, 160.0f); // Nút bên trái
+            CustomComboBox("##LinePos", &esp_line_origin, line_pos_items, 3, 160.0f); 
             ImGui::SameLine();
             ImGui::AlignTextToFramePadding();
-            ImGui::Text("Line position:"); // Chữ bên phải
+            ImGui::Text("Line Position"); // Đã bỏ dấu : và viết hoa chữ P
 
             ImGui::Dummy(ImVec2(0, 8)); ImGui::Separator(); 
             ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "Enemies"); 
