@@ -535,7 +535,7 @@ static void DrawMenu() {
     static ImVec2 drag_offset(0, 0);
     if (ImGui::IsItemActivated()) {
         // Lưu khoảng cách từ chuột đến góc trái trên của menu khi bắt đầu kéo
-        drag_offset = ImGui::GetIO().MousePos - p;
+        drag_offset = ImVec2(ImGui::GetIO().MousePos.x - p.x, ImGui::GetIO().MousePos.y - p.y);
     }
     if (ImGui::IsItemActive()) {
         // Cập nhật vị trí menu = vị trí chuột hiện tại - khoảng cách ban đầu
