@@ -40,6 +40,7 @@ static auto last_frame_time = std::chrono::high_resolution_clock::now();
 // Biến trạng thái ESP
 static bool esp_enabled = false;
 static bool esp_enemies = false;
+static bool esp_enemy_count = false; // Thêm biến cho Enemy Count
 static bool esp_boss = false;
 static bool esp_settings[8] = {false};
 
@@ -224,6 +225,21 @@ static void RunESP() {
             DrawBossIndicator(dl, sw, sh, e.cx, e.cy, IM_COL32(255, 50, 50, 255));
         }
     }
+
+    // Vẽ Enemy Count ở giữa phía trên
+    if (esp_enemy_count) {
+        char count_str[64];
+        snprintf(count_str, sizeof(count_str), "Enemies: %d", (int)g_esp_targets.size());
+        float ts = 24.0f;
+        ImVec2 t_size = font->CalcTextSizeA(ts, 100000.0f, 0.0f, count_str);
+        ImVec2 t_pos(sw * 0.5f - t_size.x * 0.5f, 50.0f);
+        
+        // Bóng đen
+        dl->AddText(font, ts, ImVec2(t_pos.x + 1, t_pos.y + 1), IM_COL32(0, 0, 0, 255), count_str);
+        // Chữ đỏ
+        dl->AddText(font, ts, t_pos, IM_COL32(255, 50, 50, 255), count_str);
+    }
+
     g_esp_targets.clear();
 }
 
@@ -534,11 +550,9 @@ static void DrawMenu() {
     
     static ImVec2 drag_offset(0, 0);
     if (ImGui::IsItemActivated()) {
-        // Lưu khoảng cách từ chuột đến góc trái trên của menu khi bắt đầu kéo
         drag_offset = ImVec2(ImGui::GetIO().MousePos.x - p.x, ImGui::GetIO().MousePos.y - p.y);
     }
     if (ImGui::IsItemActive()) {
-        // Cập nhật vị trí menu = vị trí chuột hiện tại - khoảng cách ban đầu
         ImGui::SetWindowPos(ImVec2(ImGui::GetIO().MousePos.x - drag_offset.x, ImGui::GetIO().MousePos.y - drag_offset.y));
     }
 
@@ -610,7 +624,7 @@ static void DrawMenu() {
             ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "ESP Settings"); 
             
             CustomCheckbox("Line", &esp_settings[0]); ImGui::SameLine(180); CustomCheckbox("Box", &esp_settings[1]); 
-            CustomCheckbox("Icon", &esp_settings[2]); ImGui::SameLine(180); CustomCheckbox("HP Bar", &esp_settings[3]);
+            CustomCheckbox("Enemy Count", &esp_enemy_count); ImGui::SameLine(180); CustomCheckbox("HP Bar", &esp_settings[3]); // Thay Icon bằng Enemy Count
             CustomCheckbox("HP Text", &esp_settings[4]); ImGui::SameLine(180); CustomCheckbox("Names", &esp_settings[5]);
             CustomCheckbox("Distance", &esp_settings[6]); ImGui::SameLine(180); CustomCheckbox("Boss Indicator", &esp_settings[7]);
 
