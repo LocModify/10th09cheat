@@ -297,7 +297,8 @@ Java_com_andreo_terraria_MainActivity_resetImgui(JNIEnv*, jobject) {
         ImGui::DestroyContext();
     }
     imgui_ready = false;
-    g_icon_texture = 0; 
+    g_icon_texture = 0;
+    g_need_restore_scroll = true; 
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -307,6 +308,7 @@ Java_com_andreo_terraria_MainActivity_pauseImgui(JNIEnv*, jobject) {
         ImGui::DestroyContext();
     }
     imgui_ready = false;
+    g_need_restore_scroll = true;
 }
 
 EGLBoolean (*orig_eglSwapBuffers)(EGLDisplay, EGLSurface) = nullptr;
@@ -671,7 +673,7 @@ static void DrawMenu() {
             ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "Items"); 
             for (int i = 0; i < item_count; i++) {
                 CustomCheckbox(item_names[i], &item_toggles[i]);
-                if (i % 2 == 0 && i != item_count - 1) ImGui::SameLine(180);
+            
             }
 
         } else if (current_tab == 1) {
@@ -683,6 +685,11 @@ static void DrawMenu() {
         }
         ImGui::Unindent(12);
     }
+    // Khôi phục scroll sau khi vẽ xong nội dung
+if (g_need_restore_scroll) {
+    ImGui::SetScrollY(g_saved_scroll_y);
+    g_need_restore_scroll = false;
+}
     ImGui::EndChild();
     ImGui::PopStyleColor();
     ImGui::End();
