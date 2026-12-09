@@ -40,12 +40,23 @@ static auto last_frame_time = std::chrono::high_resolution_clock::now();
 // Biến trạng thái ESP
 static bool esp_enabled = false;
 static bool esp_enemies = false;
-static bool esp_enemy_count = false; // Thêm biến cho Enemy Count
+static bool esp_enemy_count = false; 
 static bool esp_boss = false;
 static bool esp_settings[8] = {false};
 
+// Mảng trạng thái cho các item (6 item)
+static bool item_toggles[6] = {false}; 
+static const char* item_names[] = {
+    "Life Crystal", "Life Fruit", "Chest", "Enchanted Sword", "Extractinator", "Plantera's Bulb"
+};
+static const int item_count = sizeof(item_names) / sizeof(item_names[0]);
+
 // Mặc định vị trí Top (0)
 static int esp_line_origin = 0; 
+
+// Biến lưu scroll để khôi phục sau khi resume
+static float g_saved_scroll_y = 0.0f;
+static bool g_need_restore_scroll = false;
 
 // Danh sách NPC rút gọn
 static const char* npc_names[] = {
@@ -234,9 +245,7 @@ static void RunESP() {
         ImVec2 t_size = font->CalcTextSizeA(ts, 100000.0f, 0.0f, count_str);
         ImVec2 t_pos(sw * 0.5f - t_size.x * 0.5f, 50.0f);
         
-        // Bóng đen
         dl->AddText(font, ts, ImVec2(t_pos.x + 1, t_pos.y + 1), IM_COL32(0, 0, 0, 255), count_str);
-        // Chữ đỏ
         dl->AddText(font, ts, t_pos, IM_COL32(255, 50, 50, 255), count_str);
     }
 
@@ -282,6 +291,12 @@ Java_com_andreo_terraria_MainActivity_loadIconFromAssets(JNIEnv* env, jobject, j
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_andreo_terraria_MainActivity_resetImgui(JNIEnv*, jobject) {
+    ImGuiWindow* window = ImGui::FindWindowByName("##MainMenu");
+    if (window) {
+        g_saved_scroll_y = window->Scroll.y;
+        g_need_restore_scroll = true;
+    }
+    
     if (ImGui::GetCurrentContext() != nullptr) {
         ImGui_ImplOpenGL3_Shutdown();
         ImGui::DestroyContext();
@@ -535,7 +550,6 @@ static void DrawBall(float width, float height) {
 
 static void DrawMenu() {
     ImGui::SetNextWindowSize(ImVec2(650, 500), ImGuiCond_FirstUseEver); ImGui::SetNextWindowPos(ImVec2(60, 110), ImGuiCond_FirstUseEver);
-    // Bỏ ImGuiWindowFlags_NoMove để có thể kéo
     ImGui::Begin("##MainMenu", &menu_open, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoCollapse);
 
     ImVec2 p = ImGui::GetWindowPos(); ImVec2 sz = ImGui::GetWindowSize(); ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -615,6 +629,15 @@ static void DrawMenu() {
     ImGui::SetCursorPos(ImVec2(166, body_y)); 
     ImGui::BeginChild("RightContent", ImVec2(sz.x - 174.0f, body_h), true);
     {
+        // Lưu scroll mỗi frame để khôi phục
+        g_saved_scroll_y = ImGui::GetScrollY();
+        
+        // Khôi phục scroll nếu cần
+        if (g_need_restore_scroll) {
+            ImGui::SetScrollY(g_saved_scroll_y);
+            g_need_restore_scroll = false;
+        }
+        
         DrawSparks(ImGui::GetWindowPos(), ImGui::GetWindowSize(), 48);
         ImGui::Indent(12); ImGui::Dummy(ImVec2(0, 4));
         
@@ -624,7 +647,7 @@ static void DrawMenu() {
             ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "ESP Settings"); 
             
             CustomCheckbox("Line", &esp_settings[0]); ImGui::SameLine(180); CustomCheckbox("Box", &esp_settings[1]); 
-            CustomCheckbox("Counter", &esp_enemy_count); ImGui::SameLine(180); CustomCheckbox("HP Bar", &esp_settings[3]); // Thay Icon bằng Enemy Count
+            CustomCheckbox("Mobs", &esp_enemy_count); ImGui::SameLine(180); CustomCheckbox("HP Bar", &esp_settings[3]);
             CustomCheckbox("HP Text", &esp_settings[4]); ImGui::SameLine(180); CustomCheckbox("Names", &esp_settings[5]);
             CustomCheckbox("Distance", &esp_settings[6]); ImGui::SameLine(180); CustomCheckbox("Boss Indicator", &esp_settings[7]);
 
@@ -647,6 +670,14 @@ static void DrawMenu() {
             ImGui::Dummy(ImVec2(0, 8)); ImGui::Separator(); 
             ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "Bosses"); 
             CustomCheckbox("Boss ESP", &esp_boss);
+
+            // ===== PHẦN ITEMS MỚI =====
+            ImGui::Dummy(ImVec2(0, 8)); ImGui::Separator(); 
+            ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "Items"); 
+            for (int i = 0; i < item_count; i++) {
+                CustomCheckbox(item_names[i], &item_toggles[i]);
+                if (i % 2 == 0 && i != item_count - 1) ImGui::SameLine(180);
+            }
 
         } else if (current_tab == 1) {
             static bool aim_enabled = false; CustomCheckbox("Aim Enabled", &aim_enabled);
@@ -699,7 +730,6 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
     if (menu_disabled) return orig_eglSwapBuffers(dpy, surf);
     if (!orig_eglSwapBuffers) return EGL_FALSE;
     
-    // Cơ chế tự phục hồi: Nếu Context bị mất (sau khi resume), tự động init lại
     if (!imgui_ready) {
         init_imgui();
     }
