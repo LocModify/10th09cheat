@@ -33,32 +33,33 @@ static bool menu_open = true;
 static bool show_exit_confirm = false; 
 
 static bool imgui_ready = false; 
+static bool g_backend_ready = false; // GL backend (shader/VBO/font texture) con song trong EGL context hien tai
 static int current_tab = 0;
 static bool is_hooked = false;
 static auto last_frame_time = std::chrono::high_resolution_clock::now();
 
-// Biến trạng thái ESP
+// Bien trang thai ESP
 static bool esp_enabled = false;
 static bool esp_enemies = false;
 static bool esp_enemy_count = false; 
 static bool esp_boss = false;
 static bool esp_settings[8] = {false};
 
-// Mảng trạng thái cho các item (6 item)
+// Mang trang thai cho cac item (6 item)
 static bool item_toggles[6] = {false}; 
 static const char* item_names[] = {
     "Life Crystal", "Life Fruit", "Chest", "Enchanted Sword", "Extractinator", "Plantera's Bulb"
 };
 static const int item_count = sizeof(item_names) / sizeof(item_names[0]);
 
-// Mặc định vị trí Top (0)
+// Mac dinh vi tri Top (0)
 static int esp_line_origin = 0; 
 
-// Biến lưu scroll để khôi phục sau khi resume
+// Bien luu scroll de khoi phuc sau khi resume
 static float g_saved_scroll_y = 0.0f;
 static bool g_need_restore_scroll = false;
 
-// Danh sách NPC rút gọn
+// Danh sach NPC rut gon
 static const char* npc_names[] = {
     "Golfer", "Wizard", "Tortured Soul", "Skeleton Merchant",
     "Mechanic", "Tavernkeep", "Bound Goblin"
@@ -154,7 +155,7 @@ static void DrawBossIndicator(ImDrawList* dl, float sw, float sh, float bx, floa
     }
 }
 
-// ==================== DEMO GIẢ LẬP MỤC TIÊU ====================
+// ==================== DEMO GIA LAP MUC TIEU ====================
 struct DemoEnt { float frac; int kind; float w, h; float hp, maxhp; float dist0, dist_amp; const char* name; ImU32 color; };
 static DemoEnt g_demo_ents[] = {
     { 0.30f, 0,  60.0f, 126.0f,  100.0f, 100.0f,  8.0f, 3.0f, "Steve",          IM_COL32(255, 64, 64, 255) },
@@ -237,7 +238,7 @@ static void RunESP() {
         }
     }
 
-    // Vẽ Enemy Count ở giữa phía trên
+    // Ve Enemy Count o giua phia tren
     if (esp_enemy_count) {
         char count_str[64];
         snprintf(count_str, sizeof(count_str), "Enemies: %d", (int)g_esp_targets.size());
@@ -291,30 +292,36 @@ Java_com_andreo_terraria_MainActivity_loadIconFromAssets(JNIEnv* env, jobject, j
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_andreo_terraria_MainActivity_resetImgui(JNIEnv*, jobject) {
-    // Không gọi FindWindowByName ở đây để tránh crash
-    if (ImGui::GetCurrentContext() != nullptr) {
+    // Duoc goi khi GLSurfaceView tao surface/EGL context moi (onSurfaceCreated).
+    // Chi dung lai GL backend + icon texture vi texture/program cu da chet theo
+    // EGL context bi huy. GIU NGUYEN ImGui context -> scroll, vi tri menu,
+    // trang thai checkbox KHONG bi reset qua pause/resume.
+    if (ImGui::GetCurrentContext() != nullptr && g_backend_ready) {
         ImGui_ImplOpenGL3_Shutdown();
-        ImGui::DestroyContext();
     }
-    imgui_ready = false;
+    g_backend_ready = false;
     g_icon_texture = 0;
-    g_need_restore_scroll = true; 
+    imgui_ready = false;
+    g_need_restore_scroll = true;
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_andreo_terraria_MainActivity_pauseImgui(JNIEnv*, jobject) {
-    if (ImGui::GetCurrentContext() != nullptr) {
-        ImGui_ImplOpenGL3_Shutdown();
-        ImGui::DestroyContext();
-    }
-    imgui_ready = false;
+    // Khong pha gi ca: khi pause, GLThread dung ve -> khong frame nao chay,
+    // hook eglSwapBuffers khong duoc goi. ImGui context + GL backend giu nguyen.
+    // Chi danh dau de khoi phuc scroll o frame dau tien sau resume,
+    // phong truong hop he thong huy EGL context khi app o background.
     g_need_restore_scroll = true;
 }
 
 EGLBoolean (*orig_eglSwapBuffers)(EGLDisplay, EGLSurface) = nullptr;
 
 static void init_imgui() {
-    if (!imgui_ready) {
+    if (imgui_ready) return;
+
+    // 1) ImGui context: chi tao khi chua co. Khi resume tu pause/onSurfaceCreated,
+    //    context cu van con song -> scroll, vi tri menu, trang thai giu nguyen.
+    if (ImGui::GetCurrentContext() == nullptr) {
         IMGUI_CHECKVERSION(); 
         ImGui::CreateContext(); 
         ImGuiIO& io = ImGui::GetIO(); 
@@ -358,18 +365,27 @@ static void init_imgui() {
         colors[ImGuiCol_Button]                = ImVec4(0.11f, 0.17f, 0.34f, 1.00f);
         colors[ImGuiCol_ButtonHovered]         = ImVec4(0.29f, 0.46f, 0.88f, 1.00f);
         colors[ImGuiCol_ButtonActive]          = ImVec4(0.09f, 0.14f, 0.27f, 1.00f);
-
-        if (g_icon_texture == 0 && !g_icon_pixels.empty()) {
-            glGenTextures(1, &g_icon_texture); glBindTexture(GL_TEXTURE_2D, g_icon_texture);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, g_icon_w, g_icon_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, g_icon_pixels.data());
-            glGenerateMipmap(GL_TEXTURE_2D); glBindTexture(GL_TEXTURE_2D, 0);
-        }
-
-        ImGui_ImplOpenGL3_Init("#version 300 es");
-        imgui_ready = true;
     }
+
+    // 2) GL backend + icon texture: dung lai moi khi EGL context moi.
+    //    Cac GL object (shader/VBO/texture) nam trong EGL context, khi context
+    //    bi huy chung chet theo -> phai Init lai backend de build lai.
+    if (g_backend_ready && ImGui::GetCurrentContext() != nullptr) {
+        ImGui_ImplOpenGL3_Shutdown();
+        g_backend_ready = false;
+    }
+    g_icon_texture = 0;
+    if (!g_icon_pixels.empty()) {
+        glGenTextures(1, &g_icon_texture); glBindTexture(GL_TEXTURE_2D, g_icon_texture);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, g_icon_w, g_icon_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, g_icon_pixels.data());
+        glGenerateMipmap(GL_TEXTURE_2D); glBindTexture(GL_TEXTURE_2D, 0);
+    }
+
+    ImGui_ImplOpenGL3_Init("#version 300 es");
+    g_backend_ready = true;
+    imgui_ready = true;
 }
 
 static bool CustomCheckbox(const char* label, bool* v) {
@@ -440,7 +456,7 @@ static void DrawSparks(const ImVec2& pos, const ImVec2& size, int count) {
     }
 }
 
-// Viết lại Custom Combo Box chuẩn xác, căn giữa chữ
+// Custom Combo Box chuan xac, can giua chu
 static bool CustomComboBox(const char* label, int* current_item, const char* const items[], int items_count, float width) {
     ImGuiWindow* window = ImGui::GetCurrentWindow();
     if (window->SkipItems) return false;
@@ -467,16 +483,16 @@ static bool CustomComboBox(const char* label, int* current_item, const char* con
     ImU32 arrow_bg_col = IM_COL32(59, 89, 140, 255);
     ImDrawList* dl = window->DrawList;
     
-    // Bo góc to hơn (8.0f)
+    // Bo goc to hon (8.0f)
     dl->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), bg_col, 8.0f, ImDrawFlags_RoundCornersLeft);
     dl->AddRectFilled(ImVec2(pos.x + size.x - 30, pos.y), ImVec2(pos.x + size.x, pos.y + size.y), arrow_bg_col, 8.0f, ImDrawFlags_RoundCornersRight);
 
-    // Vẽ text hiện tại, CĂN GIỮA
+    // Ve text hien tai, CAN GIUA
     ImVec2 txtSize = ImGui::CalcTextSize(items[*current_item]);
     float textX = pos.x + (size.x - 30 - txtSize.x) * 0.5f;
     ImGui::RenderText(ImVec2(textX, pos.y + style.FramePadding.y), items[*current_item]);
     
-    // Vẽ mũi tên TO HƠN
+    // Ve mui ten TO HON
     float arrow_x = pos.x + size.x - 15;
     float arrow_y = pos.y + size.y * 0.5f;
     dl->AddTriangleFilled(
@@ -501,7 +517,7 @@ static bool CustomComboBox(const char* label, int* current_item, const char* con
                 *current_item = i;
                 value_changed = true;
             }
-            // CĂN GIỮA CHỮ TRONG ITEM
+            // CAN GIUA CHU TRONG ITEM
             ImVec2 item_txt_size = ImGui::CalcTextSize(items[i]);
             ImVec2 item_txt_pos = ImVec2(item_pos.x + (width - item_txt_size.x) * 0.5f, item_pos.y + (30 - item_txt_size.y) * 0.5f);
             ImGui::GetWindowDrawList()->AddText(item_txt_pos, ImGui::GetColorU32(ImGuiCol_Text), items[i]);
@@ -555,7 +571,7 @@ static void DrawMenu() {
 
     const float HDR_H = 46.0f;
 
-    // --- Thanh kéo thả MƯỢT MÀ (Invisible Button) ---
+    // --- Thanh keo tha MUOT MA (Invisible Button) ---
     ImGui::SetCursorPos(ImVec2(0, 0));
     ImGui::InvisibleButton("##title_drag", ImVec2(sz.x - 80, HDR_H));
     
@@ -567,7 +583,7 @@ static void DrawMenu() {
         ImGui::SetWindowPos(ImVec2(ImGui::GetIO().MousePos.x - drag_offset.x, ImGui::GetIO().MousePos.y - drag_offset.y));
     }
 
-    // --- Vẽ Header Gradient ---
+    // --- Ve Header Gradient ---
     const int NSEG = 24; const float seg_h = HDR_H / (float)NSEG;
     for (int i = 0; i < NSEG; i++) {
         float f = (float)i / (float)(NSEG - 1);
@@ -626,13 +642,16 @@ static void DrawMenu() {
     ImGui::SetCursorPos(ImVec2(166, body_y)); 
     ImGui::BeginChild("RightContent", ImVec2(sz.x - 174.0f, body_h), true);
     {
-        // Lưu scroll mỗi frame để khôi phục
-        g_saved_scroll_y = ImGui::GetScrollY();
-        
-        // Khôi phục scroll nếu cần
+        // Scroll state: frame dau tien sau resume -> khoi phuc gia tri da luu
+        // truoc khi pause. Cac frame binh thuong -> luu scroll hien tai moi frame.
+        // (Ban cu ghi g_saved_scroll_y = GetScrollY() TRUOC khi check restore ->
+        //  ngay frame dau sau khi context moi duoc tao, g_saved_scroll_y bi ghi
+        //  de = 0 -> restore luon ve 0, voi band-aid cu vo dung.)
         if (g_need_restore_scroll) {
             ImGui::SetScrollY(g_saved_scroll_y);
             g_need_restore_scroll = false;
+        } else {
+            g_saved_scroll_y = ImGui::GetScrollY();
         }
         
         DrawSparks(ImGui::GetWindowPos(), ImGui::GetWindowSize(), 48);
@@ -668,7 +687,7 @@ static void DrawMenu() {
             ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "Bosses"); 
             CustomCheckbox("Boss ESP", &esp_boss);
 
-            // ===== PHẦN ITEMS MỚI =====
+            // ===== PHAN ITEMS MOI =====
             ImGui::Dummy(ImVec2(0, 8)); ImGui::Separator(); 
             ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "Items"); 
             for (int i = 0; i < item_count; i++) {
@@ -685,11 +704,6 @@ static void DrawMenu() {
         }
         ImGui::Unindent(12);
     }
-    // Khôi phục scroll sau khi vẽ xong nội dung
-if (g_need_restore_scroll) {
-    ImGui::SetScrollY(g_saved_scroll_y);
-    g_need_restore_scroll = false;
-}
     ImGui::EndChild();
     ImGui::PopStyleColor();
     ImGui::End();

@@ -87,6 +87,10 @@ public class MainActivity extends Activity {
 
         glView = new GLSurfaceView(this);
         glView.setEGLContextClientVersion(3);
+        // Giu EGL context khi pause: neu surface khong bi huy, GL objects (shader,
+        // texture) con song -> resume khong phai dung lai gi ca. Neu surface bi
+        // huy thi onSurfaceCreated -> resetImgui van dung lai backend an toan.
+        glView.setPreserveEGLContextOnPause(true);
         glView.setRenderer(new GLSurfaceView.Renderer() {
             @Override
             public void onSurfaceCreated(GL10 gl, EGLConfig config) {
@@ -118,7 +122,7 @@ public class MainActivity extends Activity {
     protected void onResume() { 
         super.onResume(); 
         if (glView != null) glView.onResume(); 
-        startHook(); // FIX: Ép khởi tạo lại menu khi resume
+        startHook(); // Ep khoi tao lai hook khi resume (neu process bi khoi dong lai)
     }
 
     @Override

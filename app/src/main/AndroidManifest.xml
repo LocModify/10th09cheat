@@ -1,7 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application android:label="TerrariaMod" android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
-        <activity android:name=".MainActivity" android:exported="true">
+        <!-- configChanges: chan Activity bi destroy/recreate khi bam da nhiem,
+             vao split-screen / cua so roi, quay man hinh, doi density...
+             Day la nguyen nhan "app bi reset" khi bam nut da nhiem. -->
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density|keyboardHidden|keyboard|navigation|mcc|mnc|locale|touchscreen|fontScale|layoutDirection|colorMode">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
