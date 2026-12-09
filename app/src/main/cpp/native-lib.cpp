@@ -624,7 +624,7 @@ static void DrawMenu() {
             ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "ESP Settings"); 
             
             CustomCheckbox("Line", &esp_settings[0]); ImGui::SameLine(180); CustomCheckbox("Box", &esp_settings[1]); 
-            CustomCheckbox("Enemy Count", &esp_enemy_count); ImGui::SameLine(180); CustomCheckbox("HP Bar", &esp_settings[3]); // Thay Icon bằng Enemy Count
+            CustomCheckbox("Counter", &esp_enemy_count); ImGui::SameLine(180); CustomCheckbox("HP Bar", &esp_settings[3]); // Thay Icon bằng Enemy Count
             CustomCheckbox("HP Text", &esp_settings[4]); ImGui::SameLine(180); CustomCheckbox("Names", &esp_settings[5]);
             CustomCheckbox("Distance", &esp_settings[6]); ImGui::SameLine(180); CustomCheckbox("Boss Indicator", &esp_settings[7]);
 
