@@ -291,12 +291,7 @@ Java_com_andreo_terraria_MainActivity_loadIconFromAssets(JNIEnv* env, jobject, j
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_andreo_terraria_MainActivity_resetImgui(JNIEnv*, jobject) {
-    ImGuiWindow* window = ImGui::FindWindowByName("##MainMenu");
-    if (window) {
-        g_saved_scroll_y = window->Scroll.y;
-        g_need_restore_scroll = true;
-    }
-    
+    // Không gọi FindWindowByName ở đây để tránh crash
     if (ImGui::GetCurrentContext() != nullptr) {
         ImGui_ImplOpenGL3_Shutdown();
         ImGui::DestroyContext();
