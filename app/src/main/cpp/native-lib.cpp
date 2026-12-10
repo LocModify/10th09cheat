@@ -157,9 +157,6 @@ static void DrawBossIndicator(ImDrawList* dl, float sw, float sh, float bx, floa
 }
 
 // ==================== IL2CPP RUNTIME BRIDGE (ESP Enemies) ====================
-// Doc bo nho game qua il2cpp API cua libil2cpp.so — khong link truc tiep.
-// Instance field offsets lay cu: dump.cs (Il2CppDumper) cho ban 1.4.4 mobile.
-
 namespace il2 {
 static void* (*f_domain_get)();
 static void* (*f_domain_assemblies)(void*, size_t*);
@@ -175,9 +172,6 @@ static bool logged_fail = false;
 static void* game_image_cache = nullptr;
 
 static bool init() {
-    // KHONG cache fail: khi chay trong process game (patch APK), thu vien duoc
-    // load truoc khi Unity nap libil2cpp.so -> phai retry moi frame cho den khi
-    // game da load xong il2cpp.
     if (f_domain_get != nullptr) return true;
     void* h = dlopen("libil2cpp.so", RTLD_LAZY | RTLD_GLOBAL);
     if (!h) {
@@ -231,7 +225,6 @@ static void* g_set_bossbest = nullptr;
 static void* g_set_projnpc = nullptr;
 static bool  g_rt_ok = false;
 
-// ---- NPCID fallback theo dump.cs mobile (remap khac PC: EoW=13/14/15, Vortex tower=422...) ----
 static const int kBossIds[] = {
     4, 13, 14, 15, 35, 50, 68, 113, 114, 125, 126, 127, 128, 129, 130, 131,
     134, 135, 136, 222, 245, 246, 247, 248, 249, 262, 263, 264, 266, 268,
@@ -271,7 +264,7 @@ static bool EspInitRuntime() {
     if (g_main_view_field && !g_m_get_zoom) {
         void* svm = nullptr;
         il2::f_field_static_get(g_main_view_field, &svm);
-        if (svm) { // klass pointer nam o dau object
+        if (svm) {
             void* svm_class = *(void**)svm;
             g_m_get_zoom = il2::f_method_from_name(svm_class, "get_RenderZoom", 0);
             if (!g_m_get_zoom) g_m_get_zoom = il2::f_method_from_name(svm_class, "get_Zoom", 0);
@@ -287,7 +280,6 @@ static bool EspInitRuntime() {
     return g_rt_ok;
 }
 
-// Il2CppArray: obj(16) bounds(8) max_length(4) [pad4] vector(0x20)
 static bool GetStaticArray(void* field, void** outData, int* outLen) {
     if (!field || !il2::f_field_static_get) return false;
     void* arr = nullptr;
@@ -306,7 +298,6 @@ static bool GetSetBool(void* field, int id) {
     return ((const uint8_t*)data)[id] != 0;
 }
 
-// Il2CppString (UTF-16) -> UTF-8
 static bool ReadString(void* obj, int fieldOff, char* out, int cap) {
     if (!obj || !il2::f_string_len || !il2::f_string_chars) return false;
     void* s = *(void**)((char*)obj + fieldOff);
@@ -330,7 +321,6 @@ static bool ReadString(void* obj, int fieldOff, char* out, int cap) {
     return o > 0;
 }
 
-// ---- camera / player ----
 static V2 GetCam() {
     if (!g_m_get_screenpos) return {0, 0};
     return ((V2 (*)(void*))(*(void**)g_m_get_screenpos))(g_m_get_screenpos);
@@ -352,12 +342,11 @@ static bool GetPlayerPos(float* px, float* py) {
     if (my < 0 || my >= len) return false;
     void* p = ((void**)data)[my];
     if (!p) return false;
-    *px = *(float*)((char*)p + 0x14);  // Entity.position
+    *px = *(float*)((char*)p + 0x14);
     *py = *(float*)((char*)p + 0x18);
     return true;
 }
 
-// ==================== ESP SCANNER (enemies + boss) ====================
 static void ScanESP(float sw, float sh) {
     g_esp_targets.clear();
     if (!esp_enemies && !esp_boss) return;
@@ -377,16 +366,16 @@ static void ScanESP(float sw, float sh) {
         if (!npc) continue;
         const char* base = (const char*)npc;
 
-        if (*(const uint8_t*)(base + 0x49) == 0) continue;          // NPC.active
-        int life = *(const int*)(base + 0x1C0);                     // NPC.life
+        if (*(const uint8_t*)(base + 0x49) == 0) continue;
+        int life = *(const int*)(base + 0x1C0);
         if (life <= 0) continue;
-        if (*(const uint8_t*)(base + 0x268)) continue;              // NPC.friendly
-        if (*(const uint8_t*)(base + 0x23C)) continue;              // NPC.townNPC
+        if (*(const uint8_t*)(base + 0x268)) continue;
+        if (*(const uint8_t*)(base + 0x23C)) continue;
 
-        int type   = *(const int*)(base + 0x164);                   // NPC.type
-        int netID  = *(const int*)(base + 0x230);                   // NPC.netID
+        int type   = *(const int*)(base + 0x164);
+        int netID  = *(const int*)(base + 0x230);
         if (netID <= 0) netID = type;
-        bool bossFlag = *(const uint8_t*)(base + 0x214) != 0;       // NPC.boss
+        bool bossFlag = *(const uint8_t*)(base + 0x214) != 0;
 
         bool isBoss = bossFlag
             || GetSetBool(g_set_bossbest, netID)
@@ -400,10 +389,10 @@ static void ScanESP(float sw, float sh) {
         else if (esp_boss && isBoss) { /* boss */ }
         else continue;
 
-        float wx = *(const float*)(base + 0x14);                    // Entity.position
+        float wx = *(const float*)(base + 0x14);
         float wy = *(const float*)(base + 0x18);
-        int w  = *(const int*)(base + 0x3C);                        // Entity.width
-        int h  = *(const int*)(base + 0x40);                        // Entity.height
+        int w  = *(const int*)(base + 0x3C);
+        int h  = *(const int*)(base + 0x40);
         if (w <= 0 || h <= 0) continue;
 
         float bw = w * zoom.x, bh = h * zoom.y;
@@ -412,25 +401,25 @@ static void ScanESP(float sw, float sh) {
 
         bool offscreen = (cx + bw * 0.5f < 0.0f || cx - bw * 0.5f > sw ||
                           cy + bh * 0.5f < 0.0f || cy - bh * 0.5f > sh);
-        if (offscreen && !isBoss) continue;                          // boss giu cho indicator
+        if (offscreen && !isBoss) continue;
 
         EspTarget t;
         memset(&t, 0, sizeof(EspTarget));
         t.cx = cx; t.cy = cy; t.w = bw; t.h = bh;
         t.hp = (float)life;
-        t.maxhp = (float)(*(const int*)(base + 0x1C4));              // NPC.lifeMax
+        t.maxhp = (float)(*(const int*)(base + 0x1C4));
         if (t.maxhp <= 0) t.maxhp = (t.hp > 0) ? t.hp : 1.0f;
         float dcx = wx + w * 0.5f - px;
         float dcy = wy + h * 0.5f - py;
         t.dist_tiles = sqrtf(dcx * dcx + dcy * dcy) / 16.0f;
         t.is_boss = isBoss;
         t.color = isBoss ? IM_COL32(178, 70, 255, 255) : IM_COL32(255, 150, 40, 255);
-        if (!ReadString(npc, 0xE0, t.name, sizeof(t.name)))          // NPC.name
+        if (!ReadString(npc, 0xE0, t.name, sizeof(t.name)))
             snprintf(t.name, sizeof(t.name), "#%d", netID);
         g_esp_targets.push_back(t);
         if (g_esp_targets.size() >= 200) break;
     }
-    (void)g_m_get_screenw; (void)g_m_get_screenh;                    // sw/sh lay tu EGL surface
+    (void)g_m_get_screenw; (void)g_m_get_screenh;
 }
 
 static void RunESP() {
@@ -479,7 +468,6 @@ static void RunESP() {
         }
     }
 
-    // Ve Enemy Count o giua phia tren
     if (esp_enemy_count) {
         char count_str[64];
         snprintf(count_str, sizeof(count_str), "Enemies: %d", (int)g_esp_targets.size());
@@ -533,10 +521,6 @@ Java_com_andreo_terraria_MainActivity_loadIconFromAssets(JNIEnv* env, jobject, j
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_andreo_terraria_MainActivity_resetImgui(JNIEnv*, jobject) {
-    // Duoc goi khi GLSurfaceView tao surface/EGL context moi (onSurfaceCreated).
-    // Chi dung lai GL backend + icon texture vi texture/program cu da chet theo
-    // EGL context bi huy. GIU NGUYEN ImGui context -> scroll, vi tri menu,
-    // trang thai checkbox KHONG bi reset qua pause/resume.
     if (ImGui::GetCurrentContext() != nullptr && g_backend_ready) {
         ImGui_ImplOpenGL3_Shutdown();
     }
@@ -548,10 +532,6 @@ Java_com_andreo_terraria_MainActivity_resetImgui(JNIEnv*, jobject) {
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_andreo_terraria_MainActivity_pauseImgui(JNIEnv*, jobject) {
-    // Khong pha gi ca: khi pause, GLThread dung ve -> khong frame nao chay,
-    // hook eglSwapBuffers khong duoc goi. ImGui context + GL backend giu nguyen.
-    // Chi danh dau de khoi phuc scroll o frame dau tien sau resume,
-    // phong truong hop he thong huy EGL context khi app o background.
     g_need_restore_scroll = true;
 }
 
@@ -560,8 +540,6 @@ EGLBoolean (*orig_eglSwapBuffers)(EGLDisplay, EGLSurface) = nullptr;
 static void init_imgui() {
     if (imgui_ready) return;
 
-    // 1) ImGui context: chi tao khi chua co. Khi resume tu pause/onSurfaceCreated,
-    //    context cu van con song -> scroll, vi tri menu, trang thai giu nguyen.
     if (ImGui::GetCurrentContext() == nullptr) {
         IMGUI_CHECKVERSION();
         ImGui::CreateContext();
@@ -608,9 +586,6 @@ static void init_imgui() {
         colors[ImGuiCol_ButtonActive]          = ImVec4(0.09f, 0.14f, 0.27f, 1.00f);
     }
 
-    // 2) GL backend + icon texture: dung lai moi khi EGL context moi.
-    //    Cac GL object (shader/VBO/texture) nam trong EGL context, khi context
-    //    bi huy chung chet theo -> phai Init lai backend de build lai.
     if (g_backend_ready && ImGui::GetCurrentContext() != nullptr) {
         ImGui_ImplOpenGL3_Shutdown();
         g_backend_ready = false;
@@ -697,7 +672,6 @@ static void DrawSparks(const ImVec2& pos, const ImVec2& size, int count) {
     }
 }
 
-// Custom Combo Box chuan xac, can giua chu
 static bool CustomComboBox(const char* label, int* current_item, const char* const items[], int items_count, float width) {
     ImGuiWindow* window = ImGui::GetCurrentWindow();
     if (window->SkipItems) return false;
@@ -724,16 +698,13 @@ static bool CustomComboBox(const char* label, int* current_item, const char* con
     ImU32 arrow_bg_col = IM_COL32(59, 89, 140, 255);
     ImDrawList* dl = window->DrawList;
 
-    // Bo goc to hon (8.0f)
     dl->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), bg_col, 8.0f, ImDrawFlags_RoundCornersLeft);
     dl->AddRectFilled(ImVec2(pos.x + size.x - 30, pos.y), ImVec2(pos.x + size.x, pos.y + size.y), arrow_bg_col, 8.0f, ImDrawFlags_RoundCornersRight);
 
-    // Ve text hien tai, CAN GIUA
     ImVec2 txtSize = ImGui::CalcTextSize(items[*current_item]);
     float textX = pos.x + (size.x - 30 - txtSize.x) * 0.5f;
     ImGui::RenderText(ImVec2(textX, pos.y + style.FramePadding.y), items[*current_item]);
 
-    // Ve mui ten TO HON
     float arrow_x = pos.x + size.x - 15;
     float arrow_y = pos.y + size.y * 0.5f;
     dl->AddTriangleFilled(
@@ -758,7 +729,6 @@ static bool CustomComboBox(const char* label, int* current_item, const char* con
                 *current_item = i;
                 value_changed = true;
             }
-            // CAN GIUA CHU TRONG ITEM
             ImVec2 item_txt_size = ImGui::CalcTextSize(items[i]);
             ImVec2 item_txt_pos = ImVec2(item_pos.x + (width - item_txt_size.x) * 0.5f, item_pos.y + (30 - item_txt_size.y) * 0.5f);
             ImGui::GetWindowDrawList()->AddText(item_txt_pos, ImGui::GetColorU32(ImGuiCol_Text), items[i]);
@@ -799,8 +769,6 @@ static void DrawBall(float width, float height) {
         ImVec2 center(wp.x + base_size * 0.5f, wp.y + base_size * 0.5f);
         dl->AddCircle(center, base_size * 0.5f - 1.0f, IM_COL32(255, 255, 255, 255), 64, 1.5f);
     } else {
-        // Khong co icon asset (ban patch vao game — loadIconFromAssets duoc goi
-        // trong app test): ve bong mac dinh de khong bi vo hinh ma van bat cham.
         ImVec2 c(wp.x + base_size * 0.5f, wp.y + base_size * 0.5f);
         float r = base_size * 0.5f - 2.0f;
         dl->AddCircleFilled(c, r, IM_COL32(18, 26, 48, 235), 48);
@@ -824,7 +792,6 @@ static void DrawMenu() {
 
     const float HDR_H = 46.0f;
 
-    // --- Thanh keo tha MUOT MA (Invisible Button) ---
     ImGui::SetCursorPos(ImVec2(0, 0));
     ImGui::InvisibleButton("##title_drag", ImVec2(sz.x - 80, HDR_H));
 
@@ -836,7 +803,6 @@ static void DrawMenu() {
         ImGui::SetWindowPos(ImVec2(ImGui::GetIO().MousePos.x - drag_offset.x, ImGui::GetIO().MousePos.y - drag_offset.y));
     }
 
-    // --- Ve Header Gradient ---
     const int NSEG = 24; const float seg_h = HDR_H / (float)NSEG;
     for (int i = 0; i < NSEG; i++) {
         float f = (float)i / (float)(NSEG - 1);
@@ -895,11 +861,6 @@ static void DrawMenu() {
     ImGui::SetCursorPos(ImVec2(166, body_y));
     ImGui::BeginChild("RightContent", ImVec2(sz.x - 174.0f, body_h), true);
     {
-        // Scroll state: frame dau tien sau resume -> khoi phuc gia tri da luu
-        // truoc khi pause. Cac frame binh thuong -> luu scroll hien tai moi frame.
-        // (Ban cu ghi g_saved_scroll_y = GetScrollY() TRUOC khi check restore ->
-        //  ngay frame dau sau khi context moi duoc tao, g_saved_scroll_y bi ghi
-        //  de = 0 -> restore luon ve 0, voi band-aid cu vo dung.)
         if (g_need_restore_scroll) {
             ImGui::SetScrollY(g_saved_scroll_y);
             g_need_restore_scroll = false;
@@ -920,7 +881,6 @@ static void DrawMenu() {
             CustomCheckbox("HP Text", &esp_settings[4]); ImGui::SameLine(180); CustomCheckbox("Names", &esp_settings[5]);
             CustomCheckbox("Distance", &esp_settings[6]); ImGui::SameLine(180); CustomCheckbox("Boss Indicator", &esp_settings[7]);
 
-            // Line position inline
             ImGui::Dummy(ImVec2(0, 4));
             const char* line_pos_items[] = { "Top", "Center", "Bottom" };
             CustomComboBox("##LinePos", &esp_line_origin, line_pos_items, 3, 160.0f);
@@ -940,12 +900,10 @@ static void DrawMenu() {
             ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "Bosses");
             CustomCheckbox("Boss ESP", &esp_boss);
 
-            // ===== PHAN ITEMS MOI =====
             ImGui::Dummy(ImVec2(0, 8)); ImGui::Separator();
             ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "Items");
             for (int i = 0; i < item_count; i++) {
                 CustomCheckbox(item_names[i], &item_toggles[i]);
-
             }
 
         } else if (current_tab == 1) {
@@ -995,32 +953,48 @@ static void DrawMenu() {
     }
 }
 
+// ==================== HÀM HOOK EGL ĐÃ ĐƯỢC FIX CHỐNG CRASH ====================
 static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
     if (menu_disabled) return orig_eglSwapBuffers(dpy, surf);
     if (!orig_eglSwapBuffers) return EGL_FALSE;
 
-    if (!imgui_ready) {
-        init_imgui();
-    }
+    // CHỐNG CRASH 1: Kiểm tra EGL Context hợp lệ
+    if (eglGetCurrentContext() != EGL_NO_CONTEXT && surf != EGL_NO_SURFACE) {
+        if (!imgui_ready) {
+            init_imgui();
+        }
 
-    if (imgui_ready && surf != EGL_NO_SURFACE) {
-        EGLint width = 0, height = 0;
-        eglQuerySurface(dpy, surf, EGL_WIDTH,  &width); eglQuerySurface(dpy, surf, EGL_HEIGHT, &height);
-        if (width > 0 && height > 0) {
-            ImGuiIO& io = ImGui::GetIO();
-            io.DisplaySize = ImVec2((float)width, (float)height); io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
+        if (imgui_ready) {
+            EGLint width = 0, height = 0;
+            eglQuerySurface(dpy, surf, EGL_WIDTH,  &width); eglQuerySurface(dpy, surf, EGL_HEIGHT, &height);
+            if (width > 0 && height > 0) {
+                ImGuiIO& io = ImGui::GetIO();
+                io.DisplaySize = ImVec2((float)width, (float)height); io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
 
-            auto current_time = std::chrono::high_resolution_clock::now();
-            io.DeltaTime = std::chrono::duration<float>(current_time - last_frame_time).count(); last_frame_time = current_time;
-            if (io.DeltaTime <= 0.0f || io.DeltaTime > 0.1f) io.DeltaTime = 1.0f / 60.0f;
+                auto current_time = std::chrono::high_resolution_clock::now();
+                io.DeltaTime = std::chrono::duration<float>(current_time - last_frame_time).count(); last_frame_time = current_time;
+                if (io.DeltaTime <= 0.0f || io.DeltaTime > 0.1f) io.DeltaTime = 1.0f / 60.0f;
 
-            glViewport(0, 0, width, height);
-            ImGui_ImplOpenGL3_NewFrame(); ImGui::NewFrame();
+                // CHỐNG CRASH 2: Lưu trạng thái OpenGL của Game trước khi vẽ
+                GLint last_program; glGetIntegerv(GL_CURRENT_PROGRAM, &last_program);
+                GLint last_texture; glGetIntegerv(GL_TEXTURE_BINDING_2D, &last_texture);
+                GLint last_array_buffer; glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &last_array_buffer);
+                GLint last_viewport[4]; glGetIntegerv(GL_VIEWPORT, last_viewport);
 
-            RunESP();
-            if (menu_open) DrawMenu(); else DrawBall((float)width, (float)height);
+                glViewport(0, 0, width, height);
+                ImGui_ImplOpenGL3_NewFrame(); ImGui::NewFrame();
 
-            ImGui::Render(); ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+                RunESP();
+                if (menu_open) DrawMenu(); else DrawBall((float)width, (float)height);
+
+                ImGui::Render(); ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+
+                // CHỐNG CRASH 3: Khôi phục lại trạng thái OpenGL cho Game
+                glUseProgram(last_program);
+                glBindTexture(GL_TEXTURE_2D, last_texture);
+                glBindBuffer(GL_ARRAY_BUFFER, last_array_buffer);
+                glViewport(last_viewport[0], last_viewport[1], last_viewport[2], last_viewport[3]);
+            }
         }
     }
     return orig_eglSwapBuffers(dpy, surf);
@@ -1031,8 +1005,6 @@ static bool g_hook_thread_started = false;
 static void* hook_worker(void*) {
     int init_res = shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     if (init_res != 0) { LOGE("Loi khoi tao ShadowHook: %d", init_res); return nullptr; }
-    // Khi chay trong process game (patch APK game), onCreate cua ta co the chay
-    // TRUOC khi Unity nap libEGL.so -> thu lai toi da 30s cho den khi lib co mat.
     for (int i = 0; i < 300; i++) {
         if (shadowhook_hook_sym_name("libEGL.so", "eglSwapBuffers",
                 (void*)hook_eglSwapBuffers, (void**)&orig_eglSwapBuffers)) {
@@ -1063,8 +1035,5 @@ Java_com_andreo_terraria_MainActivity_nativeOnTouch(JNIEnv*, jobject, jint actio
     io.AddMousePosEvent(x, y);
     if (action == 0) io.AddMouseButtonEvent(0, true);
     else if (action == 1 || action == 3) io.AddMouseButtonEvent(0, false);
-    // Tra ve TRUE khi menu/bong bong dang giu cham -> dispatchTouchEvent cua
-    // game se "an" event (khong cho game nhan cam ung qua menu).
-    // Cham ngoai menu -> FALSE -> game van nhan cam ung binh thuong.
     return (io.WantCaptureMouse) ? JNI_TRUE : JNI_FALSE;
 }
