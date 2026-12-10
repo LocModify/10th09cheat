@@ -30,3 +30,11 @@ jobs:
       with:
         name: app-debug
         path: app/build/outputs/apk/debug/app-debug.apk
+
+    - name: Upload .so files
+      uses: actions/upload-artifact@v4
+      with:
+        name: native-libs
+        path: app/build/merged_native_libs/debug/merged/arm64-v8a
+
+
