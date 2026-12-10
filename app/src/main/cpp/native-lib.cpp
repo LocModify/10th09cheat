@@ -34,7 +34,7 @@ static bool menu_open = true;
 static bool show_exit_confirm = false;
 
 static bool imgui_ready = false;
-static bool g_backend_ready = false; // GL backend (shader/VBO/font texture) con song trong EGL context hien tai
+static bool g_backend_ready = false;
 static int current_tab = 0;
 static bool is_hooked = false;
 static auto last_frame_time = std::chrono::high_resolution_clock::now();
@@ -53,14 +53,10 @@ static const char* item_names[] = {
 };
 static const int item_count = sizeof(item_names) / sizeof(item_names[0]);
 
-// Mac dinh vi tri Top (0)
 static int esp_line_origin = 0;
-
-// Bien luu scroll de khoi phuc sau khi resume
 static float g_saved_scroll_y = 0.0f;
 static bool g_need_restore_scroll = false;
 
-// Danh sach NPC rut gon
 static const char* npc_names[] = {
     "Golfer", "Wizard", "Tortured Soul", "Skeleton Merchant",
     "Mechanic", "Tavernkeep", "Bound Goblin"
@@ -125,38 +121,31 @@ static void EspDrawHPBar(ImDrawList* dl, float x, float y, float h, float hp, fl
     if (fh > 1.0f) dl->AddRectFilled(ImVec2(x + 1, y + h - fh), ImVec2(x + bw - 1, y + h - 1), fill);
 }
 
-// ==================== BOSS INDICATOR ====================
 static void DrawBossIndicator(ImDrawList* dl, float sw, float sh, float bx, float by, ImU32 color) {
     float margin = 40.0f;
     bool on_screen = (bx > margin && bx < sw - margin && by > margin && by < sh - margin);
 
     if (on_screen) {
         float arrowY = by - 55.0f;
-        ImVec2 p1(bx, arrowY + 12.0f);
-        ImVec2 p2(bx - 10.0f, arrowY);
-        ImVec2 p3(bx + 10.0f, arrowY);
+        ImVec2 p1(bx, arrowY + 12.0f); ImVec2 p2(bx - 10.0f, arrowY); ImVec2 p3(bx + 10.0f, arrowY);
         dl->AddTriangleFilled(p1, p2, p3, color);
     } else {
         ImVec2 center(sw * 0.5f, sh * 0.5f);
         float dx = bx - center.x; float dy = by - center.y;
         float angle = atan2f(dy, dx);
-
         float t_x = 999999.0f; float t_y = 999999.0f;
         if (dx > 0.1f) t_x = (sw - margin - center.x) / dx; else if (dx < -0.1f) t_x = (margin - center.x) / dx;
         if (dy > 0.1f) t_y = (sh - margin - center.y) / dy; else if (dy < -0.1f) t_y = (margin - center.y) / dy;
-
         float t = fminf(t_x, t_y);
         ImVec2 arrowPos(center.x + dx * t, center.y + dy * t);
         float size = 16.0f;
         ImVec2 p1(arrowPos.x + cosf(angle) * size, arrowPos.y + sinf(angle) * size);
         ImVec2 p2(arrowPos.x + cosf(angle + 2.5f) * size, arrowPos.y + sinf(angle + 2.5f) * size);
         ImVec2 p3(arrowPos.x + cosf(angle - 2.5f) * size, arrowPos.y + sinf(angle - 2.5f) * size);
-
         dl->AddTriangleFilled(p1, p2, p3, color);
     }
 }
 
-// ==================== IL2CPP RUNTIME BRIDGE (ESP Enemies) ====================
 namespace il2 {
 static void* (*f_domain_get)();
 static void* (*f_domain_assemblies)(void*, size_t*);
@@ -225,32 +214,16 @@ static void* g_set_bossbest = nullptr;
 static void* g_set_projnpc = nullptr;
 static bool  g_rt_ok = false;
 
-static const int kBossIds[] = {
-    4, 13, 14, 15, 35, 50, 68, 113, 114, 125, 126, 127, 128, 129, 130, 131,
-    134, 135, 136, 222, 245, 246, 247, 248, 249, 262, 263, 264, 266, 268,
-    325, 327, 328, 344, 345, 346, 370, 392, 393, 394, 395, 396, 397, 398,
-    400, 401, 422, 439, 440, 454, 455, 456, 457, 458, 459, 473, 474, 475,
-    476, 491, 493, 507, 517, 618, 636, 657, 668
-};
-static const int kCritterIds[] = {
-    46, 47, 55, 57, 74, 148, 149, 168, 220, 230, 252, 258, 297, 298, 300,
-    303, 337, 355, 356, 357, 358, 359, 360, 361, 442, 443, 445, 447, 592, 593, 669
-};
+static const int kBossIds[] = { 4, 13, 14, 15, 35, 50, 68, 113, 114, 125, 126, 127, 128, 129, 130, 131, 134, 135, 136, 222, 245, 246, 247, 248, 249, 262, 263, 264, 266, 268, 325, 327, 328, 344, 345, 346, 370, 392, 393, 394, 395, 396, 397, 398, 400, 401, 422, 439, 440, 454, 455, 456, 457, 458, 459, 473, 474, 475, 476, 491, 493, 507, 517, 618, 636, 657, 668 };
+static const int kCritterIds[] = { 46, 47, 55, 57, 74, 148, 149, 168, 220, 230, 252, 258, 297, 298, 300, 303, 337, 355, 356, 357, 358, 359, 360, 361, 442, 443, 445, 447, 592, 593, 669 };
 
-static bool InIdList(const int* list, int count, int id) {
-    for (int i = 0; i < count; i++) if (list[i] == id) return true;
-    return false;
-}
-
-static void* Field(void* klass, const char* name) {
-    return (klass && il2::f_field_from_name) ? il2::f_field_from_name(klass, name) : nullptr;
-}
+static bool InIdList(const int* list, int count, int id) { for (int i = 0; i < count; i++) if (list[i] == id) return true; return false; }
+static void* Field(void* klass, const char* name) { return (klass && il2::f_field_from_name) ? il2::f_field_from_name(klass, name) : nullptr; }
 
 static bool EspInitRuntime() {
     if (g_rt_ok) return true;
     if (!il2::init()) return false;
-    void* img = il2::game_image();
-    if (!img) return false;
+    void* img = il2::game_image(); if (!img) return false;
     if (!g_main_class) g_main_class = il2::f_class_from_name(img, "Terraria", "Main");
     if (!g_main_class) return false;
     if (!g_sets_class) g_sets_class = il2::f_class_from_name(img, "Terraria", "NPCID/Sets");
@@ -262,13 +235,8 @@ static bool EspInitRuntime() {
     if (!g_m_get_screenh)    g_m_get_screenh    = il2::f_method_from_name(g_main_class, "get_screenHeight", 0);
     if (!g_m_get_myplayer)   g_m_get_myplayer   = il2::f_method_from_name(g_main_class, "get_myPlayer", 0);
     if (g_main_view_field && !g_m_get_zoom) {
-        void* svm = nullptr;
-        il2::f_field_static_get(g_main_view_field, &svm);
-        if (svm) {
-            void* svm_class = *(void**)svm;
-            g_m_get_zoom = il2::f_method_from_name(svm_class, "get_RenderZoom", 0);
-            if (!g_m_get_zoom) g_m_get_zoom = il2::f_method_from_name(svm_class, "get_Zoom", 0);
-        }
+        void* svm = nullptr; il2::f_field_static_get(g_main_view_field, &svm);
+        if (svm) { void* svm_class = *(void**)svm; g_m_get_zoom = il2::f_method_from_name(svm_class, "get_RenderZoom", 0); if (!g_m_get_zoom) g_m_get_zoom = il2::f_method_from_name(svm_class, "get_Zoom", 0); }
     }
     if (g_sets_class) {
         if (!g_set_critter)  g_set_critter  = Field(g_sets_class, "CountsAsCritter");
@@ -276,20 +244,14 @@ static bool EspInitRuntime() {
         if (!g_set_projnpc)  g_set_projnpc  = Field(g_sets_class, "ProjectileNPC");
     }
     g_rt_ok = g_main_npc_field && g_m_get_screenpos;
-    if (!g_rt_ok) LOGI("ESP: chua resolve duoc Main.npc / get_screenPosition");
     return g_rt_ok;
 }
 
 static bool GetStaticArray(void* field, void** outData, int* outLen) {
     if (!field || !il2::f_field_static_get) return false;
-    void* arr = nullptr;
-    il2::f_field_static_get(field, &arr);
-    if (!arr) return false;
-    int len = *(int*)((char*)arr + 0x18);
-    if (len <= 0) return false;
-    *outLen = len;
-    *outData = (void*)((char*)arr + 0x20);
-    return true;
+    void* arr = nullptr; il2::f_field_static_get(field, &arr); if (!arr) return false;
+    int len = *(int*)((char*)arr + 0x18); if (len <= 0) return false;
+    *outLen = len; *outData = (void*)((char*)arr + 0x20); return true;
 }
 
 static bool GetSetBool(void* field, int id) {
@@ -300,39 +262,24 @@ static bool GetSetBool(void* field, int id) {
 
 static bool ReadString(void* obj, int fieldOff, char* out, int cap) {
     if (!obj || !il2::f_string_len || !il2::f_string_chars) return false;
-    void* s = *(void**)((char*)obj + fieldOff);
-    if (!s) return false;
-    int n = il2::f_string_len(s);
-    const char16_t* chars = il2::f_string_chars(s);
-    if (n <= 0 || !chars) return false;
-    int o = 0;
+    void* s = *(void**)((char*)obj + fieldOff); if (!s) return false;
+    int n = il2::f_string_len(s); const char16_t* chars = il2::f_string_chars(s);
+    if (n <= 0 || !chars) return false; int o = 0;
     for (int i = 0; i < n && o < cap - 4; i++) {
         char16_t c = chars[i];
         if (c < 0x80) { if (c < 0x20 && c != ' ') continue; out[o++] = (char)c; }
-        else if (c < 0x800) {
-            out[o++] = (char)(0xC0 | (c >> 6)); out[o++] = (char)(0x80 | (c & 0x3F));
-        } else {
-            out[o++] = (char)(0xE0 | (c >> 12));
-            out[o++] = (char)(0x80 | ((c >> 6) & 0x3F));
-            out[o++] = (char)(0x80 | (c & 0x3F));
-        }
+        else if (c < 0x800) { out[o++] = (char)(0xC0 | (c >> 6)); out[o++] = (char)(0x80 | (c & 0x3F)); }
+        else { out[o++] = (char)(0xE0 | (c >> 12)); out[o++] = (char)(0x80 | ((c >> 6) & 0x3F)); out[o++] = (char)(0x80 | (c & 0x3F)); }
     }
-    out[o] = 0;
-    return o > 0;
+    out[o] = 0; return o > 0;
 }
 
-static V2 GetCam() {
-    if (!g_m_get_screenpos) return {0, 0};
-    return ((V2 (*)(void*))(*(void**)g_m_get_screenpos))(g_m_get_screenpos);
-}
+static V2 GetCam() { if (!g_m_get_screenpos) return {0, 0}; return ((V2 (*)(void*))(*(void**)g_m_get_screenpos))(g_m_get_screenpos); }
 static V2 GetZoom() {
     if (!g_main_view_field || !g_m_get_zoom) return {1.0f, 1.0f};
-    void* svm = nullptr;
-    il2::f_field_static_get(g_main_view_field, &svm);
-    if (!svm) return {1.0f, 1.0f};
+    void* svm = nullptr; il2::f_field_static_get(g_main_view_field, &svm); if (!svm) return {1.0f, 1.0f};
     V2 z = ((V2 (*)(void*, void*))(*(void**)g_m_get_zoom))(svm, g_m_get_zoom);
-    if (z.x <= 0.01f || z.y <= 0.01f) return {1.0f, 1.0f};
-    return z;
+    if (z.x <= 0.01f || z.y <= 0.01f) return {1.0f, 1.0f}; return z;
 }
 static bool GetPlayerPos(float* px, float* py) {
     void* data = nullptr; int len = 0;
@@ -340,268 +287,126 @@ static bool GetPlayerPos(float* px, float* py) {
     if (!GetStaticArray(g_main_player_field, &data, &len)) return false;
     int my = ((int (*)(void*))(*(void**)g_m_get_myplayer))(g_m_get_myplayer);
     if (my < 0 || my >= len) return false;
-    void* p = ((void**)data)[my];
-    if (!p) return false;
-    *px = *(float*)((char*)p + 0x14);
-    *py = *(float*)((char*)p + 0x18);
-    return true;
+    void* p = ((void**)data)[my]; if (!p) return false;
+    *px = *(float*)((char*)p + 0x14); *py = *(float*)((char*)p + 0x18); return true;
 }
 
 static void ScanESP(float sw, float sh) {
     g_esp_targets.clear();
     if (!esp_enemies && !esp_boss) return;
     if (!EspInitRuntime()) return;
-
     void* npcData = nullptr; int npcLen = 0;
     if (!GetStaticArray(g_main_npc_field, &npcData, &npcLen)) return;
-
-    V2 cam = GetCam();
-    V2 zoom = GetZoom();
-
-    float px = 0.0f, py = 0.0f;
-    GetPlayerPos(&px, &py);
+    V2 cam = GetCam(); V2 zoom = GetZoom();
+    float px = 0.0f, py = 0.0f; GetPlayerPos(&px, &py);
 
     for (int i = 0; i < npcLen; i++) {
-        void* npc = ((void**)npcData)[i];
-        if (!npc) continue;
+        void* npc = ((void**)npcData)[i]; if (!npc) continue;
         const char* base = (const char*)npc;
-
         if (*(const uint8_t*)(base + 0x49) == 0) continue;
-        int life = *(const int*)(base + 0x1C0);
-        if (life <= 0) continue;
+        int life = *(const int*)(base + 0x1C0); if (life <= 0) continue;
         if (*(const uint8_t*)(base + 0x268)) continue;
         if (*(const uint8_t*)(base + 0x23C)) continue;
 
-        int type   = *(const int*)(base + 0x164);
-        int netID  = *(const int*)(base + 0x230);
-        if (netID <= 0) netID = type;
+        int type = *(const int*)(base + 0x164); int netID = *(const int*)(base + 0x230); if (netID <= 0) netID = type;
         bool bossFlag = *(const uint8_t*)(base + 0x214) != 0;
-
-        bool isBoss = bossFlag
-            || GetSetBool(g_set_bossbest, netID)
-            || InIdList(kBossIds, sizeof(kBossIds) / sizeof(int), netID);
-        bool isCritter = GetSetBool(g_set_critter, netID)
-            || InIdList(kCritterIds, sizeof(kCritterIds) / sizeof(int), netID);
+        bool isBoss = bossFlag || GetSetBool(g_set_bossbest, netID) || InIdList(kBossIds, sizeof(kBossIds) / sizeof(int), netID);
+        bool isCritter = GetSetBool(g_set_critter, netID) || InIdList(kCritterIds, sizeof(kCritterIds) / sizeof(int), netID);
         bool isProjNpc = GetSetBool(g_set_projnpc, netID);
         if (isCritter || isProjNpc) continue;
 
-        if (esp_enemies && !isBoss) { /* enemy */ }
-        else if (esp_boss && isBoss) { /* boss */ }
-        else continue;
+        if (esp_enemies && !isBoss) {} else if (esp_boss && isBoss) {} else continue;
 
-        float wx = *(const float*)(base + 0x14);
-        float wy = *(const float*)(base + 0x18);
-        int w  = *(const int*)(base + 0x3C);
-        int h  = *(const int*)(base + 0x40);
+        float wx = *(const float*)(base + 0x14); float wy = *(const float*)(base + 0x18);
+        int w = *(const int*)(base + 0x3C); int h = *(const int*)(base + 0x40);
         if (w <= 0 || h <= 0) continue;
 
         float bw = w * zoom.x, bh = h * zoom.y;
-        float cx = (wx - cam.x) * zoom.x + bw * 0.5f;
-        float cy = (wy - cam.y) * zoom.y + bh * 0.5f;
-
-        bool offscreen = (cx + bw * 0.5f < 0.0f || cx - bw * 0.5f > sw ||
-                          cy + bh * 0.5f < 0.0f || cy - bh * 0.5f > sh);
+        float cx = (wx - cam.x) * zoom.x + bw * 0.5f; float cy = (wy - cam.y) * zoom.y + bh * 0.5f;
+        bool offscreen = (cx + bw * 0.5f < 0.0f || cx - bw * 0.5f > sw || cy + bh * 0.5f < 0.0f || cy - bh * 0.5f > sh);
         if (offscreen && !isBoss) continue;
 
-        EspTarget t;
-        memset(&t, 0, sizeof(EspTarget));
+        EspTarget t; memset(&t, 0, sizeof(EspTarget));
         t.cx = cx; t.cy = cy; t.w = bw; t.h = bh;
-        t.hp = (float)life;
-        t.maxhp = (float)(*(const int*)(base + 0x1C4));
+        t.hp = (float)life; t.maxhp = (float)(*(const int*)(base + 0x1C4));
         if (t.maxhp <= 0) t.maxhp = (t.hp > 0) ? t.hp : 1.0f;
-        float dcx = wx + w * 0.5f - px;
-        float dcy = wy + h * 0.5f - py;
+        float dcx = wx + w * 0.5f - px; float dcy = wy + h * 0.5f - py;
         t.dist_tiles = sqrtf(dcx * dcx + dcy * dcy) / 16.0f;
-        t.is_boss = isBoss;
-        t.color = isBoss ? IM_COL32(178, 70, 255, 255) : IM_COL32(255, 150, 40, 255);
-        if (!ReadString(npc, 0xE0, t.name, sizeof(t.name)))
-            snprintf(t.name, sizeof(t.name), "#%d", netID);
+        t.is_boss = isBoss; t.color = isBoss ? IM_COL32(178, 70, 255, 255) : IM_COL32(255, 150, 40, 255);
+        if (!ReadString(npc, 0xE0, t.name, sizeof(t.name))) snprintf(t.name, sizeof(t.name), "#%d", netID);
         g_esp_targets.push_back(t);
         if (g_esp_targets.size() >= 200) break;
     }
-    (void)g_m_get_screenw; (void)g_m_get_screenh;
 }
 
 static void RunESP() {
     if (!esp_enabled) return;
-
-    ImVec2 disp = ImGui::GetIO().DisplaySize;
-    float sw = disp.x, sh = disp.y;
+    ImVec2 disp = ImGui::GetIO().DisplaySize; float sw = disp.x, sh = disp.y;
     if (sw <= 1.0f || sh <= 1.0f) return;
-
-    ImDrawList* dl = ImGui::GetBackgroundDrawList();
-    if (!dl) return;
-
-    ImFont* font = ImGui::GetFont();
-    if (!font) return;
+    ImDrawList* dl = ImGui::GetBackgroundDrawList(); if (!dl) return;
+    ImFont* font = ImGui::GetFont(); if (!font) return;
 
     ScanESP(sw, sh);
-
     ImVec2 origin(sw * 0.5f, sh);
     if (esp_line_origin == 0) origin = ImVec2(sw * 0.5f, 0.0f);
     else if (esp_line_origin == 1) origin = ImVec2(sw * 0.5f, sh * 0.5f);
 
     for (size_t i = 0; i < g_esp_targets.size(); i++) {
         EspTarget& e = g_esp_targets[i];
-        float bx = e.cx - e.w * 0.5f;
-        float by = e.cy - e.h * 0.5f;
-
+        float bx = e.cx - e.w * 0.5f; float by = e.cy - e.h * 0.5f;
         if (esp_settings[0]) dl->AddLine(origin, ImVec2(e.cx, e.cy), IM_COL32(120, 160, 255, 140), 1.4f);
         if (esp_settings[1]) EspDrawCornerBox(dl, bx, by, e.w, e.h, e.color);
         if (esp_settings[3]) EspDrawHPBar(dl, bx + e.w + 3.0f, by, e.h, e.hp, e.maxhp);
-
         float below_y = by + e.h + 3.0f;
-
         if (esp_settings[5]) EspText(dl, font, 20.0f, by - 24.0f, e.cx, IM_COL32(235, 240, 255, 255), e.name);
-        if (esp_settings[4]) {
-            char hbuf[32]; snprintf(hbuf, sizeof(hbuf), "%d/%d", (int)e.hp, (int)e.maxhp);
-            EspText(dl, font, 18.0f, below_y, e.cx, IM_COL32(255, 255, 255, 235), hbuf);
-            below_y += 21.0f;
-        }
-        if (esp_settings[6]) {
-            char dbuf[32]; snprintf(dbuf, sizeof(dbuf), "%.0fm", e.dist_tiles);
-            EspText(dl, font, 18.0f, below_y, e.cx, IM_COL32(150, 200, 255, 235), dbuf);
-        }
-
-        if (esp_settings[7] && e.is_boss) {
-            DrawBossIndicator(dl, sw, sh, e.cx, e.cy, IM_COL32(255, 50, 50, 255));
-        }
+        if (esp_settings[4]) { char hbuf[32]; snprintf(hbuf, sizeof(hbuf), "%d/%d", (int)e.hp, (int)e.maxhp); EspText(dl, font, 18.0f, below_y, e.cx, IM_COL32(255, 255, 255, 235), hbuf); below_y += 21.0f; }
+        if (esp_settings[6]) { char dbuf[32]; snprintf(dbuf, sizeof(dbuf), "%.0fm", e.dist_tiles); EspText(dl, font, 18.0f, below_y, e.cx, IM_COL32(150, 200, 255, 235), dbuf); }
+        if (esp_settings[7] && e.is_boss) DrawBossIndicator(dl, sw, sh, e.cx, e.cy, IM_COL32(255, 50, 50, 255));
     }
-
     if (esp_enemy_count) {
-        char count_str[64];
-        snprintf(count_str, sizeof(count_str), "Enemies: %d", (int)g_esp_targets.size());
-        float ts = 24.0f;
-        ImVec2 t_size = font->CalcTextSizeA(ts, 100000.0f, 0.0f, count_str);
+        char count_str[64]; snprintf(count_str, sizeof(count_str), "Enemies: %d", (int)g_esp_targets.size());
+        float ts = 24.0f; ImVec2 t_size = font->CalcTextSizeA(ts, 100000.0f, 0.0f, count_str);
         ImVec2 t_pos(sw * 0.5f - t_size.x * 0.5f, 50.0f);
-
         dl->AddText(font, ts, ImVec2(t_pos.x + 1, t_pos.y + 1), IM_COL32(0, 0, 0, 255), count_str);
         dl->AddText(font, ts, t_pos, IM_COL32(255, 50, 50, 255), count_str);
     }
-
     g_esp_targets.clear();
-}
-
-void native_crash_handler(int sig) {
-    int fd = open(g_crash_path, O_WRONLY | O_CREAT | O_APPEND, 0666);
-    if (fd != -1) {
-        const char* msg = "\n=== NATIVE CRASH ===\nSignal: "; write(fd, msg, strlen(msg));
-        char sig_str[16]; sprintf(sig_str, "%d\n", sig); write(fd, sig_str, strlen(sig_str)); close(fd);
-    }
-    signal(sig, SIG_DFL); raise(sig);
-}
-
-extern "C" JNIEXPORT void JNICALL
-Java_com_andreo_terraria_MainActivity_initNativeCrashHandler(JNIEnv* env, jobject, jstring path) {
-    const char* c_path = env->GetStringUTFChars(path, 0);
-    strncpy(g_crash_path, c_path, sizeof(g_crash_path) - 1);
-    env->ReleaseStringUTFChars(path, c_path);
-    signal(SIGSEGV, native_crash_handler); signal(SIGABRT, native_crash_handler); signal(SIGFPE, native_crash_handler);
-}
-
-extern "C" JNIEXPORT void JNICALL
-Java_com_andreo_terraria_MainActivity_loadFontFromAssets(JNIEnv* env, jobject, jbyteArray fontData) {
-    jsize length = env->GetArrayLength(fontData);
-    jbyte* bytes = env->GetByteArrayElements(fontData, nullptr);
-    g_font_data.assign((unsigned char*)bytes, (unsigned char*)bytes + length);
-    env->ReleaseByteArrayElements(fontData, bytes, JNI_ABORT);
-}
-
-extern "C" JNIEXPORT void JNICALL
-Java_com_andreo_terraria_MainActivity_loadIconFromAssets(JNIEnv* env, jobject, jint w, jint h, jintArray pixels) {
-    g_icon_w = w; g_icon_h = h;
-    jsize len = env->GetArrayLength(pixels); jint* arr = env->GetIntArrayElements(pixels, nullptr);
-    g_icon_pixels.resize(len);
-    for (int i = 0; i < len; i++) {
-        int c = arr[i];
-        g_icon_pixels[i] = ((c >> 16) & 0xFF) | (((c >> 8) & 0xFF) << 8) | ((c & 0xFF) << 16) | (((c >> 24) & 0xFF) << 24);
-    }
-    env->ReleaseIntArrayElements(pixels, arr, JNI_ABORT);
-}
-
-extern "C" JNIEXPORT void JNICALL
-Java_com_andreo_terraria_MainActivity_resetImgui(JNIEnv*, jobject) {
-    if (ImGui::GetCurrentContext() != nullptr && g_backend_ready) {
-        ImGui_ImplOpenGL3_Shutdown();
-    }
-    g_backend_ready = false;
-    g_icon_texture = 0;
-    imgui_ready = false;
-    g_need_restore_scroll = true;
-}
-
-extern "C" JNIEXPORT void JNICALL
-Java_com_andreo_terraria_MainActivity_pauseImgui(JNIEnv*, jobject) {
-    g_need_restore_scroll = true;
 }
 
 EGLBoolean (*orig_eglSwapBuffers)(EGLDisplay, EGLSurface) = nullptr;
 
 static void init_imgui() {
     if (imgui_ready) return;
-
     if (ImGui::GetCurrentContext() == nullptr) {
-        IMGUI_CHECKVERSION();
-        ImGui::CreateContext();
-        ImGuiIO& io = ImGui::GetIO();
-        io.IniFilename = nullptr;
-
-        ImFontConfig font_config;
-        font_config.OversampleH = 3; font_config.OversampleV = 3; font_config.PixelSnapH = true; font_config.FontDataOwnedByAtlas = false;
-
-        if (!g_font_data.empty()) {
-            ImFont* f = io.Fonts->AddFontFromMemoryTTF(g_font_data.data(), g_font_data.size(), 32.0f, &font_config);
-            if (!f) io.Fonts->AddFontDefault();
-            io.FontGlobalScale = 1.0f;
-        } else {
-            io.Fonts->AddFontDefault(); io.FontGlobalScale = 1.3f;
-        }
+        IMGUI_CHECKVERSION(); ImGui::CreateContext(); ImGuiIO& io = ImGui::GetIO(); io.IniFilename = nullptr;
+        ImFontConfig font_config; font_config.OversampleH = 3; font_config.OversampleV = 3; font_config.PixelSnapH = true; font_config.FontDataOwnedByAtlas = false;
+        if (!g_font_data.empty()) { ImFont* f = io.Fonts->AddFontFromMemoryTTF(g_font_data.data(), g_font_data.size(), 32.0f, &font_config); if (!f) io.Fonts->AddFontDefault(); io.FontGlobalScale = 1.0f; }
+        else { io.Fonts->AddFontDefault(); io.FontGlobalScale = 1.3f; }
 
         ImGuiStyle& style = ImGui::GetStyle();
-        style.WindowRounding = 8.0f; style.ChildRounding = 6.0f; style.FrameRounding = 8.0f;
-        style.ScrollbarRounding = 8.0f; style.GrabRounding = 8.0f;
-        style.PopupRounding = 8.0f;
-        style.AntiAliasedLines = true; style.AntiAliasedFill = true;
-        style.WindowBorderSize = 1.0f; style.FrameBorderSize = 1.0f; style.PopupBorderSize = 1.0f;
+        style.WindowRounding = 8.0f; style.ChildRounding = 6.0f; style.FrameRounding = 8.0f; style.ScrollbarRounding = 8.0f; style.GrabRounding = 8.0f; style.PopupRounding = 8.0f;
+        style.AntiAliasedLines = true; style.AntiAliasedFill = true; style.WindowBorderSize = 1.0f; style.FrameBorderSize = 1.0f; style.PopupBorderSize = 1.0f;
         style.WindowPadding = ImVec2(0, 0); style.FramePadding = ImVec2(10, 7); style.ItemSpacing = ImVec2(8, 8);
-
         ImVec4* colors = style.Colors;
-        colors[ImGuiCol_WindowBg]              = ImVec4(0.025f, 0.032f, 0.055f, 0.98f);
-        colors[ImGuiCol_ChildBg]               = ImVec4(0.035f, 0.045f, 0.075f, 1.00f);
-        colors[ImGuiCol_PopupBg]               = ImVec4(0.04f, 0.05f, 0.08f, 1.00f);
-        colors[ImGuiCol_Text]                  = ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
-        colors[ImGuiCol_Border]                = ImVec4(0.15f, 0.20f, 0.35f, 1.00f);
-        colors[ImGuiCol_FrameBg]               = ImVec4(0.07f, 0.09f, 0.15f, 1.00f);
-        colors[ImGuiCol_FrameBgHovered]        = ImVec4(0.11f, 0.14f, 0.24f, 1.00f);
-        colors[ImGuiCol_FrameBgActive]        = ImVec4(0.29f, 0.46f, 0.88f, 1.00f);
-        colors[ImGuiCol_CheckMark]             = ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
-        colors[ImGuiCol_Header]                = ImVec4(0.29f, 0.46f, 0.88f, 1.00f);
-        colors[ImGuiCol_HeaderHovered]        = ImVec4(0.34f, 0.52f, 0.94f, 1.00f);
-        colors[ImGuiCol_Separator]             = ImVec4(0.10f, 0.13f, 0.22f, 1.00f);
-        colors[ImGuiCol_ScrollbarBg]           = ImVec4(0.02f, 0.02f, 0.02f, 0.00f);
-        colors[ImGuiCol_ScrollbarGrab]         = ImVec4(0.18f, 0.22f, 0.34f, 1.00f);
-        colors[ImGuiCol_ScrollbarGrabHovered]  = ImVec4(0.26f, 0.32f, 0.46f, 1.00f);
-        colors[ImGuiCol_Button]                = ImVec4(0.11f, 0.17f, 0.34f, 1.00f);
-        colors[ImGuiCol_ButtonHovered]         = ImVec4(0.29f, 0.46f, 0.88f, 1.00f);
-        colors[ImGuiCol_ButtonActive]          = ImVec4(0.09f, 0.14f, 0.27f, 1.00f);
+        colors[ImGuiCol_WindowBg] = ImVec4(0.025f, 0.032f, 0.055f, 0.98f); colors[ImGuiCol_ChildBg] = ImVec4(0.035f, 0.045f, 0.075f, 1.00f);
+        colors[ImGuiCol_PopupBg] = ImVec4(0.04f, 0.05f, 0.08f, 1.00f); colors[ImGuiCol_Text] = ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
+        colors[ImGuiCol_Border] = ImVec4(0.15f, 0.20f, 0.35f, 1.00f); colors[ImGuiCol_FrameBg] = ImVec4(0.07f, 0.09f, 0.15f, 1.00f);
+        colors[ImGuiCol_FrameBgHovered] = ImVec4(0.11f, 0.14f, 0.24f, 1.00f); colors[ImGuiCol_FrameBgActive] = ImVec4(0.29f, 0.46f, 0.88f, 1.00f);
+        colors[ImGuiCol_CheckMark] = ImVec4(1.00f, 1.00f, 1.00f, 1.00f); colors[ImGuiCol_Header] = ImVec4(0.29f, 0.46f, 0.88f, 1.00f);
+        colors[ImGuiCol_HeaderHovered] = ImVec4(0.34f, 0.52f, 0.94f, 1.00f); colors[ImGuiCol_Separator] = ImVec4(0.10f, 0.13f, 0.22f, 1.00f);
+        colors[ImGuiCol_ScrollbarBg] = ImVec4(0.02f, 0.02f, 0.02f, 0.00f); colors[ImGuiCol_ScrollbarGrab] = ImVec4(0.18f, 0.22f, 0.34f, 1.00f);
+        colors[ImGuiCol_ScrollbarGrabHovered] = ImVec4(0.26f, 0.32f, 0.46f, 1.00f); colors[ImGuiCol_Button] = ImVec4(0.11f, 0.17f, 0.34f, 1.00f);
+        colors[ImGuiCol_ButtonHovered] = ImVec4(0.29f, 0.46f, 0.88f, 1.00f); colors[ImGuiCol_ButtonActive] = ImVec4(0.09f, 0.14f, 0.27f, 1.00f);
     }
-
-    if (g_backend_ready && ImGui::GetCurrentContext() != nullptr) {
-        ImGui_ImplOpenGL3_Shutdown();
-        g_backend_ready = false;
-    }
+    if (g_backend_ready && ImGui::GetCurrentContext() != nullptr) { ImGui_ImplOpenGL3_Shutdown(); g_backend_ready = false; }
     g_icon_texture = 0;
     if (!g_icon_pixels.empty()) {
         glGenTextures(1, &g_icon_texture); glBindTexture(GL_TEXTURE_2D, g_icon_texture);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, g_icon_w, g_icon_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, g_icon_pixels.data());
         glGenerateMipmap(GL_TEXTURE_2D); glBindTexture(GL_TEXTURE_2D, 0);
     }
-
-    ImGui_ImplOpenGL3_Init("#version 300 es");
-    g_backend_ready = true;
-    imgui_ready = true;
+    ImGui_ImplOpenGL3_Init("#version 300 es"); g_backend_ready = true; imgui_ready = true;
 }
 
 static bool CustomCheckbox(const char* label, bool* v) {
@@ -658,7 +463,6 @@ static void DrawSparks(const ImVec2& pos, const ImVec2& size, int count) {
     float t = (float)ImGui::GetTime();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     if (!dl) return;
-
     for (int i = 0; i < count; i++) {
         Spark& s = g_sparks[i];
         float y = s.y - t * s.speed;
@@ -675,82 +479,52 @@ static void DrawSparks(const ImVec2& pos, const ImVec2& size, int count) {
 static bool CustomComboBox(const char* label, int* current_item, const char* const items[], int items_count, float width) {
     ImGuiWindow* window = ImGui::GetCurrentWindow();
     if (window->SkipItems) return false;
-
-    ImGuiContext& g = *GImGui;
-    const ImGuiStyle& style = g.Style;
-    const ImGuiID id = window->GetID(label);
-
+    ImGuiContext& g = *GImGui; const ImGuiStyle& style = g.Style; const ImGuiID id = window->GetID(label);
     const float square_sz = ImGui::GetFrameHeight();
-    const ImVec2 pos = window->DC.CursorPos;
-    const ImVec2 size(width, square_sz);
-
+    const ImVec2 pos = window->DC.CursorPos; const ImVec2 size(width, square_sz);
     ImGui::ItemSize(ImRect(pos, ImVec2(pos.x + size.x, pos.y + size.y)), style.FramePadding.y);
     if (!ImGui::ItemAdd(ImRect(pos, ImVec2(pos.x + size.x, pos.y + size.y)), id)) return false;
-
     bool hovered, held;
     bool pressed = ImGui::ButtonBehavior(ImRect(pos, ImVec2(pos.x + size.x, pos.y + size.y)), id, &hovered, &held);
+    if (pressed) { ImGui::OpenPopup(label); }
 
-    if (pressed) {
-        ImGui::OpenPopup(label);
-    }
-
-    ImU32 bg_col = IM_COL32(37, 55, 85, 255);
-    ImU32 arrow_bg_col = IM_COL32(59, 89, 140, 255);
+    ImU32 bg_col = IM_COL32(37, 55, 85, 255); ImU32 arrow_bg_col = IM_COL32(59, 89, 140, 255);
     ImDrawList* dl = window->DrawList;
-
     dl->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), bg_col, 8.0f, ImDrawFlags_RoundCornersLeft);
     dl->AddRectFilled(ImVec2(pos.x + size.x - 30, pos.y), ImVec2(pos.x + size.x, pos.y + size.y), arrow_bg_col, 8.0f, ImDrawFlags_RoundCornersRight);
-
     ImVec2 txtSize = ImGui::CalcTextSize(items[*current_item]);
     float textX = pos.x + (size.x - 30 - txtSize.x) * 0.5f;
     ImGui::RenderText(ImVec2(textX, pos.y + style.FramePadding.y), items[*current_item]);
-
-    float arrow_x = pos.x + size.x - 15;
-    float arrow_y = pos.y + size.y * 0.5f;
-    dl->AddTriangleFilled(
-        ImVec2(arrow_x - 7, arrow_y - 4),
-        ImVec2(arrow_x + 7, arrow_y - 4),
-        ImVec2(arrow_x, arrow_y + 5),
-        IM_COL32(255, 255, 255, 255)
-    );
+    float arrow_x = pos.x + size.x - 15; float arrow_y = pos.y + size.y * 0.5f;
+    dl->AddTriangleFilled(ImVec2(arrow_x - 7, arrow_y - 4), ImVec2(arrow_x + 7, arrow_y - 4), ImVec2(arrow_x, arrow_y + 5), IM_COL32(255, 255, 255, 255));
 
     bool value_changed = false;
     if (ImGui::BeginPopup(label)) {
-        ImGui::SetWindowPos(ImVec2(pos.x, pos.y + size.y + 2.0f));
-        ImGui::SetWindowSize(ImVec2(width, 0));
-
+        ImGui::SetWindowPos(ImVec2(pos.x, pos.y + size.y + 2.0f)); ImGui::SetWindowSize(ImVec2(width, 0));
         DrawSparks(ImGui::GetWindowPos(), ImGui::GetWindowSize(), 15);
-
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10, 8));
         for (int i = 0; i < items_count; i++) {
             ImGui::PushID(i);
             ImVec2 item_pos = ImGui::GetCursorScreenPos();
-            if (ImGui::Selectable("##item", *current_item == i, 0, ImVec2(width, 30))) {
-                *current_item = i;
-                value_changed = true;
-            }
+            if (ImGui::Selectable("##item", *current_item == i, 0, ImVec2(width, 30))) { *current_item = i; value_changed = true; }
             ImVec2 item_txt_size = ImGui::CalcTextSize(items[i]);
             ImVec2 item_txt_pos = ImVec2(item_pos.x + (width - item_txt_size.x) * 0.5f, item_pos.y + (30 - item_txt_size.y) * 0.5f);
             ImGui::GetWindowDrawList()->AddText(item_txt_pos, ImGui::GetColorU32(ImGuiCol_Text), items[i]);
             ImGui::PopID();
         }
-        ImGui::PopStyleVar();
-        ImGui::EndPopup();
+        ImGui::PopStyleVar(); ImGui::EndPopup();
     }
     return value_changed;
 }
 
 static ImVec2 ball_pos(0, 0); static bool ball_placed = false;
-
 static void DrawBall(float width, float height) {
     float base_size = 90.0f;
     if (!ball_placed) { ball_pos = ImVec2(width - base_size - 20.0f, height * 0.35f); ball_placed = true; }
-
     ImGui::SetNextWindowPos(ball_pos, ImGuiCond_Always); ImGui::SetNextWindowSize(ImVec2(base_size, base_size));
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
     ImGui::Begin("##BallWindow", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBackground);
     ImGui::InvisibleButton("##ballbtn", ImVec2(base_size, base_size));
-
     static bool dragging = false; static ImVec2 drag_off(0, 0); static float drag_total = 0;
     ImGuiIO& io = ImGui::GetIO();
     if (ImGui::IsItemActivated()) { dragging = true; drag_total = 0; drag_off = ImVec2(io.MousePos.x - ball_pos.x, io.MousePos.y - ball_pos.y); }
@@ -761,7 +535,6 @@ static void DrawBall(float width, float height) {
         ball_pos = np;
     }
     if (ImGui::IsItemDeactivated()) { dragging = false; if (drag_total < 14.0f) menu_open = true; }
-
     ImVec2 wp = ImGui::GetWindowPos(); ImDrawList* dl = ImGui::GetWindowDrawList();
     if (g_icon_texture != 0) {
         ImVec2 icon_p1(wp.x, wp.y); ImVec2 icon_p2(wp.x + base_size, wp.y + base_size);
@@ -769,10 +542,8 @@ static void DrawBall(float width, float height) {
         ImVec2 center(wp.x + base_size * 0.5f, wp.y + base_size * 0.5f);
         dl->AddCircle(center, base_size * 0.5f - 1.0f, IM_COL32(255, 255, 255, 255), 64, 1.5f);
     } else {
-        ImVec2 c(wp.x + base_size * 0.5f, wp.y + base_size * 0.5f);
-        float r = base_size * 0.5f - 2.0f;
-        dl->AddCircleFilled(c, r, IM_COL32(18, 26, 48, 235), 48);
-        dl->AddCircle(c, r, IM_COL32(74, 118, 224, 255), 48, 2.5f);
+        ImVec2 c(wp.x + base_size * 0.5f, wp.y + base_size * 0.5f); float r = base_size * 0.5f - 2.0f;
+        dl->AddCircleFilled(c, r, IM_COL32(18, 26, 48, 235), 48); dl->AddCircle(c, r, IM_COL32(74, 118, 224, 255), 48, 2.5f);
         float bw = r * 0.62f;
         for (int i = 0; i < 3; i++) {
             float y = c.y - r * 0.30f + i * r * 0.30f;
@@ -785,64 +556,43 @@ static void DrawBall(float width, float height) {
 static void DrawMenu() {
     ImGui::SetNextWindowSize(ImVec2(650, 500), ImGuiCond_FirstUseEver); ImGui::SetNextWindowPos(ImVec2(60, 110), ImGuiCond_FirstUseEver);
     ImGui::Begin("##MainMenu", &menu_open, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoCollapse);
-
     ImVec2 p = ImGui::GetWindowPos(); ImVec2 sz = ImGui::GetWindowSize(); ImDrawList* dl = ImGui::GetWindowDrawList();
     ImGuiStyle& style = ImGui::GetStyle(); ImFont* font = ImGui::GetFont();
     if (!font) { ImGui::End(); return; }
-
     const float HDR_H = 46.0f;
-
-    ImGui::SetCursorPos(ImVec2(0, 0));
-    ImGui::InvisibleButton("##title_drag", ImVec2(sz.x - 80, HDR_H));
-
+    ImGui::SetCursorPos(ImVec2(0, 0)); ImGui::InvisibleButton("##title_drag", ImVec2(sz.x - 80, HDR_H));
     static ImVec2 drag_offset(0, 0);
-    if (ImGui::IsItemActivated()) {
-        drag_offset = ImVec2(ImGui::GetIO().MousePos.x - p.x, ImGui::GetIO().MousePos.y - p.y);
-    }
-    if (ImGui::IsItemActive()) {
-        ImGui::SetWindowPos(ImVec2(ImGui::GetIO().MousePos.x - drag_offset.x, ImGui::GetIO().MousePos.y - drag_offset.y));
-    }
+    if (ImGui::IsItemActivated()) drag_offset = ImVec2(ImGui::GetIO().MousePos.x - p.x, ImGui::GetIO().MousePos.y - p.y);
+    if (ImGui::IsItemActive()) ImGui::SetWindowPos(ImVec2(ImGui::GetIO().MousePos.x - drag_offset.x, ImGui::GetIO().MousePos.y - drag_offset.y));
 
     const int NSEG = 24; const float seg_h = HDR_H / (float)NSEG;
     for (int i = 0; i < NSEG; i++) {
         float f = (float)i / (float)(NSEG - 1);
         ImU32 c = LerpCol(COL_HDR_TOP, COL_HDR_BOT, f);
-        float y0 = p.y + seg_h * (float)i;
-        float y1 = p.y + seg_h * (float)(i + 1) + 0.5f;
-        float rnd = (i == 0) ? style.WindowRounding : 0.0f;
-        ImDrawFlags fl = (i == 0) ? ImDrawFlags_RoundCornersTop : 0;
+        float y0 = p.y + seg_h * (float)i; float y1 = p.y + seg_h * (float)(i + 1) + 0.5f;
+        float rnd = (i == 0) ? style.WindowRounding : 0.0f; ImDrawFlags fl = (i == 0) ? ImDrawFlags_RoundCornersTop : 0;
         dl->AddRectFilled(ImVec2(p.x, y0), ImVec2(p.x + sz.x, y1), c, rnd, fl);
     }
     dl->AddRect(p, ImVec2(p.x + sz.x, p.y + HDR_H), IM_COL32(90, 120, 190, 140), style.WindowRounding, ImDrawFlags_RoundCornersTop, 1.0f);
-
     DrawSparks(ImVec2(p.x, p.y), ImVec2(sz.x, HDR_H), 14);
     ImVec2 tsz = font->CalcTextSizeA(TAB_FONT_SIZE, 100000.0f, 0.0f, MENU_TITLE);
     dl->AddText(font, TAB_FONT_SIZE, ImVec2(p.x + (sz.x - tsz.x) * 0.5f, p.y + (HDR_H - tsz.y) * 0.5f), COL_TEXT_WHITE, MENU_TITLE);
 
-    ImGui::SetCursorPos(ImVec2(sz.x - 42, 9));
-    if (ImGui::InvisibleButton("##close", ImVec2(34, 28))) show_exit_confirm = true;
-    ImVec2 cm = ImGui::GetItemRectMin(); ImVec2 cx = ImGui::GetItemRectMax(); ImVec2 cc((cm.x + cx.x) * 0.5f, (cm.y + cx.y) * 0.5f);
-    float xr = 7.0f;
-    dl->AddLine(ImVec2(cc.x - xr, cc.y - xr), ImVec2(cc.x + xr, cc.y + xr), COL_TEXT_WHITE, 2.4f);
-    dl->AddLine(ImVec2(cc.x + xr, cc.y - xr), ImVec2(cc.x - xr, cc.y + xr), COL_TEXT_WHITE, 2.4f);
+    ImGui::SetCursorPos(ImVec2(sz.x - 42, 9)); if (ImGui::InvisibleButton("##close", ImVec2(34, 28))) show_exit_confirm = true;
+    ImVec2 cm = ImGui::GetItemRectMin(); ImVec2 cx = ImGui::GetItemRectMax(); ImVec2 cc((cm.x + cx.x) * 0.5f, (cm.y + cx.y) * 0.5f); float xr = 7.0f;
+    dl->AddLine(ImVec2(cc.x - xr, cc.y - xr), ImVec2(cc.x + xr, cc.y + xr), COL_TEXT_WHITE, 2.4f); dl->AddLine(ImVec2(cc.x + xr, cc.y - xr), ImVec2(cc.x - xr, cc.y + xr), COL_TEXT_WHITE, 2.4f);
 
-    ImGui::SetCursorPos(ImVec2(sz.x - 42 - 34, 9));
-    if (ImGui::InvisibleButton("##minimize", ImVec2(34, 28))) menu_open = false;
+    ImGui::SetCursorPos(ImVec2(sz.x - 42 - 34, 9)); if (ImGui::InvisibleButton("##minimize", ImVec2(34, 28))) menu_open = false;
     ImVec2 mm = ImGui::GetItemRectMin(); ImVec2 mx = ImGui::GetItemRectMax(); ImVec2 mc((mm.x + mx.x) * 0.5f, (mm.y + mx.y) * 0.5f);
     dl->AddLine(ImVec2(mc.x - 7.0f, mc.y), ImVec2(mc.x + 7.0f, mc.y), COL_TEXT_WHITE, 2.4f);
 
     const float body_y = HDR_H + 10.0f; const float body_h = sz.y - body_y - 8.0f;
-
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.015f, 0.02f, 0.038f, 1.00f));
-    ImGui::SetCursorPos(ImVec2(8, body_y));
-    ImGui::BeginChild("LeftTabs", ImVec2(150, body_h), true);
+    ImGui::SetCursorPos(ImVec2(8, body_y)); ImGui::BeginChild("LeftTabs", ImVec2(150, body_h), true);
     {
-        DrawSparks(ImGui::GetWindowPos(), ImGui::GetWindowSize(), 22);
-        float child_width = ImGui::GetWindowWidth();
-
+        DrawSparks(ImGui::GetWindowPos(), ImGui::GetWindowSize(), 22); float child_width = ImGui::GetWindowWidth();
         auto TabButton = [&font, child_width](const char* label, int id, int& current) {
-            ImGui::PushID(id); ImVec2 size(130, 44); ImGui::SetCursorPosX((child_width - size.x) * 0.5f);
-            ImVec2 pos = ImGui::GetCursorScreenPos();
+            ImGui::PushID(id); ImVec2 size(130, 44); ImGui::SetCursorPosX((child_width - size.x) * 0.5f); ImVec2 pos = ImGui::GetCursorScreenPos();
             if (ImGui::InvisibleButton(label, size)) current = id;
             bool isActive = (current == id); bool hovered = ImGui::IsItemHovered();
             ImU32 bg_col = isActive ? COL_ACCENT : (hovered ? COL_TAB_HOVER : COL_TAB_IDLE);
@@ -851,131 +601,73 @@ static void DrawMenu() {
             ImGui::GetWindowDrawList()->AddText(font, TAB_FONT_SIZE, ImVec2(pos.x + (size.x - textSize.x) * 0.5f, pos.y + (size.y - textSize.y) * 0.5f), COL_TEXT_WHITE, label);
             ImGui::PopID(); ImGui::Dummy(ImVec2(0, 2));
         };
-        ImGui::SetCursorPosY(10);
-        TabButton("ESP", 0, current_tab); TabButton("Aim", 1, current_tab); TabButton("Function", 2, current_tab); TabButton("Item", 3, current_tab);
-    }
-    ImGui::EndChild();
-    ImGui::PopStyleColor();
+        ImGui::SetCursorPosY(10); TabButton("ESP", 0, current_tab); TabButton("Aim", 1, current_tab); TabButton("Function", 2, current_tab); TabButton("Item", 3, current_tab);
+    } ImGui::EndChild(); ImGui::PopStyleColor();
 
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.045f, 0.055f, 0.095f, 1.00f));
-    ImGui::SetCursorPos(ImVec2(166, body_y));
-    ImGui::BeginChild("RightContent", ImVec2(sz.x - 174.0f, body_h), true);
+    ImGui::SetCursorPos(ImVec2(166, body_y)); ImGui::BeginChild("RightContent", ImVec2(sz.x - 174.0f, body_h), true);
     {
-        if (g_need_restore_scroll) {
-            ImGui::SetScrollY(g_saved_scroll_y);
-            g_need_restore_scroll = false;
-        } else {
-            g_saved_scroll_y = ImGui::GetScrollY();
-        }
-
-        DrawSparks(ImGui::GetWindowPos(), ImGui::GetWindowSize(), 48);
-        ImGui::Indent(12); ImGui::Dummy(ImVec2(0, 4));
+        if (g_need_restore_scroll) { ImGui::SetScrollY(g_saved_scroll_y); g_need_restore_scroll = false; }
+        else g_saved_scroll_y = ImGui::GetScrollY();
+        DrawSparks(ImGui::GetWindowPos(), ImGui::GetWindowSize(), 48); ImGui::Indent(12); ImGui::Dummy(ImVec2(0, 4));
 
         if (current_tab == 0) {
-            CustomCheckbox("ESP Enabled", &esp_enabled);
-            ImGui::Dummy(ImVec2(0, 4)); ImGui::Separator();
+            CustomCheckbox("ESP Enabled", &esp_enabled); ImGui::Dummy(ImVec2(0, 4)); ImGui::Separator();
             ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "ESP Settings");
-
             CustomCheckbox("Line", &esp_settings[0]); ImGui::SameLine(180); CustomCheckbox("Box", &esp_settings[1]);
             CustomCheckbox("Mobs", &esp_enemy_count); ImGui::SameLine(180); CustomCheckbox("HP Bar", &esp_settings[3]);
             CustomCheckbox("HP Text", &esp_settings[4]); ImGui::SameLine(180); CustomCheckbox("Names", &esp_settings[5]);
             CustomCheckbox("Distance", &esp_settings[6]); ImGui::SameLine(180); CustomCheckbox("Boss Indicator", &esp_settings[7]);
-
-            ImGui::Dummy(ImVec2(0, 4));
-            const char* line_pos_items[] = { "Top", "Center", "Bottom" };
-            CustomComboBox("##LinePos", &esp_line_origin, line_pos_items, 3, 160.0f);
-            ImGui::SameLine();
-            ImGui::AlignTextToFramePadding();
-            ImGui::Text("Line Position");
-
-            ImGui::Dummy(ImVec2(0, 8)); ImGui::Separator();
-            ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "Enemies");
+            ImGui::Dummy(ImVec2(0, 4)); const char* line_pos_items[] = { "Top", "Center", "Bottom" };
+            CustomComboBox("##LinePos", &esp_line_origin, line_pos_items, 3, 160.0f); ImGui::SameLine(); ImGui::AlignTextToFramePadding(); ImGui::Text("Line Position");
+            ImGui::Dummy(ImVec2(0, 8)); ImGui::Separator(); ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "Enemies");
             CustomCheckbox("Enemies", &esp_enemies);
-
-            ImGui::Dummy(ImVec2(0, 8)); ImGui::Separator();
-            ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "NPC");
+            ImGui::Dummy(ImVec2(0, 8)); ImGui::Separator(); ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "NPC");
             for (int i = 0; i < npc_count; i++) CustomCheckbox(npc_names[i], &npc_toggles[i]);
-
-            ImGui::Dummy(ImVec2(0, 8)); ImGui::Separator();
-            ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "Bosses");
+            ImGui::Dummy(ImVec2(0, 8)); ImGui::Separator(); ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "Bosses");
             CustomCheckbox("Boss ESP", &esp_boss);
-
-            ImGui::Dummy(ImVec2(0, 8)); ImGui::Separator();
-            ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "Items");
-            for (int i = 0; i < item_count; i++) {
-                CustomCheckbox(item_names[i], &item_toggles[i]);
-            }
-
-        } else if (current_tab == 1) {
-            static bool aim_enabled = false; CustomCheckbox("Aim Enabled", &aim_enabled);
-        } else if (current_tab == 2) {
-            ImGui::Text("Function Settings - Coming soon");
-        } else if (current_tab == 3) {
-            ImGui::Text("Item Settings - Coming soon");
-        }
+            ImGui::Dummy(ImVec2(0, 8)); ImGui::Separator(); ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "Items");
+            for (int i = 0; i < item_count; i++) CustomCheckbox(item_names[i], &item_toggles[i]);
+        } else if (current_tab == 1) { static bool aim_enabled = false; CustomCheckbox("Aim Enabled", &aim_enabled); }
+        else if (current_tab == 2) { ImGui::Text("Function Settings - Coming soon"); }
+        else if (current_tab == 3) { ImGui::Text("Item Settings - Coming soon"); }
         ImGui::Unindent(12);
-    }
-    ImGui::EndChild();
-    ImGui::PopStyleColor();
-    ImGui::End();
+    } ImGui::EndChild(); ImGui::PopStyleColor(); ImGui::End();
 
     if (show_exit_confirm) { ImGui::OpenPopup("Close Confirmation"); show_exit_confirm = false; }
-
     ImVec2 viewport_center = ImVec2(ImGui::GetIO().DisplaySize.x * 0.5f, ImGui::GetIO().DisplaySize.y * 0.5f);
     ImGui::SetNextWindowPos(viewport_center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f)); ImGui::SetNextWindowSize(ImVec2(300, 150));
-
     if (ImGui::BeginPopupModal("Close Confirmation", NULL, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize)) {
-        float win_w = ImGui::GetWindowWidth(); const char* text = "Close Menu?";
-        float tw = ImGui::CalcTextSize(text).x;
-        ImGui::Dummy(ImVec2(0, 20)); ImGui::SetCursorPosX((win_w - tw) * 0.5f);
-        ImGui::TextColored(ImVec4(1,1,1,1), "%s", text);
-        ImGui::Dummy(ImVec2(0, 25));
-
+        float win_w = ImGui::GetWindowWidth(); const char* text = "Close Menu?"; float tw = ImGui::CalcTextSize(text).x;
+        ImGui::Dummy(ImVec2(0, 20)); ImGui::SetCursorPosX((win_w - tw) * 0.5f); ImGui::TextColored(ImVec4(1,1,1,1), "%s", text); ImGui::Dummy(ImVec2(0, 25));
         float bw = 90.0f; float spacing = 20.0f; float start_x = (win_w - (bw * 2 + spacing)) * 0.5f; ImGui::SetCursorPosX(start_x);
-
         auto CenterButton = [](const char* label, ImVec2 size) {
-            ImVec2 pos = ImGui::GetCursorScreenPos();
-            bool pressed = ImGui::InvisibleButton(label, size);
-            bool hovered = ImGui::IsItemHovered();
-            ImU32 bg = ImGui::GetColorU32(hovered ? ImGuiCol_ButtonHovered : ImGuiCol_Button);
-            if (pressed) bg = ImGui::GetColorU32(ImGuiCol_ButtonActive);
+            ImVec2 pos = ImGui::GetCursorScreenPos(); bool pressed = ImGui::InvisibleButton(label, size); bool hovered = ImGui::IsItemHovered();
+            ImU32 bg = ImGui::GetColorU32(hovered ? ImGuiCol_ButtonHovered : ImGuiCol_Button); if (pressed) bg = ImGui::GetColorU32(ImGuiCol_ButtonActive);
             ImGui::GetWindowDrawList()->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), bg, 4.0f);
-            ImVec2 textSize = ImGui::CalcTextSize(label);
-            ImVec2 textPos = ImVec2(pos.x + (size.x - textSize.x) * 0.5f, pos.y + (size.y - textSize.y) * 0.5f - 1.0f);
-            ImGui::GetWindowDrawList()->AddText(textPos, IM_COL32(255, 255, 255, 255), label);
-            return pressed;
+            ImVec2 textSize = ImGui::CalcTextSize(label); ImVec2 textPos = ImVec2(pos.x + (size.x - textSize.x) * 0.5f, pos.y + (size.y - textSize.y) * 0.5f - 1.0f);
+            ImGui::GetWindowDrawList()->AddText(textPos, IM_COL32(255, 255, 255, 255), label); return pressed;
         };
-
         if (CenterButton("Yes", ImVec2(bw, 35))) { menu_open = false; menu_disabled = true; ImGui::CloseCurrentPopup(); }
-        ImGui::SameLine(0, spacing);
-        if (CenterButton("No", ImVec2(bw, 35))) { ImGui::CloseCurrentPopup(); }
+        ImGui::SameLine(0, spacing); if (CenterButton("No", ImVec2(bw, 35))) { ImGui::CloseCurrentPopup(); }
         ImGui::EndPopup();
     }
 }
 
-// ==================== HÀM HOOK EGL ĐÃ ĐƯỢC FIX CHỐNG CRASH ====================
 static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
     if (menu_disabled) return orig_eglSwapBuffers(dpy, surf);
     if (!orig_eglSwapBuffers) return EGL_FALSE;
-
-    // CHỐNG CRASH 1: Kiểm tra EGL Context hợp lệ
     if (eglGetCurrentContext() != EGL_NO_CONTEXT && surf != EGL_NO_SURFACE) {
-        if (!imgui_ready) {
-            init_imgui();
-        }
-
+        if (!imgui_ready) init_imgui();
         if (imgui_ready) {
             EGLint width = 0, height = 0;
             eglQuerySurface(dpy, surf, EGL_WIDTH,  &width); eglQuerySurface(dpy, surf, EGL_HEIGHT, &height);
             if (width > 0 && height > 0) {
-                ImGuiIO& io = ImGui::GetIO();
-                io.DisplaySize = ImVec2((float)width, (float)height); io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
-
+                ImGuiIO& io = ImGui::GetIO(); io.DisplaySize = ImVec2((float)width, (float)height); io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
                 auto current_time = std::chrono::high_resolution_clock::now();
                 io.DeltaTime = std::chrono::duration<float>(current_time - last_frame_time).count(); last_frame_time = current_time;
                 if (io.DeltaTime <= 0.0f || io.DeltaTime > 0.1f) io.DeltaTime = 1.0f / 60.0f;
 
-                // CHỐNG CRASH 2: Lưu trạng thái OpenGL của Game trước khi vẽ
                 GLint last_program; glGetIntegerv(GL_CURRENT_PROGRAM, &last_program);
                 GLint last_texture; glGetIntegerv(GL_TEXTURE_BINDING_2D, &last_texture);
                 GLint last_array_buffer; glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &last_array_buffer);
@@ -983,15 +675,11 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
 
                 glViewport(0, 0, width, height);
                 ImGui_ImplOpenGL3_NewFrame(); ImGui::NewFrame();
-
                 RunESP();
                 if (menu_open) DrawMenu(); else DrawBall((float)width, (float)height);
-
                 ImGui::Render(); ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 
-                // CHỐNG CRASH 3: Khôi phục lại trạng thái OpenGL cho Game
-                glUseProgram(last_program);
-                glBindTexture(GL_TEXTURE_2D, last_texture);
+                glUseProgram(last_program); glBindTexture(GL_TEXTURE_2D, last_texture);
                 glBindBuffer(GL_ARRAY_BUFFER, last_array_buffer);
                 glViewport(last_viewport[0], last_viewport[1], last_viewport[2], last_viewport[3]);
             }
@@ -1000,40 +688,59 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
     return orig_eglSwapBuffers(dpy, surf);
 }
 
-static bool g_hook_thread_started = false;
-
 static void* hook_worker(void*) {
     int init_res = shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     if (init_res != 0) { LOGE("Loi khoi tao ShadowHook: %d", init_res); return nullptr; }
     for (int i = 0; i < 300; i++) {
-        if (shadowhook_hook_sym_name("libEGL.so", "eglSwapBuffers",
-                (void*)hook_eglSwapBuffers, (void**)&orig_eglSwapBuffers)) {
-            is_hooked = true;
-            LOGI("=== DA HOOK eglSwapBuffers (lan thu %d) ===", i + 1);
-            return nullptr;
+        if (shadowhook_hook_sym_name("libEGL.so", "eglSwapBuffers", (void*)hook_eglSwapBuffers, (void**)&orig_eglSwapBuffers)) {
+            is_hooked = true; LOGI("=== DA HOOK eglSwapBuffers (lan thu %d) ===", i + 1); return nullptr;
         }
         usleep(100 * 1000);
     }
-    LOGE("Khong hook duoc eglSwapBuffers sau 30s");
-    return nullptr;
+    LOGE("Khong hook duoc eglSwapBuffers sau 30s"); return nullptr;
 }
 
-extern "C" JNIEXPORT void JNICALL
-Java_com_andreo_terraria_MainActivity_startHook(JNIEnv*, jobject) {
-    if (is_hooked || g_hook_thread_started) return;
-    g_hook_thread_started = true;
-    LOGI("=== BAT DAU KHOI TAO SHADOWHOOK (background thread) ===");
+// ==================== JNI_OnLoad TỰ ĐỘNG CHẠY KHI LOAD THƯ VIỆN ====================
+extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
+    // Khởi tạo ShadowHook
+    shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
+    
+    // Tự động chạy luồng hook EGL ngầm ở background
     pthread_t t;
-    if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    else g_hook_thread_started = false;
+    if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) {
+        pthread_detach(t);
+    }
+    
+    LOGI("=== THU VIEN DA DUOC LOAD VA DANG HOOK EGL ===");
+    return JNI_VERSION_1_6;
 }
 
-extern "C" JNIEXPORT jboolean JNICALL
-Java_com_andreo_terraria_MainActivity_nativeOnTouch(JNIEnv*, jobject, jint action, jfloat x, jfloat y) {
+extern "C" JNIEXPORT void JNICALL Java_com_andreo_terraria_MainActivity_initNativeCrashHandler(JNIEnv* env, jobject, jstring path) {
+    const char* c_path = env->GetStringUTFChars(path, 0); strncpy(g_crash_path, c_path, sizeof(g_crash_path) - 1); env->ReleaseStringUTFChars(path, c_path);
+    signal(SIGSEGV, native_crash_handler); signal(SIGABRT, native_crash_handler); signal(SIGFPE, native_crash_handler);
+}
+extern "C" JNIEXPORT void JNICALL Java_com_andreo_terraria_MainActivity_loadFontFromAssets(JNIEnv* env, jobject, jbyteArray fontData) {
+    jsize length = env->GetArrayLength(fontData); jbyte* bytes = env->GetByteArrayElements(fontData, nullptr);
+    g_font_data.assign((unsigned char*)bytes, (unsigned char*)bytes + length); env->ReleaseByteArrayElements(fontData, bytes, JNI_ABORT);
+}
+extern "C" JNIEXPORT void JNICALL Java_com_andreo_terraria_MainActivity_loadIconFromAssets(JNIEnv* env, jobject, jint w, jint h, jintArray pixels) {
+    g_icon_w = w; g_icon_h = h; jsize len = env->GetArrayLength(pixels); jint* arr = env->GetIntArrayElements(pixels, nullptr);
+    g_icon_pixels.resize(len);
+    for (int i = 0; i < len; i++) { int c = arr[i]; g_icon_pixels[i] = ((c >> 16) & 0xFF) | (((c >> 8) & 0xFF) << 8) | ((c & 0xFF) << 16) | (((c >> 24) & 0xFF) << 24); }
+    env->ReleaseIntArrayElements(pixels, arr, JNI_ABORT);
+}
+extern "C" JNIEXPORT void JNICALL Java_com_andreo_terraria_MainActivity_resetImgui(JNIEnv*, jobject) {
+    if (ImGui::GetCurrentContext() != nullptr && g_backend_ready) ImGui_ImplOpenGL3_Shutdown();
+    g_backend_ready = false; g_icon_texture = 0; imgui_ready = false; g_need_restore_scroll = true;
+}
+extern "C" JNIEXPORT void JNICALL Java_com_andreo_terraria_MainActivity_pauseImgui(JNIEnv*, jobject) { g_need_restore_scroll = true; }
+extern "C" JNIEXPORT void JNICALL Java_com_andreo_terraria_MainActivity_startHook(JNIEnv*, jobject) {
+    // Khong can thiet nua vi JNI_OnLoad da tu dong chay
+}
+extern "C" JNIEXPORT jboolean JNICALL Java_com_andreo_terraria_MainActivity_nativeOnTouch(JNIEnv*, jobject, jint action, jfloat x, jfloat y) {
     if (menu_disabled || !imgui_ready) return JNI_FALSE;
     ImGuiIO& io = ImGui::GetIO();
     io.AddMousePosEvent(x, y);
-    if (action == 0) io.AddMouseButtonEvent(0, true);
-    else if (action == 1 || action == 3) io.AddMouseButtonEvent(0, false);
+    if (action == 0) io.AddMouseButtonEvent(0, true); else if (action == 1 || action == 3) io.AddMouseButtonEvent(0, false);
     return (io.WantCaptureMouse) ? JNI_TRUE : JNI_FALSE;
 }
