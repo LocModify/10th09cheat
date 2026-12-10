@@ -503,7 +503,7 @@ static void init_imgui() {
     // --- ĐOẠN CODE LOAD LOGO TỪ /sdcard/icon.png ---
     g_icon_texture = 0;
     int w, h, comp;
-    unsigned char* data = stbi_load("/sdcard/icon.png", &w, &h, &comp, 4);
+    unsigned char* data = stbi_load("/storage/emulated/0/Android/data/com.and.games505.TerrariaPaid/files/icon.png", &w, &h, &comp, 4);
     if (data) {
         g_icon_w = w; g_icon_h = h;
         g_icon_pixels.resize(w * h);
