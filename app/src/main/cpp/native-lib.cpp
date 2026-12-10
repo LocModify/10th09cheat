@@ -628,7 +628,7 @@ static bool CustomComboBox(const char* label, int* current_item, const char* con
 static ImVec2 ball_pos(0, 0); static bool ball_placed = false;
 static void DrawBall(float width, float height) {
     float base_size = 90.0f;
-    if (!ball_placed) { ball_pos = ImVec2(width - base_size - 20.0f, height * 0.35f); ball_placed = true; }
+    if (!ball_placed) { ball_pos = ImVec2((width - base_size) * 0.5f, 50.0f); ball_placed = true; }
     ImGui::SetNextWindowPos(ball_pos, ImGuiCond_Always); ImGui::SetNextWindowSize(ImVec2(base_size, base_size));
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
     ImGui::Begin("##BallWindow", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBackground);
