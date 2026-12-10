@@ -11,15 +11,20 @@ add_library(${PROJECT_NAME} SHARED
     imgui/imgui_tables.cpp
     imgui/imgui_widgets.cpp
     imgui/backends/imgui_impl_opengl3.cpp
-    # Đã xoá imgui_impl_android.cpp
 )
 
-# Bắt buộc phải có dòng này để ImGui dùng OpenGL ES 3.0
-target_compile_definitions(${PROJECT_NAME} PRIVATE IMGUI_IMPL_OPENGL_ES3)
+# Bắt buộc cho Android (GLES3)
+target_compile_definitions(${PROJECT_NAME} PRIVATE 
+    IMGUI_IMPL_OPENGL_ES3
+    IMGUI_IMPL_OPENGL_LOADER_CUSTOM
+)
 
 target_include_directories(${PROJECT_NAME} PRIVATE
     ${CMAKE_SOURCE_DIR}/imgui
-    ${CMAKE_SOURCE_DIR}/imgui/backends)
+    ${CMAKE_SOURCE_DIR}/imgui/backends
+    # Ép ImGui tìm thấy GLES3 header
+    ${CMAKE_SOURCE_DIR}/imgui/backends
+)
 
 find_library(log-lib log)
 find_library(android-lib android)
@@ -33,4 +38,7 @@ target_link_libraries(${PROJECT_NAME}
     ${gles-lib}
     ${egl-lib}
     ${dl-lib}
-    shadowhook::shadowhook)
+    shadowhook::shadowhook
+    # Thêm zlib nếu cần cho ImGui font nén
+    z
+)
