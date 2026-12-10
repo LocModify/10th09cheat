@@ -715,6 +715,15 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     return JNI_VERSION_1_6;
 }
 
+void native_crash_handler(int sig) {
+    int fd = open(g_crash_path, O_WRONLY | O_CREAT | O_APPEND, 0666);
+    if (fd != -1) {
+        const char* msg = "\n=== NATIVE CRASH ===\nSignal: "; write(fd, msg, strlen(msg));
+        char sig_str[16]; sprintf(sig_str, "%d\n", sig); write(fd, sig_str, strlen(sig_str)); close(fd);
+    }
+    signal(sig, SIG_DFL); raise(sig);
+}
+
 extern "C" JNIEXPORT void JNICALL Java_com_andreo_terraria_MainActivity_initNativeCrashHandler(JNIEnv* env, jobject, jstring path) {
     const char* c_path = env->GetStringUTFChars(path, 0); strncpy(g_crash_path, c_path, sizeof(g_crash_path) - 1); env->ReleaseStringUTFChars(path, c_path);
     signal(SIGSEGV, native_crash_handler); signal(SIGABRT, native_crash_handler); signal(SIGFPE, native_crash_handler);
