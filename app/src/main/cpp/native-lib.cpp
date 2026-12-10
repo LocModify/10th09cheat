@@ -1,4 +1,6 @@
 #include <jni.h>
+#define STB_IMAGE_IMPLEMENTATION
+#include "stb_image.h"
 #include <android/log.h>
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
@@ -496,6 +498,63 @@ static void init_imgui() {
             ImFont* f = io.Fonts->AddFontFromMemoryTTF(g_font_data.data(), g_font_data.size(), 32.0f, &font_config); 
             if (!f) io.Fonts->AddFontDefault(); 
             io.FontGlobalScale = 1.0f; 
+        } else { 
+            io.Fonts->AddFontDefault(); 
+            io.FontGlobalScale = 1.3f; 
+        }
+
+        ImGuiStyle& style = ImGui::GetStyle();
+        style.WindowRounding = 8.0f; style.ChildRounding = 6.0f; style.FrameRounding = 8.0f; style.ScrollbarRounding = 8.0f; style.GrabRounding = 8.0f; style.PopupRounding = 8.0f;
+        style.AntiAliasedLines = true; style.AntiAliasedFill = true; style.WindowBorderSize = 1.0f; style.FrameBorderSize = 1.0f; style.PopupBorderSize = 1.0f;
+        style.WindowPadding = ImVec2(0, 0); style.FramePadding = ImVec2(10, 7); style.ItemSpacing = ImVec2(8, 8);
+        ImVec4* colors = style.Colors;
+        colors[ImGuiCol_WindowBg] = ImVec4(0.025f, 0.032f, 0.055f, 0.98f); colors[ImGuiCol_ChildBg] = ImVec4(0.035f, 0.045f, 0.075f, 1.00f);
+        colors[ImGuiCol_PopupBg] = ImVec4(0.04f, 0.05f, 0.08f, 1.00f); colors[ImGuiCol_Text] = ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
+        colors[ImGuiCol_Border] = ImVec4(0.15f, 0.20f, 0.35f, 1.00f); colors[ImGuiCol_FrameBg] = ImVec4(0.07f, 0.09f, 0.15f, 1.00f);
+        colors[ImGuiCol_FrameBgHovered] = ImVec4(0.11f, 0.14f, 0.24f, 1.00f); colors[ImGuiCol_FrameBgActive] = ImVec4(0.29f, 0.46f, 0.88f, 1.00f);
+        colors[ImGuiCol_CheckMark] = ImVec4(1.00f, 1.00f, 1.00f, 1.00f); colors[ImGuiCol_Header] = ImVec4(0.29f, 0.46f, 0.88f, 1.00f);
+        colors[ImGuiCol_HeaderHovered] = ImVec4(0.34f, 0.52f, 0.94f, 1.00f); colors[ImGuiCol_Separator] = ImVec4(0.10f, 0.13f, 0.22f, 1.00f);
+        colors[ImGuiCol_ScrollbarBg] = ImVec4(0.02f, 0.02f, 0.02f, 0.00f); colors[ImGuiCol_ScrollbarGrab] = ImVec4(0.18f, 0.22f, 0.34f, 1.00f);
+        colors[ImGuiCol_ScrollbarGrabHovered] = ImVec4(0.26f, 0.32f, 0.46f, 1.00f); colors[ImGuiCol_Button] = ImVec4(0.11f, 0.17f, 0.34f, 1.00f);
+        colors[ImGuiCol_ButtonHovered] = ImVec4(0.29f, 0.46f, 0.88f, 1.00f); colors[ImGuiCol_ButtonActive] = ImVec4(0.09f, 0.14f, 0.27f, 1.00f);
+    }
+    
+    if (g_backend_ready && ImGui::GetCurrentContext() != nullptr) { ImGui_ImplOpenGL3_Shutdown(); g_backend_ready = false; }
+    
+    // --- ĐOẠN CODE LOAD LOGO TỪ /sdcard/icon.png ---
+    g_icon_texture = 0;
+    int w, h, comp;
+    unsigned char* data = stbi_load("/sdcard/icon.png", &w, &h, &comp, 4);
+    if (data) {
+        g_icon_w = w; g_icon_h = h;
+        g_icon_pixels.resize(w * h);
+        for (int i = 0; i < w * h; i++) {
+            unsigned char r = data[i*4+0];
+            unsigned char g = data[i*4+1];
+            unsigned char b = data[i*4+2];
+            unsigned char a = data[i*4+3];
+            g_icon_pixels[i] = (a << 24) | (b << 16) | (g << 8) | r;
+        }
+        
+        glGenTextures(1, &g_icon_texture); 
+        glBindTexture(GL_TEXTURE_2D, g_icon_texture);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR); 
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, g_icon_w, g_icon_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, g_icon_pixels.data());
+        glGenerateMipmap(GL_TEXTURE_2D); 
+        glBindTexture(GL_TEXTURE_2D, 0);
+        
+        stbi_image_free(data);
+        LOGI("Da load logo tu /sdcard/icon.png thanh cong!");
+    } else {
+        LOGE("Khong tim thay /sdcard/icon.png, dung logo mac dinh.");
+    }
+    // ------------------------------------------------
+    
+    ImGui_ImplOpenGL3_Init("#version 300 es"); 
+    g_backend_ready = true; 
+    imgui_ready = true;
+}
         } else { 
             io.Fonts->AddFontDefault(); 
             io.FontGlobalScale = 1.3f; 
