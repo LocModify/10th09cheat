@@ -22,12 +22,7 @@
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "TerrariaMod", __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "TerrariaMod", __VA_ARGS__)
 
-static char g_crash_path[256] = {0};
 static std::vector<unsigned char> g_font_data;
-
-static int g_icon_w = 0, g_icon_h = 0;
-static std::vector<unsigned int> g_icon_pixels;
-static GLuint g_icon_texture = 0;
 
 static bool menu_disabled = false;
 static bool menu_open = true;
@@ -46,7 +41,6 @@ static bool esp_enemy_count = false;
 static bool esp_boss = false;
 static bool esp_settings[8] = {false};
 
-// Mang trang thai cho cac item (6 item)
 static bool item_toggles[6] = {false};
 static const char* item_names[] = {
     "Life Crystal", "Life Fruit", "Chest", "Enchanted Sword", "Extractinator", "Plantera's Bulb"
@@ -77,10 +71,7 @@ static const float TAB_FONT_SIZE  = 22.0f;
 static ImU32 LerpCol(ImU32 a, ImU32 b, float f) {
     int ar = a & 0xFF, ag = (a >> 8) & 0xFF, ab = (a >> 16) & 0xFF, aa = (a >> 24) & 0xFF;
     int br = b & 0xFF, bg = (b >> 8) & 0xFF, bb = (b >> 16) & 0xFF, ba = (b >> 24) & 0xFF;
-    return IM_COL32(ar + (int)((br - ar) * f),
-                    ag + (int)((bg - ag) * f),
-                    ab + (int)((bb - ab) * f),
-                    aa + (int)((ba - aa) * f));
+    return IM_COL32(ar + (int)((br - ar) * f), ag + (int)((bg - ag) * f), ab + (int)((bb - ab) * f), aa + (int)((ba - aa) * f));
 }
 
 // ==================== ESP ENGINE ====================
@@ -214,16 +205,32 @@ static void* g_set_bossbest = nullptr;
 static void* g_set_projnpc = nullptr;
 static bool  g_rt_ok = false;
 
-static const int kBossIds[] = { 4, 13, 14, 15, 35, 50, 68, 113, 114, 125, 126, 127, 128, 129, 130, 131, 134, 135, 136, 222, 245, 246, 247, 248, 249, 262, 263, 264, 266, 268, 325, 327, 328, 344, 345, 346, 370, 392, 393, 394, 395, 396, 397, 398, 400, 401, 422, 439, 440, 454, 455, 456, 457, 458, 459, 473, 474, 475, 476, 491, 493, 507, 517, 618, 636, 657, 668 };
-static const int kCritterIds[] = { 46, 47, 55, 57, 74, 148, 149, 168, 220, 230, 252, 258, 297, 298, 300, 303, 337, 355, 356, 357, 358, 359, 360, 361, 442, 443, 445, 447, 592, 593, 669 };
+static const int kBossIds[] = {
+    4, 13, 14, 15, 35, 50, 68, 113, 114, 125, 126, 127, 128, 129, 130, 131,
+    134, 135, 136, 222, 245, 246, 247, 248, 249, 262, 263, 264, 266, 268,
+    325, 327, 328, 344, 345, 346, 370, 392, 393, 394, 395, 396, 397, 398,
+    400, 401, 422, 439, 440, 454, 455, 456, 457, 458, 459, 473, 474, 475,
+    476, 491, 493, 507, 517, 618, 636, 657, 668
+};
+static const int kCritterIds[] = {
+    46, 47, 55, 57, 74, 148, 149, 168, 220, 230, 252, 258, 297, 298, 300,
+    303, 337, 355, 356, 357, 358, 359, 360, 361, 442, 443, 445, 447, 592, 593, 669
+};
 
-static bool InIdList(const int* list, int count, int id) { for (int i = 0; i < count; i++) if (list[i] == id) return true; return false; }
-static void* Field(void* klass, const char* name) { return (klass && il2::f_field_from_name) ? il2::f_field_from_name(klass, name) : nullptr; }
+static bool InIdList(const int* list, int count, int id) {
+    for (int i = 0; i < count; i++) if (list[i] == id) return true;
+    return false;
+}
+
+static void* Field(void* klass, const char* name) {
+    return (klass && il2::f_field_from_name) ? il2::f_field_from_name(klass, name) : nullptr;
+}
 
 static bool EspInitRuntime() {
     if (g_rt_ok) return true;
     if (!il2::init()) return false;
-    void* img = il2::game_image(); if (!img) return false;
+    void* img = il2::game_image();
+    if (!img) return false;
     if (!g_main_class) g_main_class = il2::f_class_from_name(img, "Terraria", "Main");
     if (!g_main_class) return false;
     if (!g_sets_class) g_sets_class = il2::f_class_from_name(img, "Terraria", "NPCID/Sets");
@@ -235,8 +242,13 @@ static bool EspInitRuntime() {
     if (!g_m_get_screenh)    g_m_get_screenh    = il2::f_method_from_name(g_main_class, "get_screenHeight", 0);
     if (!g_m_get_myplayer)   g_m_get_myplayer   = il2::f_method_from_name(g_main_class, "get_myPlayer", 0);
     if (g_main_view_field && !g_m_get_zoom) {
-        void* svm = nullptr; il2::f_field_static_get(g_main_view_field, &svm);
-        if (svm) { void* svm_class = *(void**)svm; g_m_get_zoom = il2::f_method_from_name(svm_class, "get_RenderZoom", 0); if (!g_m_get_zoom) g_m_get_zoom = il2::f_method_from_name(svm_class, "get_Zoom", 0); }
+        void* svm = nullptr;
+        il2::f_field_static_get(g_main_view_field, &svm);
+        if (svm) {
+            void* svm_class = *(void**)svm;
+            g_m_get_zoom = il2::f_method_from_name(svm_class, "get_RenderZoom", 0);
+            if (!g_m_get_zoom) g_m_get_zoom = il2::f_method_from_name(svm_class, "get_Zoom", 0);
+        }
     }
     if (g_sets_class) {
         if (!g_set_critter)  g_set_critter  = Field(g_sets_class, "CountsAsCritter");
@@ -244,14 +256,20 @@ static bool EspInitRuntime() {
         if (!g_set_projnpc)  g_set_projnpc  = Field(g_sets_class, "ProjectileNPC");
     }
     g_rt_ok = g_main_npc_field && g_m_get_screenpos;
+    if (!g_rt_ok) LOGI("ESP: chua resolve duoc Main.npc / get_screenPosition");
     return g_rt_ok;
 }
 
 static bool GetStaticArray(void* field, void** outData, int* outLen) {
     if (!field || !il2::f_field_static_get) return false;
-    void* arr = nullptr; il2::f_field_static_get(field, &arr); if (!arr) return false;
-    int len = *(int*)((char*)arr + 0x18); if (len <= 0) return false;
-    *outLen = len; *outData = (void*)((char*)arr + 0x20); return true;
+    void* arr = nullptr;
+    il2::f_field_static_get(field, &arr);
+    if (!arr) return false;
+    int len = *(int*)((char*)arr + 0x18);
+    if (len <= 0) return false;
+    *outLen = len;
+    *outData = (void*)((char*)arr + 0x20);
+    return true;
 }
 
 static bool GetSetBool(void* field, int id) {
@@ -262,24 +280,39 @@ static bool GetSetBool(void* field, int id) {
 
 static bool ReadString(void* obj, int fieldOff, char* out, int cap) {
     if (!obj || !il2::f_string_len || !il2::f_string_chars) return false;
-    void* s = *(void**)((char*)obj + fieldOff); if (!s) return false;
-    int n = il2::f_string_len(s); const char16_t* chars = il2::f_string_chars(s);
-    if (n <= 0 || !chars) return false; int o = 0;
+    void* s = *(void**)((char*)obj + fieldOff);
+    if (!s) return false;
+    int n = il2::f_string_len(s);
+    const char16_t* chars = il2::f_string_chars(s);
+    if (n <= 0 || !chars) return false;
+    int o = 0;
     for (int i = 0; i < n && o < cap - 4; i++) {
         char16_t c = chars[i];
         if (c < 0x80) { if (c < 0x20 && c != ' ') continue; out[o++] = (char)c; }
-        else if (c < 0x800) { out[o++] = (char)(0xC0 | (c >> 6)); out[o++] = (char)(0x80 | (c & 0x3F)); }
-        else { out[o++] = (char)(0xE0 | (c >> 12)); out[o++] = (char)(0x80 | ((c >> 6) & 0x3F)); out[o++] = (char)(0x80 | (c & 0x3F)); }
+        else if (c < 0x800) {
+            out[o++] = (char)(0xC0 | (c >> 6)); out[o++] = (char)(0x80 | (c & 0x3F));
+        } else {
+            out[o++] = (char)(0xE0 | (c >> 12));
+            out[o++] = (char)(0x80 | ((c >> 6) & 0x3F));
+            out[o++] = (char)(0x80 | (c & 0x3F));
+        }
     }
-    out[o] = 0; return o > 0;
+    out[o] = 0;
+    return o > 0;
 }
 
-static V2 GetCam() { if (!g_m_get_screenpos) return {0, 0}; return ((V2 (*)(void*))(*(void**)g_m_get_screenpos))(g_m_get_screenpos); }
+static V2 GetCam() {
+    if (!g_m_get_screenpos) return {0, 0};
+    return ((V2 (*)(void*))(*(void**)g_m_get_screenpos))(g_m_get_screenpos);
+}
 static V2 GetZoom() {
     if (!g_main_view_field || !g_m_get_zoom) return {1.0f, 1.0f};
-    void* svm = nullptr; il2::f_field_static_get(g_main_view_field, &svm); if (!svm) return {1.0f, 1.0f};
+    void* svm = nullptr;
+    il2::f_field_static_get(g_main_view_field, &svm);
+    if (!svm) return {1.0f, 1.0f};
     V2 z = ((V2 (*)(void*, void*))(*(void**)g_m_get_zoom))(svm, g_m_get_zoom);
-    if (z.x <= 0.01f || z.y <= 0.01f) return {1.0f, 1.0f}; return z;
+    if (z.x <= 0.01f || z.y <= 0.01f) return {1.0f, 1.0f};
+    return z;
 }
 static bool GetPlayerPos(float* px, float* py) {
     void* data = nullptr; int len = 0;
@@ -287,53 +320,82 @@ static bool GetPlayerPos(float* px, float* py) {
     if (!GetStaticArray(g_main_player_field, &data, &len)) return false;
     int my = ((int (*)(void*))(*(void**)g_m_get_myplayer))(g_m_get_myplayer);
     if (my < 0 || my >= len) return false;
-    void* p = ((void**)data)[my]; if (!p) return false;
-    *px = *(float*)((char*)p + 0x14); *py = *(float*)((char*)p + 0x18); return true;
+    void* p = ((void**)data)[my];
+    if (!p) return false;
+    *px = *(float*)((char*)p + 0x14);
+    *py = *(float*)((char*)p + 0x18);
+    return true;
 }
 
 static void ScanESP(float sw, float sh) {
     g_esp_targets.clear();
     if (!esp_enemies && !esp_boss) return;
     if (!EspInitRuntime()) return;
+
     void* npcData = nullptr; int npcLen = 0;
     if (!GetStaticArray(g_main_npc_field, &npcData, &npcLen)) return;
-    V2 cam = GetCam(); V2 zoom = GetZoom();
-    float px = 0.0f, py = 0.0f; GetPlayerPos(&px, &py);
+
+    V2 cam = GetCam();
+    V2 zoom = GetZoom();
+
+    float px = 0.0f, py = 0.0f;
+    GetPlayerPos(&px, &py);
 
     for (int i = 0; i < npcLen; i++) {
-        void* npc = ((void**)npcData)[i]; if (!npc) continue;
+        void* npc = ((void**)npcData)[i];
+        if (!npc) continue;
         const char* base = (const char*)npc;
+
         if (*(const uint8_t*)(base + 0x49) == 0) continue;
-        int life = *(const int*)(base + 0x1C0); if (life <= 0) continue;
+        int life = *(const int*)(base + 0x1C0);
+        if (life <= 0) continue;
         if (*(const uint8_t*)(base + 0x268)) continue;
         if (*(const uint8_t*)(base + 0x23C)) continue;
 
-        int type = *(const int*)(base + 0x164); int netID = *(const int*)(base + 0x230); if (netID <= 0) netID = type;
+        int type   = *(const int*)(base + 0x164);
+        int netID  = *(const int*)(base + 0x230);
+        if (netID <= 0) netID = type;
         bool bossFlag = *(const uint8_t*)(base + 0x214) != 0;
-        bool isBoss = bossFlag || GetSetBool(g_set_bossbest, netID) || InIdList(kBossIds, sizeof(kBossIds) / sizeof(int), netID);
-        bool isCritter = GetSetBool(g_set_critter, netID) || InIdList(kCritterIds, sizeof(kCritterIds) / sizeof(int), netID);
+
+        bool isBoss = bossFlag
+            || GetSetBool(g_set_bossbest, netID)
+            || InIdList(kBossIds, sizeof(kBossIds) / sizeof(int), netID);
+        bool isCritter = GetSetBool(g_set_critter, netID)
+            || InIdList(kCritterIds, sizeof(kCritterIds) / sizeof(int), netID);
         bool isProjNpc = GetSetBool(g_set_projnpc, netID);
         if (isCritter || isProjNpc) continue;
 
-        if (esp_enemies && !isBoss) {} else if (esp_boss && isBoss) {} else continue;
+        if (esp_enemies && !isBoss) { /* enemy */ }
+        else if (esp_boss && isBoss) { /* boss */ }
+        else continue;
 
-        float wx = *(const float*)(base + 0x14); float wy = *(const float*)(base + 0x18);
-        int w = *(const int*)(base + 0x3C); int h = *(const int*)(base + 0x40);
+        float wx = *(const float*)(base + 0x14);
+        float wy = *(const float*)(base + 0x18);
+        int w  = *(const int*)(base + 0x3C);
+        int h  = *(const int*)(base + 0x40);
         if (w <= 0 || h <= 0) continue;
 
         float bw = w * zoom.x, bh = h * zoom.y;
-        float cx = (wx - cam.x) * zoom.x + bw * 0.5f; float cy = (wy - cam.y) * zoom.y + bh * 0.5f;
-        bool offscreen = (cx + bw * 0.5f < 0.0f || cx - bw * 0.5f > sw || cy + bh * 0.5f < 0.0f || cy - bh * 0.5f > sh);
+        float cx = (wx - cam.x) * zoom.x + bw * 0.5f;
+        float cy = (wy - cam.y) * zoom.y + bh * 0.5f;
+
+        bool offscreen = (cx + bw * 0.5f < 0.0f || cx - bw * 0.5f > sw ||
+                          cy + bh * 0.5f < 0.0f || cy - bh * 0.5f > sh);
         if (offscreen && !isBoss) continue;
 
-        EspTarget t; memset(&t, 0, sizeof(EspTarget));
+        EspTarget t;
+        memset(&t, 0, sizeof(EspTarget));
         t.cx = cx; t.cy = cy; t.w = bw; t.h = bh;
-        t.hp = (float)life; t.maxhp = (float)(*(const int*)(base + 0x1C4));
+        t.hp = (float)life;
+        t.maxhp = (float)(*(const int*)(base + 0x1C4));
         if (t.maxhp <= 0) t.maxhp = (t.hp > 0) ? t.hp : 1.0f;
-        float dcx = wx + w * 0.5f - px; float dcy = wy + h * 0.5f - py;
+        float dcx = wx + w * 0.5f - px;
+        float dcy = wy + h * 0.5f - py;
         t.dist_tiles = sqrtf(dcx * dcx + dcy * dcy) / 16.0f;
-        t.is_boss = isBoss; t.color = isBoss ? IM_COL32(178, 70, 255, 255) : IM_COL32(255, 150, 40, 255);
-        if (!ReadString(npc, 0xE0, t.name, sizeof(t.name))) snprintf(t.name, sizeof(t.name), "#%d", netID);
+        t.is_boss = isBoss;
+        t.color = isBoss ? IM_COL32(178, 70, 255, 255) : IM_COL32(255, 150, 40, 255);
+        if (!ReadString(npc, 0xE0, t.name, sizeof(t.name)))
+            snprintf(t.name, sizeof(t.name), "#%d", netID);
         g_esp_targets.push_back(t);
         if (g_esp_targets.size() >= 200) break;
     }
@@ -341,47 +403,103 @@ static void ScanESP(float sw, float sh) {
 
 static void RunESP() {
     if (!esp_enabled) return;
-    ImVec2 disp = ImGui::GetIO().DisplaySize; float sw = disp.x, sh = disp.y;
+
+    ImVec2 disp = ImGui::GetIO().DisplaySize;
+    float sw = disp.x, sh = disp.y;
     if (sw <= 1.0f || sh <= 1.0f) return;
-    ImDrawList* dl = ImGui::GetBackgroundDrawList(); if (!dl) return;
-    ImFont* font = ImGui::GetFont(); if (!font) return;
+
+    ImDrawList* dl = ImGui::GetBackgroundDrawList();
+    if (!dl) return;
+
+    ImFont* font = ImGui::GetFont();
+    if (!font) return;
 
     ScanESP(sw, sh);
+
     ImVec2 origin(sw * 0.5f, sh);
     if (esp_line_origin == 0) origin = ImVec2(sw * 0.5f, 0.0f);
     else if (esp_line_origin == 1) origin = ImVec2(sw * 0.5f, sh * 0.5f);
 
     for (size_t i = 0; i < g_esp_targets.size(); i++) {
         EspTarget& e = g_esp_targets[i];
-        float bx = e.cx - e.w * 0.5f; float by = e.cy - e.h * 0.5f;
+        float bx = e.cx - e.w * 0.5f;
+        float by = e.cy - e.h * 0.5f;
+
         if (esp_settings[0]) dl->AddLine(origin, ImVec2(e.cx, e.cy), IM_COL32(120, 160, 255, 140), 1.4f);
         if (esp_settings[1]) EspDrawCornerBox(dl, bx, by, e.w, e.h, e.color);
         if (esp_settings[3]) EspDrawHPBar(dl, bx + e.w + 3.0f, by, e.h, e.hp, e.maxhp);
+
         float below_y = by + e.h + 3.0f;
+
         if (esp_settings[5]) EspText(dl, font, 20.0f, by - 24.0f, e.cx, IM_COL32(235, 240, 255, 255), e.name);
-        if (esp_settings[4]) { char hbuf[32]; snprintf(hbuf, sizeof(hbuf), "%d/%d", (int)e.hp, (int)e.maxhp); EspText(dl, font, 18.0f, below_y, e.cx, IM_COL32(255, 255, 255, 235), hbuf); below_y += 21.0f; }
-        if (esp_settings[6]) { char dbuf[32]; snprintf(dbuf, sizeof(dbuf), "%.0fm", e.dist_tiles); EspText(dl, font, 18.0f, below_y, e.cx, IM_COL32(150, 200, 255, 235), dbuf); }
-        if (esp_settings[7] && e.is_boss) DrawBossIndicator(dl, sw, sh, e.cx, e.cy, IM_COL32(255, 50, 50, 255));
+        if (esp_settings[4]) {
+            char hbuf[32]; snprintf(hbuf, sizeof(hbuf), "%d/%d", (int)e.hp, (int)e.maxhp);
+            EspText(dl, font, 18.0f, below_y, e.cx, IM_COL32(255, 255, 255, 235), hbuf);
+            below_y += 21.0f;
+        }
+        if (esp_settings[6]) {
+            char dbuf[32]; snprintf(dbuf, sizeof(dbuf), "%.0fm", e.dist_tiles);
+            EspText(dl, font, 18.0f, below_y, e.cx, IM_COL32(150, 200, 255, 235), dbuf);
+        }
+
+        if (esp_settings[7] && e.is_boss) {
+            DrawBossIndicator(dl, sw, sh, e.cx, e.cy, IM_COL32(255, 50, 50, 255));
+        }
     }
+
     if (esp_enemy_count) {
-        char count_str[64]; snprintf(count_str, sizeof(count_str), "Enemies: %d", (int)g_esp_targets.size());
-        float ts = 24.0f; ImVec2 t_size = font->CalcTextSizeA(ts, 100000.0f, 0.0f, count_str);
+        char count_str[64];
+        snprintf(count_str, sizeof(count_str), "Enemies: %d", (int)g_esp_targets.size());
+        float ts = 24.0f;
+        ImVec2 t_size = font->CalcTextSizeA(ts, 100000.0f, 0.0f, count_str);
         ImVec2 t_pos(sw * 0.5f - t_size.x * 0.5f, 50.0f);
+
         dl->AddText(font, ts, ImVec2(t_pos.x + 1, t_pos.y + 1), IM_COL32(0, 0, 0, 255), count_str);
         dl->AddText(font, ts, t_pos, IM_COL32(255, 50, 50, 255), count_str);
     }
+
     g_esp_targets.clear();
 }
 
 EGLBoolean (*orig_eglSwapBuffers)(EGLDisplay, EGLSurface) = nullptr;
 
+// HÀM LOAD FONT TỰ ĐỘNG TỪ HỆ THỐNG
+static bool LoadSystemFont() {
+    if (!g_font_data.empty()) return true;
+    FILE* f = fopen("/system/fonts/Roboto-Regular.ttf", "rb");
+    if (!f) f = fopen("/system/fonts/Roboto-Regular.ttf", "rb");
+    if (!f) {
+        LOGE("Khong tim thay font he thong, dung font mac dinh ImGui");
+        return false;
+    }
+    fseek(f, 0, SEEK_END);
+    long size = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    g_font_data.resize(size);
+    fread(g_font_data.data(), 1, size, f);
+    fclose(f);
+    LOGI("Da load font he thong thanh cong!");
+    return true;
+}
+
 static void init_imgui() {
     if (imgui_ready) return;
     if (ImGui::GetCurrentContext() == nullptr) {
         IMGUI_CHECKVERSION(); ImGui::CreateContext(); ImGuiIO& io = ImGui::GetIO(); io.IniFilename = nullptr;
-        ImFontConfig font_config; font_config.OversampleH = 3; font_config.OversampleV = 3; font_config.PixelSnapH = true; font_config.FontDataOwnedByAtlas = false;
-        if (!g_font_data.empty()) { ImFont* f = io.Fonts->AddFontFromMemoryTTF(g_font_data.data(), g_font_data.size(), 32.0f, &font_config); if (!f) io.Fonts->AddFontDefault(); io.FontGlobalScale = 1.0f; }
-        else { io.Fonts->AddFontDefault(); io.FontGlobalScale = 1.3f; }
+        
+        ImFontConfig font_config; 
+        font_config.OversampleH = 3; font_config.OversampleV = 3; 
+        font_config.PixelSnapH = true; font_config.FontDataOwnedByAtlas = false;
+        
+        LoadSystemFont();
+        if (!g_font_data.empty()) { 
+            ImFont* f = io.Fonts->AddFontFromMemoryTTF(g_font_data.data(), g_font_data.size(), 32.0f, &font_config); 
+            if (!f) io.Fonts->AddFontDefault(); 
+            io.FontGlobalScale = 1.0f; 
+        } else { 
+            io.Fonts->AddFontDefault(); 
+            io.FontGlobalScale = 1.3f; 
+        }
 
         ImGuiStyle& style = ImGui::GetStyle();
         style.WindowRounding = 8.0f; style.ChildRounding = 6.0f; style.FrameRounding = 8.0f; style.ScrollbarRounding = 8.0f; style.GrabRounding = 8.0f; style.PopupRounding = 8.0f;
@@ -399,13 +517,7 @@ static void init_imgui() {
         colors[ImGuiCol_ButtonHovered] = ImVec4(0.29f, 0.46f, 0.88f, 1.00f); colors[ImGuiCol_ButtonActive] = ImVec4(0.09f, 0.14f, 0.27f, 1.00f);
     }
     if (g_backend_ready && ImGui::GetCurrentContext() != nullptr) { ImGui_ImplOpenGL3_Shutdown(); g_backend_ready = false; }
-    g_icon_texture = 0;
-    if (!g_icon_pixels.empty()) {
-        glGenTextures(1, &g_icon_texture); glBindTexture(GL_TEXTURE_2D, g_icon_texture);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, g_icon_w, g_icon_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, g_icon_pixels.data());
-        glGenerateMipmap(GL_TEXTURE_2D); glBindTexture(GL_TEXTURE_2D, 0);
-    }
+    
     ImGui_ImplOpenGL3_Init("#version 300 es"); g_backend_ready = true; imgui_ready = true;
 }
 
@@ -536,19 +648,13 @@ static void DrawBall(float width, float height) {
     }
     if (ImGui::IsItemDeactivated()) { dragging = false; if (drag_total < 14.0f) menu_open = true; }
     ImVec2 wp = ImGui::GetWindowPos(); ImDrawList* dl = ImGui::GetWindowDrawList();
-    if (g_icon_texture != 0) {
-        ImVec2 icon_p1(wp.x, wp.y); ImVec2 icon_p2(wp.x + base_size, wp.y + base_size);
-        dl->AddImageRounded((ImTextureID)(intptr_t)g_icon_texture, icon_p1, icon_p2, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, base_size * 0.5f, ImDrawFlags_RoundCornersAll);
-        ImVec2 center(wp.x + base_size * 0.5f, wp.y + base_size * 0.5f);
-        dl->AddCircle(center, base_size * 0.5f - 1.0f, IM_COL32(255, 255, 255, 255), 64, 1.5f);
-    } else {
-        ImVec2 c(wp.x + base_size * 0.5f, wp.y + base_size * 0.5f); float r = base_size * 0.5f - 2.0f;
-        dl->AddCircleFilled(c, r, IM_COL32(18, 26, 48, 235), 48); dl->AddCircle(c, r, IM_COL32(74, 118, 224, 255), 48, 2.5f);
-        float bw = r * 0.62f;
-        for (int i = 0; i < 3; i++) {
-            float y = c.y - r * 0.30f + i * r * 0.30f;
-            dl->AddRectFilled(ImVec2(c.x - bw * 0.5f, y - 2.5f), ImVec2(c.x + bw * 0.5f, y + 2.5f), IM_COL32(235, 240, 255, 255), 2.0f);
-        }
+    
+    ImVec2 c(wp.x + base_size * 0.5f, wp.y + base_size * 0.5f); float r = base_size * 0.5f - 2.0f;
+    dl->AddCircleFilled(c, r, IM_COL32(18, 26, 48, 235), 48); dl->AddCircle(c, r, IM_COL32(74, 118, 224, 255), 48, 2.5f);
+    float bw = r * 0.62f;
+    for (int i = 0; i < 3; i++) {
+        float y = c.y - r * 0.30f + i * r * 0.30f;
+        dl->AddRectFilled(ImVec2(c.x - bw * 0.5f, y - 2.5f), ImVec2(c.x + bw * 0.5f, y + 2.5f), IM_COL32(235, 240, 255, 255), 2.0f);
     }
     ImGui::End(); ImGui::PopStyleColor();
 }
@@ -700,56 +806,21 @@ static void* hook_worker(void*) {
     LOGE("Khong hook duoc eglSwapBuffers sau 30s"); return nullptr;
 }
 
-// ==================== JNI_OnLoad TỰ ĐỘNG CHẠY KHI LOAD THƯ VIỆN ====================
+// ==================== JNI FUNCTIONS ====================
 extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
-    // Khởi tạo ShadowHook
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
-    
-    // Tự động chạy luồng hook EGL ngầm ở background
     pthread_t t;
-    if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) {
-        pthread_detach(t);
-    }
-    
+    if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
     LOGI("=== THU VIEN DA DUOC LOAD VA DANG HOOK EGL ===");
     return JNI_VERSION_1_6;
 }
 
-void native_crash_handler(int sig) {
-    int fd = open(g_crash_path, O_WRONLY | O_CREAT | O_APPEND, 0666);
-    if (fd != -1) {
-        const char* msg = "\n=== NATIVE CRASH ===\nSignal: "; write(fd, msg, strlen(msg));
-        char sig_str[16]; sprintf(sig_str, "%d\n", sig); write(fd, sig_str, strlen(sig_str)); close(fd);
-    }
-    signal(sig, SIG_DFL); raise(sig);
-}
-
-extern "C" JNIEXPORT void JNICALL Java_com_andreo_terraria_MainActivity_initNativeCrashHandler(JNIEnv* env, jobject, jstring path) {
-    const char* c_path = env->GetStringUTFChars(path, 0); strncpy(g_crash_path, c_path, sizeof(g_crash_path) - 1); env->ReleaseStringUTFChars(path, c_path);
-    signal(SIGSEGV, native_crash_handler); signal(SIGABRT, native_crash_handler); signal(SIGFPE, native_crash_handler);
-}
-extern "C" JNIEXPORT void JNICALL Java_com_andreo_terraria_MainActivity_loadFontFromAssets(JNIEnv* env, jobject, jbyteArray fontData) {
-    jsize length = env->GetArrayLength(fontData); jbyte* bytes = env->GetByteArrayElements(fontData, nullptr);
-    g_font_data.assign((unsigned char*)bytes, (unsigned char*)bytes + length); env->ReleaseByteArrayElements(fontData, bytes, JNI_ABORT);
-}
-extern "C" JNIEXPORT void JNICALL Java_com_andreo_terraria_MainActivity_loadIconFromAssets(JNIEnv* env, jobject, jint w, jint h, jintArray pixels) {
-    g_icon_w = w; g_icon_h = h; jsize len = env->GetArrayLength(pixels); jint* arr = env->GetIntArrayElements(pixels, nullptr);
-    g_icon_pixels.resize(len);
-    for (int i = 0; i < len; i++) { int c = arr[i]; g_icon_pixels[i] = ((c >> 16) & 0xFF) | (((c >> 8) & 0xFF) << 8) | ((c & 0xFF) << 16) | (((c >> 24) & 0xFF) << 24); }
-    env->ReleaseIntArrayElements(pixels, arr, JNI_ABORT);
-}
-extern "C" JNIEXPORT void JNICALL Java_com_andreo_terraria_MainActivity_resetImgui(JNIEnv*, jobject) {
-    if (ImGui::GetCurrentContext() != nullptr && g_backend_ready) ImGui_ImplOpenGL3_Shutdown();
-    g_backend_ready = false; g_icon_texture = 0; imgui_ready = false; g_need_restore_scroll = true;
-}
-extern "C" JNIEXPORT void JNICALL Java_com_andreo_terraria_MainActivity_pauseImgui(JNIEnv*, jobject) { g_need_restore_scroll = true; }
-extern "C" JNIEXPORT void JNICALL Java_com_andreo_terraria_MainActivity_startHook(JNIEnv*, jobject) {
-    // Khong can thiet nua vi JNI_OnLoad da tu dong chay
-}
-extern "C" JNIEXPORT jboolean JNICALL Java_com_andreo_terraria_MainActivity_nativeOnTouch(JNIEnv*, jobject, jint action, jfloat x, jfloat y) {
+extern "C" JNIEXPORT jboolean JNICALL 
+Java_com_unity3d_player_UnityPlayerActivity_nativeOnTouch(JNIEnv*, jobject, jint action, jfloat x, jfloat y) {
     if (menu_disabled || !imgui_ready) return JNI_FALSE;
     ImGuiIO& io = ImGui::GetIO();
     io.AddMousePosEvent(x, y);
-    if (action == 0) io.AddMouseButtonEvent(0, true); else if (action == 1 || action == 3) io.AddMouseButtonEvent(0, false);
+    if (action == 0) io.AddMouseButtonEvent(0, true); 
+    else if (action == 1 || action == 3) io.AddMouseButtonEvent(0, false);
     return (io.WantCaptureMouse) ? JNI_TRUE : JNI_FALSE;
 }
