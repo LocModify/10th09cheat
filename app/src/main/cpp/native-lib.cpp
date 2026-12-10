@@ -29,11 +29,11 @@ static int g_icon_w = 0, g_icon_h = 0;
 static std::vector<unsigned int> g_icon_pixels;
 static GLuint g_icon_texture = 0;
 
-static bool menu_disabled = false; 
+static bool menu_disabled = false;
 static bool menu_open = true;
-static bool show_exit_confirm = false; 
+static bool show_exit_confirm = false;
 
-static bool imgui_ready = false; 
+static bool imgui_ready = false;
 static bool g_backend_ready = false; // GL backend (shader/VBO/font texture) con song trong EGL context hien tai
 static int current_tab = 0;
 static bool is_hooked = false;
@@ -42,19 +42,19 @@ static auto last_frame_time = std::chrono::high_resolution_clock::now();
 // Bien trang thai ESP
 static bool esp_enabled = false;
 static bool esp_enemies = false;
-static bool esp_enemy_count = false; 
+static bool esp_enemy_count = false;
 static bool esp_boss = false;
 static bool esp_settings[8] = {false};
 
 // Mang trang thai cho cac item (6 item)
-static bool item_toggles[6] = {false}; 
+static bool item_toggles[6] = {false};
 static const char* item_names[] = {
     "Life Crystal", "Life Fruit", "Chest", "Enchanted Sword", "Extractinator", "Plantera's Bulb"
 };
 static const int item_count = sizeof(item_names) / sizeof(item_names[0]);
 
 // Mac dinh vi tri Top (0)
-static int esp_line_origin = 0; 
+static int esp_line_origin = 0;
 
 // Bien luu scroll de khoi phuc sau khi resume
 static float g_saved_scroll_y = 0.0f;
@@ -66,14 +66,14 @@ static const char* npc_names[] = {
     "Mechanic", "Tavernkeep", "Bound Goblin"
 };
 static const int npc_count = sizeof(npc_names) / sizeof(npc_names[0]);
-static bool npc_toggles[7] = {false}; 
+static bool npc_toggles[7] = {false};
 
 // ==================== THEME (DEEP SPACE) ====================
-static const ImU32 COL_HDR_TOP    = IM_COL32(28, 40, 78, 255);    
-static const ImU32 COL_HDR_BOT    = IM_COL32(9, 13, 28, 255);     
-static const ImU32 COL_ACCENT     = IM_COL32(74, 118, 224, 255);  
-static const ImU32 COL_TAB_IDLE   = IM_COL32(20, 24, 38, 255);    
-static const ImU32 COL_TAB_HOVER  = IM_COL32(34, 42, 64, 255);    
+static const ImU32 COL_HDR_TOP    = IM_COL32(28, 40, 78, 255);
+static const ImU32 COL_HDR_BOT    = IM_COL32(9, 13, 28, 255);
+static const ImU32 COL_ACCENT     = IM_COL32(74, 118, 224, 255);
+static const ImU32 COL_TAB_IDLE   = IM_COL32(20, 24, 38, 255);
+static const ImU32 COL_TAB_HOVER  = IM_COL32(34, 42, 64, 255);
 static const ImU32 COL_TEXT_WHITE = IM_COL32(255, 255, 255, 255);
 static const char* MENU_TITLE     = "Terraria Mod Menu";
 static const float TAB_FONT_SIZE  = 22.0f;
@@ -95,7 +95,7 @@ struct EspTarget {
 static std::vector<EspTarget> g_esp_targets;
 
 static void EspText(ImDrawList* dl, ImFont* font, float size, float y, float center_x, ImU32 col, const char* txt) {
-    if (!font) return; 
+    if (!font) return;
     ImVec2 ts = font->CalcTextSizeA(size, 100000.0f, 0.0f, txt);
     ImVec2 p(center_x - ts.x * 0.5f, y);
     dl->AddText(font, size, ImVec2(p.x + 1.0f, p.y + 1.0f), IM_COL32(0, 0, 0, 190), txt);
@@ -129,10 +129,10 @@ static void EspDrawHPBar(ImDrawList* dl, float x, float y, float h, float hp, fl
 static void DrawBossIndicator(ImDrawList* dl, float sw, float sh, float bx, float by, ImU32 color) {
     float margin = 40.0f;
     bool on_screen = (bx > margin && bx < sw - margin && by > margin && by < sh - margin);
-    
+
     if (on_screen) {
-        float arrowY = by - 55.0f; 
-        ImVec2 p1(bx, arrowY + 12.0f); 
+        float arrowY = by - 55.0f;
+        ImVec2 p1(bx, arrowY + 12.0f);
         ImVec2 p2(bx - 10.0f, arrowY);
         ImVec2 p3(bx + 10.0f, arrowY);
         dl->AddTriangleFilled(p1, p2, p3, color);
@@ -140,18 +140,18 @@ static void DrawBossIndicator(ImDrawList* dl, float sw, float sh, float bx, floa
         ImVec2 center(sw * 0.5f, sh * 0.5f);
         float dx = bx - center.x; float dy = by - center.y;
         float angle = atan2f(dy, dx);
-        
+
         float t_x = 999999.0f; float t_y = 999999.0f;
         if (dx > 0.1f) t_x = (sw - margin - center.x) / dx; else if (dx < -0.1f) t_x = (margin - center.x) / dx;
         if (dy > 0.1f) t_y = (sh - margin - center.y) / dy; else if (dy < -0.1f) t_y = (margin - center.y) / dy;
-        
+
         float t = fminf(t_x, t_y);
         ImVec2 arrowPos(center.x + dx * t, center.y + dy * t);
         float size = 16.0f;
         ImVec2 p1(arrowPos.x + cosf(angle) * size, arrowPos.y + sinf(angle) * size);
         ImVec2 p2(arrowPos.x + cosf(angle + 2.5f) * size, arrowPos.y + sinf(angle + 2.5f) * size);
         ImVec2 p3(arrowPos.x + cosf(angle - 2.5f) * size, arrowPos.y + sinf(angle - 2.5f) * size);
-        
+
         dl->AddTriangleFilled(p1, p2, p3, color);
     }
 }
@@ -171,14 +171,19 @@ static void* (*f_method_from_name)(void*, const char*, int);
 static void (*f_field_static_get)(void*, void*);
 static int (*f_string_len)(void*);
 static char16_t* (*f_string_chars)(void*);
-static bool inited = false;
+static bool logged_fail = false;
 static void* game_image_cache = nullptr;
 
 static bool init() {
-    if (inited) return f_domain_get != nullptr;
-    inited = true;
+    // KHONG cache fail: khi chay trong process game (patch APK), thu vien duoc
+    // load truoc khi Unity nap libil2cpp.so -> phai retry moi frame cho den khi
+    // game da load xong il2cpp.
+    if (f_domain_get != nullptr) return true;
     void* h = dlopen("libil2cpp.so", RTLD_LAZY | RTLD_GLOBAL);
-    if (!h) { LOGE("ESP: khong mo duoc libil2cpp.so"); return false; }
+    if (!h) {
+        if (!logged_fail) { logged_fail = true; LOGE("ESP: libil2cpp.so chua load, se thu lai moi frame"); }
+        return false;
+    }
     f_domain_get       = (void* (*)())dlsym(h, "il2cpp_domain_get");
     f_domain_assemblies= (void* (*)(void*, size_t*))dlsym(h, "il2cpp_domain_get_assemblies");
     f_assembly_image   = (void* (*)(void*))dlsym(h, "il2cpp_assembly_get_image");
@@ -437,13 +442,13 @@ static void RunESP() {
 
     ImDrawList* dl = ImGui::GetBackgroundDrawList();
     if (!dl) return;
-    
+
     ImFont* font = ImGui::GetFont();
-    if (!font) return; 
+    if (!font) return;
 
     ScanESP(sw, sh);
-    
-    ImVec2 origin(sw * 0.5f, sh); 
+
+    ImVec2 origin(sw * 0.5f, sh);
     if (esp_line_origin == 0) origin = ImVec2(sw * 0.5f, 0.0f);
     else if (esp_line_origin == 1) origin = ImVec2(sw * 0.5f, sh * 0.5f);
 
@@ -459,16 +464,16 @@ static void RunESP() {
         float below_y = by + e.h + 3.0f;
 
         if (esp_settings[5]) EspText(dl, font, 20.0f, by - 24.0f, e.cx, IM_COL32(235, 240, 255, 255), e.name);
-        if (esp_settings[4]) { 
+        if (esp_settings[4]) {
             char hbuf[32]; snprintf(hbuf, sizeof(hbuf), "%d/%d", (int)e.hp, (int)e.maxhp);
             EspText(dl, font, 18.0f, below_y, e.cx, IM_COL32(255, 255, 255, 235), hbuf);
             below_y += 21.0f;
         }
-        if (esp_settings[6]) { 
+        if (esp_settings[6]) {
             char dbuf[32]; snprintf(dbuf, sizeof(dbuf), "%.0fm", e.dist_tiles);
             EspText(dl, font, 18.0f, below_y, e.cx, IM_COL32(150, 200, 255, 235), dbuf);
         }
-        
+
         if (esp_settings[7] && e.is_boss) {
             DrawBossIndicator(dl, sw, sh, e.cx, e.cy, IM_COL32(255, 50, 50, 255));
         }
@@ -481,7 +486,7 @@ static void RunESP() {
         float ts = 24.0f;
         ImVec2 t_size = font->CalcTextSizeA(ts, 100000.0f, 0.0f, count_str);
         ImVec2 t_pos(sw * 0.5f - t_size.x * 0.5f, 50.0f);
-        
+
         dl->AddText(font, ts, ImVec2(t_pos.x + 1, t_pos.y + 1), IM_COL32(0, 0, 0, 255), count_str);
         dl->AddText(font, ts, t_pos, IM_COL32(255, 50, 50, 255), count_str);
     }
@@ -558,9 +563,9 @@ static void init_imgui() {
     // 1) ImGui context: chi tao khi chua co. Khi resume tu pause/onSurfaceCreated,
     //    context cu van con song -> scroll, vi tri menu, trang thai giu nguyen.
     if (ImGui::GetCurrentContext() == nullptr) {
-        IMGUI_CHECKVERSION(); 
-        ImGui::CreateContext(); 
-        ImGuiIO& io = ImGui::GetIO(); 
+        IMGUI_CHECKVERSION();
+        ImGui::CreateContext();
+        ImGuiIO& io = ImGui::GetIO();
         io.IniFilename = nullptr;
 
         ImFontConfig font_config;
@@ -571,13 +576,13 @@ static void init_imgui() {
             if (!f) io.Fonts->AddFontDefault();
             io.FontGlobalScale = 1.0f;
         } else {
-            io.Fonts->AddFontDefault(); io.FontGlobalScale = 1.3f; 
+            io.Fonts->AddFontDefault(); io.FontGlobalScale = 1.3f;
         }
 
         ImGuiStyle& style = ImGui::GetStyle();
-        style.WindowRounding = 8.0f; style.ChildRounding = 6.0f; style.FrameRounding = 8.0f; 
+        style.WindowRounding = 8.0f; style.ChildRounding = 6.0f; style.FrameRounding = 8.0f;
         style.ScrollbarRounding = 8.0f; style.GrabRounding = 8.0f;
-        style.PopupRounding = 8.0f; 
+        style.PopupRounding = 8.0f;
         style.AntiAliasedLines = true; style.AntiAliasedFill = true;
         style.WindowBorderSize = 1.0f; style.FrameBorderSize = 1.0f; style.PopupBorderSize = 1.0f;
         style.WindowPadding = ImVec2(0, 0); style.FramePadding = ImVec2(10, 7); style.ItemSpacing = ImVec2(8, 8);
@@ -585,15 +590,15 @@ static void init_imgui() {
         ImVec4* colors = style.Colors;
         colors[ImGuiCol_WindowBg]              = ImVec4(0.025f, 0.032f, 0.055f, 0.98f);
         colors[ImGuiCol_ChildBg]               = ImVec4(0.035f, 0.045f, 0.075f, 1.00f);
-        colors[ImGuiCol_PopupBg]               = ImVec4(0.04f, 0.05f, 0.08f, 1.00f); 
+        colors[ImGuiCol_PopupBg]               = ImVec4(0.04f, 0.05f, 0.08f, 1.00f);
         colors[ImGuiCol_Text]                  = ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
-        colors[ImGuiCol_Border]                = ImVec4(0.15f, 0.20f, 0.35f, 1.00f); 
+        colors[ImGuiCol_Border]                = ImVec4(0.15f, 0.20f, 0.35f, 1.00f);
         colors[ImGuiCol_FrameBg]               = ImVec4(0.07f, 0.09f, 0.15f, 1.00f);
         colors[ImGuiCol_FrameBgHovered]        = ImVec4(0.11f, 0.14f, 0.24f, 1.00f);
-        colors[ImGuiCol_FrameBgActive]         = ImVec4(0.29f, 0.46f, 0.88f, 1.00f); 
+        colors[ImGuiCol_FrameBgActive]        = ImVec4(0.29f, 0.46f, 0.88f, 1.00f);
         colors[ImGuiCol_CheckMark]             = ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
-        colors[ImGuiCol_Header]                = ImVec4(0.29f, 0.46f, 0.88f, 1.00f); 
-        colors[ImGuiCol_HeaderHovered]         = ImVec4(0.34f, 0.52f, 0.94f, 1.00f);
+        colors[ImGuiCol_Header]                = ImVec4(0.29f, 0.46f, 0.88f, 1.00f);
+        colors[ImGuiCol_HeaderHovered]        = ImVec4(0.34f, 0.52f, 0.94f, 1.00f);
         colors[ImGuiCol_Separator]             = ImVec4(0.10f, 0.13f, 0.22f, 1.00f);
         colors[ImGuiCol_ScrollbarBg]           = ImVec4(0.02f, 0.02f, 0.02f, 0.00f);
         colors[ImGuiCol_ScrollbarGrab]         = ImVec4(0.18f, 0.22f, 0.34f, 1.00f);
@@ -627,14 +632,14 @@ static void init_imgui() {
 static bool CustomCheckbox(const char* label, bool* v) {
     ImGuiWindow* window = ImGui::GetCurrentWindow();
     if (window->SkipItems) return false;
-    
+
     ImGuiContext& g = *GImGui; const ImGuiStyle& style = g.Style; const ImGuiID id = window->GetID(label);
     const ImVec2 label_size = ImGui::CalcTextSize(label, NULL, true);
 
     const float square_sz = ImGui::GetFrameHeight();
     const ImVec2 pos = window->DC.CursorPos;
     const ImRect total_bb(pos, ImVec2(pos.x + square_sz + (label_size.x > 0.0f ? style.ItemInnerSpacing.x + label_size.x : 0.0f), pos.y + square_sz));
-    
+
     ImGui::ItemSize(total_bb, style.FramePadding.y);
     if (!ImGui::ItemAdd(total_bb, id)) return false;
 
@@ -660,7 +665,7 @@ static const int SPARK_MAX = 128; static Spark g_sparks[SPARK_MAX]; static bool 
 
 static float SparkHash(int i, int salt) {
     float v = sinf((float)(i * 127 + salt * 311)) * 43758.5453f;
-    return v - std::floor(v); 
+    return v - std::floor(v);
 }
 
 static void InitSparks() {
@@ -678,11 +683,11 @@ static void DrawSparks(const ImVec2& pos, const ImVec2& size, int count) {
     float t = (float)ImGui::GetTime();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     if (!dl) return;
-    
+
     for (int i = 0; i < count; i++) {
         Spark& s = g_sparks[i];
         float y = s.y - t * s.speed;
-        y -= std::floor(y); 
+        y -= std::floor(y);
         ImVec2 pt(pos.x + s.x * size.x, pos.y + y * size.y);
         float tw = 0.5f + 0.5f * sinf(t * 1.7f + s.phase);
         int alpha = (int)((s.bright * (0.20f + 0.80f * tw)) * 230.0f);
@@ -700,17 +705,17 @@ static bool CustomComboBox(const char* label, int* current_item, const char* con
     ImGuiContext& g = *GImGui;
     const ImGuiStyle& style = g.Style;
     const ImGuiID id = window->GetID(label);
-    
+
     const float square_sz = ImGui::GetFrameHeight();
     const ImVec2 pos = window->DC.CursorPos;
     const ImVec2 size(width, square_sz);
-    
+
     ImGui::ItemSize(ImRect(pos, ImVec2(pos.x + size.x, pos.y + size.y)), style.FramePadding.y);
     if (!ImGui::ItemAdd(ImRect(pos, ImVec2(pos.x + size.x, pos.y + size.y)), id)) return false;
 
     bool hovered, held;
     bool pressed = ImGui::ButtonBehavior(ImRect(pos, ImVec2(pos.x + size.x, pos.y + size.y)), id, &hovered, &held);
-    
+
     if (pressed) {
         ImGui::OpenPopup(label);
     }
@@ -718,7 +723,7 @@ static bool CustomComboBox(const char* label, int* current_item, const char* con
     ImU32 bg_col = IM_COL32(37, 55, 85, 255);
     ImU32 arrow_bg_col = IM_COL32(59, 89, 140, 255);
     ImDrawList* dl = window->DrawList;
-    
+
     // Bo goc to hon (8.0f)
     dl->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), bg_col, 8.0f, ImDrawFlags_RoundCornersLeft);
     dl->AddRectFilled(ImVec2(pos.x + size.x - 30, pos.y), ImVec2(pos.x + size.x, pos.y + size.y), arrow_bg_col, 8.0f, ImDrawFlags_RoundCornersRight);
@@ -727,7 +732,7 @@ static bool CustomComboBox(const char* label, int* current_item, const char* con
     ImVec2 txtSize = ImGui::CalcTextSize(items[*current_item]);
     float textX = pos.x + (size.x - 30 - txtSize.x) * 0.5f;
     ImGui::RenderText(ImVec2(textX, pos.y + style.FramePadding.y), items[*current_item]);
-    
+
     // Ve mui ten TO HON
     float arrow_x = pos.x + size.x - 15;
     float arrow_y = pos.y + size.y * 0.5f;
@@ -744,7 +749,7 @@ static bool CustomComboBox(const char* label, int* current_item, const char* con
         ImGui::SetWindowSize(ImVec2(width, 0));
 
         DrawSparks(ImGui::GetWindowPos(), ImGui::GetWindowSize(), 15);
-        
+
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10, 8));
         for (int i = 0; i < items_count; i++) {
             ImGui::PushID(i);
@@ -768,7 +773,7 @@ static bool CustomComboBox(const char* label, int* current_item, const char* con
 static ImVec2 ball_pos(0, 0); static bool ball_placed = false;
 
 static void DrawBall(float width, float height) {
-    float base_size = 90.0f;   
+    float base_size = 90.0f;
     if (!ball_placed) { ball_pos = ImVec2(width - base_size - 20.0f, height * 0.35f); ball_placed = true; }
 
     ImGui::SetNextWindowPos(ball_pos, ImGuiCond_Always); ImGui::SetNextWindowSize(ImVec2(base_size, base_size));
@@ -803,14 +808,14 @@ static void DrawMenu() {
 
     ImVec2 p = ImGui::GetWindowPos(); ImVec2 sz = ImGui::GetWindowSize(); ImDrawList* dl = ImGui::GetWindowDrawList();
     ImGuiStyle& style = ImGui::GetStyle(); ImFont* font = ImGui::GetFont();
-    if (!font) { ImGui::End(); return; } 
+    if (!font) { ImGui::End(); return; }
 
     const float HDR_H = 46.0f;
 
     // --- Thanh keo tha MUOT MA (Invisible Button) ---
     ImGui::SetCursorPos(ImVec2(0, 0));
     ImGui::InvisibleButton("##title_drag", ImVec2(sz.x - 80, HDR_H));
-    
+
     static ImVec2 drag_offset(0, 0);
     if (ImGui::IsItemActivated()) {
         drag_offset = ImVec2(ImGui::GetIO().MousePos.x - p.x, ImGui::GetIO().MousePos.y - p.y);
@@ -825,7 +830,7 @@ static void DrawMenu() {
         float f = (float)i / (float)(NSEG - 1);
         ImU32 c = LerpCol(COL_HDR_TOP, COL_HDR_BOT, f);
         float y0 = p.y + seg_h * (float)i;
-        float y1 = p.y + seg_h * (float)(i + 1) + 0.5f; 
+        float y1 = p.y + seg_h * (float)(i + 1) + 0.5f;
         float rnd = (i == 0) ? style.WindowRounding : 0.0f;
         ImDrawFlags fl = (i == 0) ? ImDrawFlags_RoundCornersTop : 0;
         dl->AddRectFilled(ImVec2(p.x, y0), ImVec2(p.x + sz.x, y1), c, rnd, fl);
@@ -844,7 +849,7 @@ static void DrawMenu() {
     dl->AddLine(ImVec2(cc.x + xr, cc.y - xr), ImVec2(cc.x - xr, cc.y + xr), COL_TEXT_WHITE, 2.4f);
 
     ImGui::SetCursorPos(ImVec2(sz.x - 42 - 34, 9));
-    if (ImGui::InvisibleButton("##minimize", ImVec2(34, 28))) menu_open = false; 
+    if (ImGui::InvisibleButton("##minimize", ImVec2(34, 28))) menu_open = false;
     ImVec2 mm = ImGui::GetItemRectMin(); ImVec2 mx = ImGui::GetItemRectMax(); ImVec2 mc((mm.x + mx.x) * 0.5f, (mm.y + mx.y) * 0.5f);
     dl->AddLine(ImVec2(mc.x - 7.0f, mc.y), ImVec2(mc.x + 7.0f, mc.y), COL_TEXT_WHITE, 2.4f);
 
@@ -856,7 +861,7 @@ static void DrawMenu() {
     {
         DrawSparks(ImGui::GetWindowPos(), ImGui::GetWindowSize(), 22);
         float child_width = ImGui::GetWindowWidth();
-        
+
         auto TabButton = [&font, child_width](const char* label, int id, int& current) {
             ImGui::PushID(id); ImVec2 size(130, 44); ImGui::SetCursorPosX((child_width - size.x) * 0.5f);
             ImVec2 pos = ImGui::GetCursorScreenPos();
@@ -866,16 +871,16 @@ static void DrawMenu() {
             ImGui::GetWindowDrawList()->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), bg_col, 7.0f);
             ImVec2 textSize = font->CalcTextSizeA(TAB_FONT_SIZE, 100000.0f, 0.0f, label);
             ImGui::GetWindowDrawList()->AddText(font, TAB_FONT_SIZE, ImVec2(pos.x + (size.x - textSize.x) * 0.5f, pos.y + (size.y - textSize.y) * 0.5f), COL_TEXT_WHITE, label);
-            ImGui::PopID(); ImGui::Dummy(ImVec2(0, 2)); 
+            ImGui::PopID(); ImGui::Dummy(ImVec2(0, 2));
         };
-        ImGui::SetCursorPosY(10); 
+        ImGui::SetCursorPosY(10);
         TabButton("ESP", 0, current_tab); TabButton("Aim", 1, current_tab); TabButton("Function", 2, current_tab); TabButton("Item", 3, current_tab);
     }
     ImGui::EndChild();
     ImGui::PopStyleColor();
 
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.045f, 0.055f, 0.095f, 1.00f));
-    ImGui::SetCursorPos(ImVec2(166, body_y)); 
+    ImGui::SetCursorPos(ImVec2(166, body_y));
     ImGui::BeginChild("RightContent", ImVec2(sz.x - 174.0f, body_h), true);
     {
         // Scroll state: frame dau tien sau resume -> khoi phuc gia tri da luu
@@ -889,16 +894,16 @@ static void DrawMenu() {
         } else {
             g_saved_scroll_y = ImGui::GetScrollY();
         }
-        
+
         DrawSparks(ImGui::GetWindowPos(), ImGui::GetWindowSize(), 48);
         ImGui::Indent(12); ImGui::Dummy(ImVec2(0, 4));
-        
+
         if (current_tab == 0) {
             CustomCheckbox("ESP Enabled", &esp_enabled);
-            ImGui::Dummy(ImVec2(0, 4)); ImGui::Separator(); 
-            ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "ESP Settings"); 
-            
-            CustomCheckbox("Line", &esp_settings[0]); ImGui::SameLine(180); CustomCheckbox("Box", &esp_settings[1]); 
+            ImGui::Dummy(ImVec2(0, 4)); ImGui::Separator();
+            ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "ESP Settings");
+
+            CustomCheckbox("Line", &esp_settings[0]); ImGui::SameLine(180); CustomCheckbox("Box", &esp_settings[1]);
             CustomCheckbox("Mobs", &esp_enemy_count); ImGui::SameLine(180); CustomCheckbox("HP Bar", &esp_settings[3]);
             CustomCheckbox("HP Text", &esp_settings[4]); ImGui::SameLine(180); CustomCheckbox("Names", &esp_settings[5]);
             CustomCheckbox("Distance", &esp_settings[6]); ImGui::SameLine(180); CustomCheckbox("Boss Indicator", &esp_settings[7]);
@@ -906,29 +911,29 @@ static void DrawMenu() {
             // Line position inline
             ImGui::Dummy(ImVec2(0, 4));
             const char* line_pos_items[] = { "Top", "Center", "Bottom" };
-            CustomComboBox("##LinePos", &esp_line_origin, line_pos_items, 3, 160.0f); 
+            CustomComboBox("##LinePos", &esp_line_origin, line_pos_items, 3, 160.0f);
             ImGui::SameLine();
             ImGui::AlignTextToFramePadding();
-            ImGui::Text("Line Position"); 
+            ImGui::Text("Line Position");
 
-            ImGui::Dummy(ImVec2(0, 8)); ImGui::Separator(); 
-            ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "Enemies"); 
+            ImGui::Dummy(ImVec2(0, 8)); ImGui::Separator();
+            ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "Enemies");
             CustomCheckbox("Enemies", &esp_enemies);
 
-            ImGui::Dummy(ImVec2(0, 8)); ImGui::Separator(); 
-            ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "NPC"); 
+            ImGui::Dummy(ImVec2(0, 8)); ImGui::Separator();
+            ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "NPC");
             for (int i = 0; i < npc_count; i++) CustomCheckbox(npc_names[i], &npc_toggles[i]);
 
-            ImGui::Dummy(ImVec2(0, 8)); ImGui::Separator(); 
-            ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "Bosses"); 
+            ImGui::Dummy(ImVec2(0, 8)); ImGui::Separator();
+            ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "Bosses");
             CustomCheckbox("Boss ESP", &esp_boss);
 
             // ===== PHAN ITEMS MOI =====
-            ImGui::Dummy(ImVec2(0, 8)); ImGui::Separator(); 
-            ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "Items"); 
+            ImGui::Dummy(ImVec2(0, 8)); ImGui::Separator();
+            ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "Items");
             for (int i = 0; i < item_count; i++) {
                 CustomCheckbox(item_names[i], &item_toggles[i]);
-            
+
             }
 
         } else if (current_tab == 1) {
@@ -955,9 +960,9 @@ static void DrawMenu() {
         ImGui::Dummy(ImVec2(0, 20)); ImGui::SetCursorPosX((win_w - tw) * 0.5f);
         ImGui::TextColored(ImVec4(1,1,1,1), "%s", text);
         ImGui::Dummy(ImVec2(0, 25));
-        
+
         float bw = 90.0f; float spacing = 20.0f; float start_x = (win_w - (bw * 2 + spacing)) * 0.5f; ImGui::SetCursorPosX(start_x);
-        
+
         auto CenterButton = [](const char* label, ImVec2 size) {
             ImVec2 pos = ImGui::GetCursorScreenPos();
             bool pressed = ImGui::InvisibleButton(label, size);
@@ -981,7 +986,7 @@ static void DrawMenu() {
 static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
     if (menu_disabled) return orig_eglSwapBuffers(dpy, surf);
     if (!orig_eglSwapBuffers) return EGL_FALSE;
-    
+
     if (!imgui_ready) {
         init_imgui();
     }
@@ -1000,7 +1005,7 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
             glViewport(0, 0, width, height);
             ImGui_ImplOpenGL3_NewFrame(); ImGui::NewFrame();
 
-            RunESP();   
+            RunESP();
             if (menu_open) DrawMenu(); else DrawBall((float)width, (float)height);
 
             ImGui::Render(); ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
@@ -1009,22 +1014,45 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
     return orig_eglSwapBuffers(dpy, surf);
 }
 
-extern "C" JNIEXPORT void JNICALL
-Java_com_andreo_terraria_MainActivity_startHook(JNIEnv*, jobject) {
-    if (is_hooked) return;
-    LOGI("=== BAT DAU KHOI TAO SHADOWHOOK ===");
+static bool g_hook_thread_started = false;
+
+static void* hook_worker(void*) {
     int init_res = shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
-    if (init_res != 0) { LOGE("Loi khoi tao ShadowHook: %d", init_res); return; }
-    shadowhook_hook_sym_name("libEGL.so", "eglSwapBuffers", (void*)hook_eglSwapBuffers, (void**)&orig_eglSwapBuffers);
-    is_hooked = true;
-    LOGI("=== DA CAI HOOK XONG ===");
+    if (init_res != 0) { LOGE("Loi khoi tao ShadowHook: %d", init_res); return nullptr; }
+    // Khi chay trong process game (patch APK game), onCreate cua ta co the chay
+    // TRUOC khi Unity nap libEGL.so -> thu lai toi da 30s cho den khi lib co mat.
+    for (int i = 0; i < 300; i++) {
+        if (shadowhook_hook_sym_name("libEGL.so", "eglSwapBuffers",
+                (void*)hook_eglSwapBuffers, (void**)&orig_eglSwapBuffers)) {
+            is_hooked = true;
+            LOGI("=== DA HOOK eglSwapBuffers (lan thu %d) ===", i + 1);
+            return nullptr;
+        }
+        usleep(100 * 1000);
+    }
+    LOGE("Khong hook duoc eglSwapBuffers sau 30s");
+    return nullptr;
 }
 
 extern "C" JNIEXPORT void JNICALL
+Java_com_andreo_terraria_MainActivity_startHook(JNIEnv*, jobject) {
+    if (is_hooked || g_hook_thread_started) return;
+    g_hook_thread_started = true;
+    LOGI("=== BAT DAU KHOI TAO SHADOWHOOK (background thread) ===");
+    pthread_t t;
+    if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
+    else g_hook_thread_started = false;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
 Java_com_andreo_terraria_MainActivity_nativeOnTouch(JNIEnv*, jobject, jint action, jfloat x, jfloat y) {
-    if (menu_disabled || !imgui_ready) return;
+    if (menu_disabled || !imgui_ready) return JNI_FALSE;
     ImGuiIO& io = ImGui::GetIO();
     io.AddMousePosEvent(x, y);
     if (action == 0) io.AddMouseButtonEvent(0, true);
     else if (action == 1 || action == 3) io.AddMouseButtonEvent(0, false);
+    // Tra ve TRUE khi menu/bong bong dang giu cham -> dispatchTouchEvent cua
+    // game se "an" event (khong cho game nhan cam ung qua menu).
+    // Cham ngoai menu -> FALSE -> game van nhan cam ung binh thuong.
+    return (io.WantCaptureMouse) ? JNI_TRUE : JNI_FALSE;
 }

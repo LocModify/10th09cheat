@@ -24,7 +24,8 @@ public class MainActivity extends Activity {
     private GLSurfaceView glView;
 
     public native void startHook();
-    public native void nativeOnTouch(int action, float x, float y);
+    // Tra ve true neu menu dang giu event (de game an touch khi cham vao menu)
+    public native boolean nativeOnTouch(int action, float x, float y);
     public native void initNativeCrashHandler(String path);
     public native void loadFontFromAssets(byte[] fontData);
     public native void loadIconFromAssets(int w, int h, int[] pixels);
@@ -69,15 +70,15 @@ public class MainActivity extends Activity {
         try {
             InputStream is = getAssets().open("icon.png");
             BitmapFactory.Options options = new BitmapFactory.Options();
-            options.inPreferredConfig = Bitmap.Config.ARGB_8888; 
-            options.inScaled = false; 
+            options.inPreferredConfig = Bitmap.Config.ARGB_8888;
+            options.inScaled = false;
             Bitmap bitmap = BitmapFactory.decodeStream(is, null, options);
-            
+
             int width = bitmap.getWidth();
             int height = bitmap.getHeight();
             int[] pixels = new int[width * height];
             bitmap.getPixels(pixels, 0, width, 0, 0, width, height);
-            
+
             loadIconFromAssets(width, height, pixels);
             bitmap.recycle();
             is.close();
@@ -94,7 +95,7 @@ public class MainActivity extends Activity {
         glView.setRenderer(new GLSurfaceView.Renderer() {
             @Override
             public void onSurfaceCreated(GL10 gl, EGLConfig config) {
-                resetImgui(); 
+                resetImgui();
             }
             @Override
             public void onSurfaceChanged(GL10 gl, int width, int height) {}
@@ -119,16 +120,16 @@ public class MainActivity extends Activity {
     }
 
     @Override
-    protected void onResume() { 
-        super.onResume(); 
-        if (glView != null) glView.onResume(); 
+    protected void onResume() {
+        super.onResume();
+        if (glView != null) glView.onResume();
         startHook(); // Ep khoi tao lai hook khi resume (neu process bi khoi dong lai)
     }
 
     @Override
-    protected void onPause() { 
-        super.onPause(); 
-        pauseImgui(); 
-        if (glView != null) glView.onPause(); 
+    protected void onPause() {
+        super.onPause();
+        pauseImgui();
+        if (glView != null) glView.onPause();
     }
 }
