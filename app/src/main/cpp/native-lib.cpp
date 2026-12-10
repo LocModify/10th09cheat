@@ -824,3 +824,38 @@ Java_com_unity3d_player_UnityPlayerActivity_nativeOnTouch(JNIEnv*, jobject, jint
     else if (action == 1 || action == 3) io.AddMouseButtonEvent(0, false);
     return (io.WantCaptureMouse) ? JNI_TRUE : JNI_FALSE;
 }
+
+// ==================== JNI CHO APP DEBUG (MainActivity) ====================
+extern "C" JNIEXPORT void JNICALL Java_com_andreo_terraria_MainActivity_startHook(JNIEnv*, jobject) {
+    // JNI_OnLoad da tu chay hook roi
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_com_andreo_terraria_MainActivity_nativeOnTouch(JNIEnv*, jobject, jint action, jfloat x, jfloat y) {
+    if (menu_disabled || !imgui_ready) return JNI_FALSE;
+    ImGuiIO& io = ImGui::GetIO();
+    io.AddMousePosEvent(x, y);
+    if (action == 0) io.AddMouseButtonEvent(0, true); 
+    else if (action == 1 || action == 3) io.AddMouseButtonEvent(0, false);
+    return (io.WantCaptureMouse) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_andreo_terraria_MainActivity_initNativeCrashHandler(JNIEnv*, jobject, jstring path) {
+    // Bo qua
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_andreo_terraria_MainActivity_loadFontFromAssets(JNIEnv*, jobject, jbyteArray fontData) {
+    // Bo qua vi da tu load font he thong
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_andreo_terraria_MainActivity_loadIconFromAssets(JNIEnv*, jobject, jint w, jint h, jintArray pixels) {
+    // Bo qua
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_andreo_terraria_MainActivity_resetImgui(JNIEnv*, jobject) {
+    if (ImGui::GetCurrentContext() != nullptr && g_backend_ready) ImGui_ImplOpenGL3_Shutdown();
+    g_backend_ready = false; imgui_ready = false; g_need_restore_scroll = true;
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_andreo_terraria_MainActivity_pauseImgui(JNIEnv*, jobject) {
+    g_need_restore_scroll = true;
+}
