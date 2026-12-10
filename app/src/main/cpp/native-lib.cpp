@@ -12,6 +12,7 @@
 #include <chrono>
 #include <cmath>
 #include <vector>
+#include <cstdint>
 
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -88,7 +89,7 @@ static ImU32 LerpCol(ImU32 a, ImU32 b, float f) {
 
 // ==================== ESP ENGINE ====================
 struct EspTarget {
-    float cx, cy; float w, h; float hp, maxhp; float dist_tiles; const char* name; ImU32 color;
+    float cx, cy; float w, h; float hp, maxhp; float dist_tiles; char name[64]; bool is_boss; ImU32 color;
 };
 
 static std::vector<EspTarget> g_esp_targets;
@@ -155,41 +156,276 @@ static void DrawBossIndicator(ImDrawList* dl, float sw, float sh, float bx, floa
     }
 }
 
-// ==================== DEMO GIA LAP MUC TIEU ====================
-struct DemoEnt { float frac; int kind; float w, h; float hp, maxhp; float dist0, dist_amp; const char* name; ImU32 color; };
-static DemoEnt g_demo_ents[] = {
-    { 0.30f, 0,  60.0f, 126.0f,  100.0f, 100.0f,  8.0f, 3.0f, "Steve",          IM_COL32(255, 64, 64, 255) },
-    { 0.62f, 0,  60.0f, 126.0f,   34.0f, 100.0f, 14.0f, 5.0f, "MaxFire99",      IM_COL32(255, 64, 64, 255) },
-    { 0.14f, 0,  54.0f, 120.0f,   45.0f,  45.0f, 21.0f, 4.0f, "Zombie",         IM_COL32(255,150, 40, 255) },
-    { 0.80f, 0,  48.0f,  66.0f,   25.0f,  25.0f, 26.0f, 6.0f, "Blue Slime",     IM_COL32(255,150, 40, 255) },
-    { 0.42f, 1,  66.0f,  60.0f,   40.0f,  40.0f, 18.0f, 7.0f, "Demon Eye",      IM_COL32(255,150, 40, 255) },
-    { 0.52f, 1, 200.0f, 230.0f,  860.0f,1400.0f, 33.0f, 8.0f, "Eye of Cthulhu", IM_COL32(178, 70,255, 255) },
-};
-static const int DEMO_N = (int)(sizeof(g_demo_ents) / sizeof(g_demo_ents[0]));
+// ==================== IL2CPP RUNTIME BRIDGE (ESP Enemies) ====================
+// Doc bo nho game qua il2cpp API cua libil2cpp.so — khong link truc tiep.
+// Instance field offsets lay cu: dump.cs (Il2CppDumper) cho ban 1.4.4 mobile.
 
-static void CollectDemoTargets(float screenW, float screenH) {
-    g_esp_targets.clear();
-    float t = (float)ImGui::GetTime();
-    float ground_y = screenH * 0.72f;
+namespace il2 {
+static void* (*f_domain_get)();
+static void* (*f_domain_assemblies)(void*, size_t*);
+static void* (*f_assembly_image)(void*);
+static const char* (*f_image_name)(void*);
+static void* (*f_class_from_name)(void*, const char*, const char*);
+static void* (*f_field_from_name)(void*, const char*);
+static void* (*f_method_from_name)(void*, const char*, int);
+static void (*f_field_static_get)(void*, void*);
+static int (*f_string_len)(void*);
+static char16_t* (*f_string_chars)(void*);
+static bool inited = false;
+static void* game_image_cache = nullptr;
 
-    for (int i = 0; i < DEMO_N; i++) {
-        DemoEnt& e = g_demo_ents[i];
-        EspTarget tgt;
-        tgt.name  = e.name; tgt.color = e.color; tgt.hp    = e.hp;
-        tgt.maxhp = e.maxhp; tgt.w     = e.w;    tgt.h     = e.h;
-        tgt.dist_tiles = e.dist0 + sinf(t * 0.25f + (float)i * 1.7f) * e.dist_amp;
+static bool init() {
+    if (inited) return f_domain_get != nullptr;
+    inited = true;
+    void* h = dlopen("libil2cpp.so", RTLD_LAZY | RTLD_GLOBAL);
+    if (!h) { LOGE("ESP: khong mo duoc libil2cpp.so"); return false; }
+    f_domain_get       = (void* (*)())dlsym(h, "il2cpp_domain_get");
+    f_domain_assemblies= (void* (*)(void*, size_t*))dlsym(h, "il2cpp_domain_get_assemblies");
+    f_assembly_image   = (void* (*)(void*))dlsym(h, "il2cpp_assembly_get_image");
+    f_image_name       = (const char* (*)(void*))dlsym(h, "il2cpp_image_get_name");
+    f_class_from_name  = (void* (*)(void*, const char*, const char*))dlsym(h, "il2cpp_class_from_name");
+    f_field_from_name  = (void* (*)(void*, const char*))dlsym(h, "il2cpp_class_get_field_from_name");
+    f_method_from_name = (void* (*)(void*, const char*, int))dlsym(h, "il2cpp_class_get_method_from_name");
+    f_field_static_get = (void (*)(void*, void*))dlsym(h, "il2cpp_field_static_get_value");
+    f_string_len       = (int (*)(void*))dlsym(h, "il2cpp_string_length");
+    f_string_chars     = (char16_t* (*)(void*))dlsym(h, "il2cpp_string_chars");
+    return f_domain_get && f_class_from_name && f_method_from_name && f_field_static_get;
+}
 
-        if (e.kind == 0) {
-            float hop = fabsf(sinf(t * 1.6f + (float)i)) * 6.0f;
-            tgt.cx = screenW * e.frac + sinf(t * 0.35f + (float)i * 2.1f) * screenW * 0.07f;
-            tgt.cy = ground_y + hop - e.h * 0.5f;
-        } else {
-            float fly_y = (e.h > 100.0f) ? 0.30f : 0.42f;
-            tgt.cx = screenW * e.frac + sinf(t * 0.30f + (float)i) * screenW * 0.13f;
-            tgt.cy = screenH * fly_y + cosf(t * 0.9f + (float)i) * 26.0f;
-        }
-        g_esp_targets.push_back(tgt);
+static void* game_image() {
+    if (game_image_cache) return game_image_cache;
+    if (!init() || !f_domain_get()) return nullptr;
+    size_t n = 0;
+    void** asms = nullptr;
+    f_domain_assemblies(f_domain_get(), &n);
+    if (!n) return nullptr;
+    asms = (void**)f_domain_assemblies(f_domain_get(), &n);
+    if (!asms || !f_image_name) return nullptr;
+    for (size_t i = 0; i < n; i++) {
+        void* img = f_assembly_image ? f_assembly_image(asms[i]) : nullptr;
+        if (img && strstr(f_image_name(img), "Assembly-CSharp")) { game_image_cache = img; return img; }
     }
+    return nullptr;
+}
+} // namespace il2
+
+struct V2 { float x, y; };
+
+static void* g_main_class = nullptr;
+static void* g_sets_class = nullptr;
+static void* g_main_npc_field = nullptr;
+static void* g_main_player_field = nullptr;
+static void* g_main_view_field = nullptr;
+static void* g_m_get_screenpos = nullptr;
+static void* g_m_get_screenw = nullptr;
+static void* g_m_get_screenh = nullptr;
+static void* g_m_get_myplayer = nullptr;
+static void* g_m_get_zoom = nullptr;
+static void* g_set_critter = nullptr;
+static void* g_set_bossbest = nullptr;
+static void* g_set_projnpc = nullptr;
+static bool  g_rt_ok = false;
+
+// ---- NPCID fallback theo dump.cs mobile (remap khac PC: EoW=13/14/15, Vortex tower=422...) ----
+static const int kBossIds[] = {
+    4, 13, 14, 15, 35, 50, 68, 113, 114, 125, 126, 127, 128, 129, 130, 131,
+    134, 135, 136, 222, 245, 246, 247, 248, 249, 262, 263, 264, 266, 268,
+    325, 327, 328, 344, 345, 346, 370, 392, 393, 394, 395, 396, 397, 398,
+    400, 401, 422, 439, 440, 454, 455, 456, 457, 458, 459, 473, 474, 475,
+    476, 491, 493, 507, 517, 618, 636, 657, 668
+};
+static const int kCritterIds[] = {
+    46, 47, 55, 57, 74, 148, 149, 168, 220, 230, 252, 258, 297, 298, 300,
+    303, 337, 355, 356, 357, 358, 359, 360, 361, 442, 443, 445, 447, 592, 593, 669
+};
+
+static bool InIdList(const int* list, int count, int id) {
+    for (int i = 0; i < count; i++) if (list[i] == id) return true;
+    return false;
+}
+
+static void* Field(void* klass, const char* name) {
+    return (klass && il2::f_field_from_name) ? il2::f_field_from_name(klass, name) : nullptr;
+}
+
+static bool EspInitRuntime() {
+    if (g_rt_ok) return true;
+    if (!il2::init()) return false;
+    void* img = il2::game_image();
+    if (!img) return false;
+    if (!g_main_class) g_main_class = il2::f_class_from_name(img, "Terraria", "Main");
+    if (!g_main_class) return false;
+    if (!g_sets_class) g_sets_class = il2::f_class_from_name(img, "Terraria", "NPCID/Sets");
+    if (!g_main_npc_field)   g_main_npc_field   = Field(g_main_class, "npc");
+    if (!g_main_player_field) g_main_player_field = Field(g_main_class, "player");
+    if (!g_main_view_field)  g_main_view_field  = Field(g_main_class, "GameViewMatrix");
+    if (!g_m_get_screenpos)  g_m_get_screenpos  = il2::f_method_from_name(g_main_class, "get_screenPosition", 0);
+    if (!g_m_get_screenw)    g_m_get_screenw    = il2::f_method_from_name(g_main_class, "get_screenWidth", 0);
+    if (!g_m_get_screenh)    g_m_get_screenh    = il2::f_method_from_name(g_main_class, "get_screenHeight", 0);
+    if (!g_m_get_myplayer)   g_m_get_myplayer   = il2::f_method_from_name(g_main_class, "get_myPlayer", 0);
+    if (g_main_view_field && !g_m_get_zoom) {
+        void* svm = nullptr;
+        il2::f_field_static_get(g_main_view_field, &svm);
+        if (svm) { // klass pointer nam o dau object
+            void* svm_class = *(void**)svm;
+            g_m_get_zoom = il2::f_method_from_name(svm_class, "get_RenderZoom", 0);
+            if (!g_m_get_zoom) g_m_get_zoom = il2::f_method_from_name(svm_class, "get_Zoom", 0);
+        }
+    }
+    if (g_sets_class) {
+        if (!g_set_critter)  g_set_critter  = Field(g_sets_class, "CountsAsCritter");
+        if (!g_set_bossbest) g_set_bossbest = Field(g_sets_class, "ShouldBeCountedAsBossForBestiary");
+        if (!g_set_projnpc)  g_set_projnpc  = Field(g_sets_class, "ProjectileNPC");
+    }
+    g_rt_ok = g_main_npc_field && g_m_get_screenpos;
+    if (!g_rt_ok) LOGI("ESP: chua resolve duoc Main.npc / get_screenPosition");
+    return g_rt_ok;
+}
+
+// Il2CppArray: obj(16) bounds(8) max_length(4) [pad4] vector(0x20)
+static bool GetStaticArray(void* field, void** outData, int* outLen) {
+    if (!field || !il2::f_field_static_get) return false;
+    void* arr = nullptr;
+    il2::f_field_static_get(field, &arr);
+    if (!arr) return false;
+    int len = *(int*)((char*)arr + 0x18);
+    if (len <= 0) return false;
+    *outLen = len;
+    *outData = (void*)((char*)arr + 0x20);
+    return true;
+}
+
+static bool GetSetBool(void* field, int id) {
+    void* data = nullptr; int len = 0;
+    if (!GetStaticArray(field, &data, &len) || id < 0 || id >= len) return false;
+    return ((const uint8_t*)data)[id] != 0;
+}
+
+// Il2CppString (UTF-16) -> UTF-8
+static bool ReadString(void* obj, int fieldOff, char* out, int cap) {
+    if (!obj || !il2::f_string_len || !il2::f_string_chars) return false;
+    void* s = *(void**)((char*)obj + fieldOff);
+    if (!s) return false;
+    int n = il2::f_string_len(s);
+    const char16_t* chars = il2::f_string_chars(s);
+    if (n <= 0 || !chars) return false;
+    int o = 0;
+    for (int i = 0; i < n && o < cap - 4; i++) {
+        char16_t c = chars[i];
+        if (c < 0x80) { if (c < 0x20 && c != ' ') continue; out[o++] = (char)c; }
+        else if (c < 0x800) {
+            out[o++] = (char)(0xC0 | (c >> 6)); out[o++] = (char)(0x80 | (c & 0x3F));
+        } else {
+            out[o++] = (char)(0xE0 | (c >> 12));
+            out[o++] = (char)(0x80 | ((c >> 6) & 0x3F));
+            out[o++] = (char)(0x80 | (c & 0x3F));
+        }
+    }
+    out[o] = 0;
+    return o > 0;
+}
+
+// ---- camera / player ----
+static V2 GetCam() {
+    if (!g_m_get_screenpos) return {0, 0};
+    return ((V2 (*)(void*))(*(void**)g_m_get_screenpos))(g_m_get_screenpos);
+}
+static V2 GetZoom() {
+    if (!g_main_view_field || !g_m_get_zoom) return {1.0f, 1.0f};
+    void* svm = nullptr;
+    il2::f_field_static_get(g_main_view_field, &svm);
+    if (!svm) return {1.0f, 1.0f};
+    V2 z = ((V2 (*)(void*, void*))(*(void**)g_m_get_zoom))(svm, g_m_get_zoom);
+    if (z.x <= 0.01f || z.y <= 0.01f) return {1.0f, 1.0f};
+    return z;
+}
+static bool GetPlayerPos(float* px, float* py) {
+    void* data = nullptr; int len = 0;
+    if (!g_main_player_field || !g_m_get_myplayer) return false;
+    if (!GetStaticArray(g_main_player_field, &data, &len)) return false;
+    int my = ((int (*)(void*))(*(void**)g_m_get_myplayer))(g_m_get_myplayer);
+    if (my < 0 || my >= len) return false;
+    void* p = ((void**)data)[my];
+    if (!p) return false;
+    *px = *(float*)((char*)p + 0x14);  // Entity.position
+    *py = *(float*)((char*)p + 0x18);
+    return true;
+}
+
+// ==================== ESP SCANNER (enemies + boss) ====================
+static void ScanESP(float sw, float sh) {
+    g_esp_targets.clear();
+    if (!esp_enemies && !esp_boss) return;
+    if (!EspInitRuntime()) return;
+
+    void* npcData = nullptr; int npcLen = 0;
+    if (!GetStaticArray(g_main_npc_field, &npcData, &npcLen)) return;
+
+    V2 cam = GetCam();
+    V2 zoom = GetZoom();
+
+    float px = 0.0f, py = 0.0f;
+    GetPlayerPos(&px, &py);
+
+    for (int i = 0; i < npcLen; i++) {
+        void* npc = ((void**)npcData)[i];
+        if (!npc) continue;
+        const char* base = (const char*)npc;
+
+        if (*(const uint8_t*)(base + 0x49) == 0) continue;          // NPC.active
+        int life = *(const int*)(base + 0x1C0);                     // NPC.life
+        if (life <= 0) continue;
+        if (*(const uint8_t*)(base + 0x268)) continue;              // NPC.friendly
+        if (*(const uint8_t*)(base + 0x23C)) continue;              // NPC.townNPC
+
+        int type   = *(const int*)(base + 0x164);                   // NPC.type
+        int netID  = *(const int*)(base + 0x230);                   // NPC.netID
+        if (netID <= 0) netID = type;
+        bool bossFlag = *(const uint8_t*)(base + 0x214) != 0;       // NPC.boss
+
+        bool isBoss = bossFlag
+            || GetSetBool(g_set_bossbest, netID)
+            || InIdList(kBossIds, sizeof(kBossIds) / sizeof(int), netID);
+        bool isCritter = GetSetBool(g_set_critter, netID)
+            || InIdList(kCritterIds, sizeof(kCritterIds) / sizeof(int), netID);
+        bool isProjNpc = GetSetBool(g_set_projnpc, netID);
+        if (isCritter || isProjNpc) continue;
+
+        if (esp_enemies && !isBoss) { /* enemy */ }
+        else if (esp_boss && isBoss) { /* boss */ }
+        else continue;
+
+        float wx = *(const float*)(base + 0x14);                    // Entity.position
+        float wy = *(const float*)(base + 0x18);
+        int w  = *(const int*)(base + 0x3C);                        // Entity.width
+        int h  = *(const int*)(base + 0x40);                        // Entity.height
+        if (w <= 0 || h <= 0) continue;
+
+        float bw = w * zoom.x, bh = h * zoom.y;
+        float cx = (wx - cam.x) * zoom.x + bw * 0.5f;
+        float cy = (wy - cam.y) * zoom.y + bh * 0.5f;
+
+        bool offscreen = (cx + bw * 0.5f < 0.0f || cx - bw * 0.5f > sw ||
+                          cy + bh * 0.5f < 0.0f || cy - bh * 0.5f > sh);
+        if (offscreen && !isBoss) continue;                          // boss giu cho indicator
+
+        EspTarget t;
+        memset(&t, 0, sizeof(EspTarget));
+        t.cx = cx; t.cy = cy; t.w = bw; t.h = bh;
+        t.hp = (float)life;
+        t.maxhp = (float)(*(const int*)(base + 0x1C4));              // NPC.lifeMax
+        if (t.maxhp <= 0) t.maxhp = (t.hp > 0) ? t.hp : 1.0f;
+        float dcx = wx + w * 0.5f - px;
+        float dcy = wy + h * 0.5f - py;
+        t.dist_tiles = sqrtf(dcx * dcx + dcy * dcy) / 16.0f;
+        t.is_boss = isBoss;
+        t.color = isBoss ? IM_COL32(178, 70, 255, 255) : IM_COL32(255, 150, 40, 255);
+        if (!ReadString(npc, 0xE0, t.name, sizeof(t.name)))          // NPC.name
+            snprintf(t.name, sizeof(t.name), "#%d", netID);
+        g_esp_targets.push_back(t);
+        if (g_esp_targets.size() >= 200) break;
+    }
+    (void)g_m_get_screenw; (void)g_m_get_screenh;                    // sw/sh lay tu EGL surface
 }
 
 static void RunESP() {
@@ -205,7 +441,7 @@ static void RunESP() {
     ImFont* font = ImGui::GetFont();
     if (!font) return; 
 
-    CollectDemoTargets(sw, sh);
+    ScanESP(sw, sh);
     
     ImVec2 origin(sw * 0.5f, sh); 
     if (esp_line_origin == 0) origin = ImVec2(sw * 0.5f, 0.0f);
@@ -233,7 +469,7 @@ static void RunESP() {
             EspText(dl, font, 18.0f, below_y, e.cx, IM_COL32(150, 200, 255, 235), dbuf);
         }
         
-        if (esp_settings[7] && e.maxhp > 500.0f) {
+        if (esp_settings[7] && e.is_boss) {
             DrawBossIndicator(dl, sw, sh, e.cx, e.cy, IM_COL32(255, 50, 50, 255));
         }
     }
