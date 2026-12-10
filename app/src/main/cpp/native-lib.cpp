@@ -1,6 +1,7 @@
 #include <jni.h>
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
+#include "icon_data.h"
 #include <android/log.h>
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
