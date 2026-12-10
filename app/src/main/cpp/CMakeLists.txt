@@ -5,6 +5,7 @@ find_package(shadowhook REQUIRED CONFIG)
 
 add_library(${PROJECT_NAME} SHARED
     native-lib.cpp
+    jni_game_shim.cpp
     imgui/imgui.cpp
     imgui/imgui_draw.cpp
     imgui/imgui_tables.cpp
