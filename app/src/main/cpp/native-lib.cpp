@@ -798,6 +798,18 @@ static void DrawBall(float width, float height) {
         dl->AddImageRounded((ImTextureID)(intptr_t)g_icon_texture, icon_p1, icon_p2, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, base_size * 0.5f, ImDrawFlags_RoundCornersAll);
         ImVec2 center(wp.x + base_size * 0.5f, wp.y + base_size * 0.5f);
         dl->AddCircle(center, base_size * 0.5f - 1.0f, IM_COL32(255, 255, 255, 255), 64, 1.5f);
+    } else {
+        // Khong co icon asset (ban patch vao game — loadIconFromAssets duoc goi
+        // trong app test): ve bong mac dinh de khong bi vo hinh ma van bat cham.
+        ImVec2 c(wp.x + base_size * 0.5f, wp.y + base_size * 0.5f);
+        float r = base_size * 0.5f - 2.0f;
+        dl->AddCircleFilled(c, r, IM_COL32(18, 26, 48, 235), 48);
+        dl->AddCircle(c, r, IM_COL32(74, 118, 224, 255), 48, 2.5f);
+        float bw = r * 0.62f;
+        for (int i = 0; i < 3; i++) {
+            float y = c.y - r * 0.30f + i * r * 0.30f;
+            dl->AddRectFilled(ImVec2(c.x - bw * 0.5f, y - 2.5f), ImVec2(c.x + bw * 0.5f, y + 2.5f), IM_COL32(235, 240, 255, 255), 2.0f);
+        }
     }
     ImGui::End(); ImGui::PopStyleColor();
 }
