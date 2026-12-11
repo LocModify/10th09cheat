@@ -35,6 +35,7 @@ static GLuint g_icon_texture = 0;
 
 static bool menu_disabled = false;
 static bool menu_open = true;
+static bool show_ball = true;
 static bool show_exit_confirm = false;
 
 static bool imgui_ready = false;
@@ -749,7 +750,12 @@ static void DrawMenu() {
             ImVec2 textSize = ImGui::CalcTextSize(label); ImVec2 textPos = ImVec2(pos.x + (size.x - textSize.x) * 0.5f, pos.y + (size.y - textSize.y) * 0.5f - 1.0f);
             ImGui::GetWindowDrawList()->AddText(textPos, IM_COL32(255, 255, 255, 255), label); return pressed;
         };
-        if (CenterButton("Yes", ImVec2(bw, 35))) { menu_open = false; menu_disabled = true; ImGui::CloseCurrentPopup(); }
+        if (CenterButton("Yes", ImVec2(bw, 35))) { 
+    menu_open = false;  // Ẩn bảng menu
+    show_ball = false;  // Ẩn luôn cái bóng tròn
+    // menu_disabled = true;  <-- XÓA HOẶC COMMENT DÒNG NÀY ĐI
+    ImGui::CloseCurrentPopup(); 
+}
         ImGui::SameLine(0, spacing); if (CenterButton("No", ImVec2(bw, 35))) { ImGui::CloseCurrentPopup(); }
         ImGui::EndPopup();
     }
@@ -775,7 +781,8 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
                 glViewport(0, 0, width, height);
                 ImGui_ImplOpenGL3_NewFrame(); ImGui::NewFrame();
                 RunESP();
-                if (menu_open) DrawMenu(); else DrawBall((float)width, (float)height);
+                if (menu_open) DrawMenu(); 
+else if (show_ball) DrawBall((float)width, (float)height);
                 ImGui::Render(); ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
                 glUseProgram(last_program); glBindTexture(GL_TEXTURE_2D, last_texture);
                 glBindBuffer(GL_ARRAY_BUFFER, last_array_buffer);
