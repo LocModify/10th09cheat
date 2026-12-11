@@ -16,6 +16,7 @@
 #include <cmath>
 #include <vector>
 #include <cstdint>
+#include <setjmp.h>
 
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -39,7 +40,7 @@ static bool show_ball = true;
 static bool show_exit_confirm = false;
 
 static bool imgui_ready = false;
-static bool g_backend_ready = false; 
+static bool g_backend_ready = false;
 static int current_tab = 0;
 static bool is_hooked = false;
 static auto last_frame_time = std::chrono::high_resolution_clock::now();
@@ -163,6 +164,8 @@ static void* (*f_array_class_get)(void*, unsigned int);
 static int   (*f_class_is_assignable)(void*, void*);
 static int   (*f_string_len)(void*);
 static char16_t* (*f_string_chars)(void*);
+static void* (*f_nested_types)(void*, void**);   // il2cpp_class_get_nested_types - lay class long
+static const char* (*f_class_get_name)(void*);   // il2cpp_class_get_name
 static bool logged_fail = false;
 static void* game_image_cache = nullptr;
 
@@ -188,6 +191,8 @@ static bool init() {
     f_class_is_assignable = (int (*)(void*, void*))dlsym(h, "il2cpp_class_is_assignable_from");
     f_string_len          = (int (*)(void*))dlsym(h, "il2cpp_string_length");
     f_string_chars        = (char16_t* (*)(void*))dlsym(h, "il2cpp_string_chars");
+    f_nested_types        = (void* (*)(void*, void**))dlsym(h, "il2cpp_class_get_nested_types");
+    f_class_get_name      = (const char* (*)(void*))dlsym(h, "il2cpp_class_get_name");
     return f_domain_get && f_field_from_name && f_class_from_name && f_method_from_name
         && f_field_static_get && f_field_get_value;
 }
@@ -225,8 +230,9 @@ static void* g_bool_arr_class = nullptr;
 // Static field cua Main
 static void* g_main_npc_field = nullptr;      // static NPC[] npc
 static void* g_main_player_field = nullptr;   // static Player[] player
-static void* g_main_myplayer_field = nullptr; // static int myPlayer
-static void* g_main_screenpos_field = nullptr;// static Vector2 screenPosition
+static void* g_main_myplayer_field = nullptr; // static int myPlayer (build cu)
+static void* g_m_get_myplayer = nullptr;      // static int get_myPlayer() - build moi la static property
+static void* g_main_screenpos_field = nullptr;// static Vector2 screenPosition (build cu)
 static void* g_main_view_field = nullptr;     // static GameViewMatrix
 static void* g_m_get_screenpos = nullptr;     // fallback: get_screenPosition()
 
@@ -257,6 +263,18 @@ static void* g_set_projnpc = nullptr;
 static int   g_npc_alive = -1;
 static bool  g_rt_ok = false;
 static bool  g_thread_attached = false;
+
+// ===== Guard chong crash: bat SIGSEGV/SIGBUS xay ra GIUA luc quet ESP =====
+static sigjmp_buf g_esp_jmp;
+static volatile sig_atomic_t g_in_esp_scan = 0;
+static volatile int g_esp_fault_count = 0;
+static struct sigaction g_old_segv, g_old_bus;
+static bool g_esp_guard_installed = false;
+
+// ===== Cache ten NPC theo netID (chi goi get_TypeName toi da 1 lan/loai NPC) =====
+struct NpcNameEntry { int32_t netID; char name[48]; bool valid; };
+static NpcNameEntry g_name_cache[256];
+static int g_name_cache_count = 0;
 
 static const int kBossIds[] = {
     4, 13, 14, 15, 35, 50, 68, 113, 114, 125, 126, 127, 128, 129, 130, 131,
@@ -359,14 +377,85 @@ static bool SafeCopyString(void* s, char* out, int cap) {
     return o > 0;
 }
 
+// ===== Handler loi: neu doc nho xay ra GIUA luc quet ESP thi nhay ra diem an toan, khong crash game =====
+static void EspFaultHandler(int sig, siginfo_t* info, void* uctx) {
+    if (g_in_esp_scan) {
+        // Thu handler cu truoc (GC/GPU cua game co the dung SIGSEGV de quan ly trang nho)
+        struct sigaction* old = (sig == SIGSEGV) ? &g_old_segv : &g_old_bus;
+        if ((old->sa_flags & SA_SIGINFO) && old->sa_sigaction) old->sa_sigaction(sig, info, uctx);
+        else if (old->sa_handler != SIG_DFL && old->sa_handler != SIG_IGN && old->sa_handler != SIG_ERR)
+            old->sa_handler(sig);
+        // Nhay ve diem an toan trong ScanESP - bo qua frame nay thay vi crash
+        g_in_esp_scan = 0;
+        siglongjmp(g_esp_jmp, 1);
+    }
+    // Loi ngoai vung quet ESP: dua ve handler cu cua game/he thong
+    struct sigaction* old2 = (sig == SIGSEGV) ? &g_old_segv : &g_old_bus;
+    if (old2->sa_flags & SA_SIGINFO && old2->sa_sigaction) { old2->sa_sigaction(sig, info, uctx); return; }
+    if (old2->sa_handler == SIG_DFL || old2->sa_handler == SIG_IGN || old2->sa_handler == SIG_ERR) {
+        struct sigaction sa; memset(&sa, 0, sizeof(sa)); sa.sa_handler = SIG_DFL;
+        sigaction(sig, &sa, nullptr);
+        sigset_t m; sigemptyset(&m); sigaddset(&m, sig); sigprocmask(SIG_UNBLOCK, &m, nullptr);
+        raise(sig);
+        return;
+    }
+    old2->sa_handler(sig);
+}
+
+// Doc ten NPC an toan + cache theo netID (khong goi get_TypeName lap lai moi frame)
+static bool ReadNpcName(void* npc, int32_t netID, char* out, int cap) {
+    out[0] = 0;
+    if (netID > 0) {
+        for (int i = 0; i < g_name_cache_count; i++) {
+            if (g_name_cache[i].netID == netID && g_name_cache[i].valid && g_name_cache[i].name[0]) {
+                snprintf(out, cap, "%s", g_name_cache[i].name);
+                return true;
+            }
+        }
+    }
+    char nm[64]; nm[0] = 0;
+    bool got = false;
+    void* s = nullptr;
+    // Uu tien TypeName (ten loai NPC - dung cho filter), fallback _givenName
+    if (g_m_npc_typename) {
+        void* fp = *(void**)g_m_npc_typename;
+        if (fp) {
+            void* ts = ((void* (*)(void*, void*))fp)(npc, g_m_npc_typename);
+            got = SafeCopyString(ts, nm, sizeof(nm));
+        }
+    }
+    if (!got && g_f_givenname && ReadRef(npc, g_f_givenname, &s)) got = SafeCopyString(s, nm, sizeof(nm));
+    if (got && netID > 0 && g_name_cache_count < 256) {
+        NpcNameEntry& e = g_name_cache[g_name_cache_count++];
+        e.netID = netID; e.valid = true;
+        snprintf(e.name, sizeof(e.name), "%s", nm);
+    }
+    if (got) snprintf(out, cap, "%s", nm);
+    return got;
+}
+
 static bool EspInitRuntime() {
     if (g_rt_ok) return true;
     if (!il2::init()) return false;
 
     // Gan thread render vao GC cua il2cpp (chi lam 1 lan) - tranh crash khi goi ham game tu thread EGL
     if (!g_thread_attached && il2::f_thread_attach && il2::f_domain_get) {
-        il2::f_thread_attach(il2::f_domain_get());
+        void* th = il2::f_thread_attach(il2::f_domain_get());
         g_thread_attached = true;
+        if (!th) LOGE("ESP: il2cpp_thread_attach tra ve null");
+    }
+
+    // Cai guard SIGSEGV/SIGBUS 1 lan: moi loi doc nho trong luc quet ESP deu bi bat lai thay vi crash
+    if (!g_esp_guard_installed) {
+        struct sigaction sa;
+        memset(&sa, 0, sizeof(sa));
+        sa.sa_sigaction = EspFaultHandler;
+        sa.sa_flags = SA_SIGINFO | SA_NODEFER;
+        sigemptyset(&sa.sa_mask);
+        sigaction(SIGSEGV, &sa, &g_old_segv);
+        sigaction(SIGBUS, &sa, &g_old_bus);
+        g_esp_guard_installed = true;
+        LOGI("ESP: guard SIGSEGV/SIGBUS da san sang");
     }
 
     void* img = il2::game_image();
@@ -380,7 +469,19 @@ static bool EspInitRuntime() {
     if (!g_main_class) return false;
     if (!g_npc_class) g_npc_class = il2::f_class_from_name(img, "Terraria", "NPC");
     if (!g_player_class) g_player_class = il2::f_class_from_name(img, "Terraria", "Player");
-    if (!g_sets_class) g_sets_class = il2::f_class_from_name(img, "Terraria", "NPCID/Sets");
+    // NPCID thuoc namespace "Terraria.ID", Sets la lop long -> phai di qua nested types
+    if (!g_sets_class) {
+        void* npcid_class = il2::f_class_from_name(img, "Terraria.ID", "NPCID");
+        if (npcid_class && il2::f_nested_types && il2::f_class_get_name) {
+            void* iter = nullptr; void* nk = nullptr;
+            while ((nk = il2::f_nested_types(npcid_class, &iter)) != nullptr) {
+                const char* nn = il2::f_class_get_name(nk);
+                if (nn && strcmp(nn, "Sets") == 0) { g_sets_class = nk; break; }
+            }
+        }
+        if (!g_sets_class) g_sets_class = il2::f_class_from_name(img, "Terraria.ID", "NPCID/Sets");
+        if (!g_sets_class) g_sets_class = il2::f_class_from_name(img, "Terraria", "NPCID/Sets");
+    }
 
     if (il2::f_array_class_get) {
         if (!g_npc_arr_class && g_npc_class) g_npc_arr_class = il2::f_array_class_get(g_npc_class, 1);
@@ -391,6 +492,8 @@ static bool EspInitRuntime() {
     if (!g_main_npc_field)      g_main_npc_field      = Field(g_main_class, "npc");
     if (!g_main_player_field)   g_main_player_field   = Field(g_main_class, "player");
     if (!g_main_myplayer_field) g_main_myplayer_field = Field(g_main_class, "myPlayer");
+    // Build moi 1.4.4.9: myPlayer la static PROPERTY (get_myPlayer), khong con static field
+    if (!g_m_get_myplayer) g_m_get_myplayer = il2::f_method_from_name(g_main_class, "get_myPlayer", 0);
     if (!g_main_screenpos_field) g_main_screenpos_field = Field(g_main_class, "screenPosition");
     if (!g_main_view_field)     g_main_view_field     = Field(g_main_class, "GameViewMatrix");
     if (!g_m_get_screenpos)     g_m_get_screenpos     = il2::f_method_from_name(g_main_class, "get_screenPosition", 0);
@@ -425,10 +528,11 @@ static bool EspInitRuntime() {
     if (!g_rt_ok) {
         static bool logged_fail_once = false;
         if (!logged_fail_once) {
-            LOGI("ESP: resolve that bai | Main=%d npcField=%d npcArr=%d npcClass=%d active=%d life=%d pos=%d screen=%d",
+            LOGI("ESP: resolve that bai | Main=%d npcField=%d npcArr=%d npcClass=%d active=%d life=%d pos=%d screenField=%d screenGet=%d mypField=%d mypGet=%d sets=%d",
                  g_main_class != nullptr, g_main_npc_field != nullptr, g_npc_arr_class != nullptr,
                  g_npc_class != nullptr, g_f_active != nullptr, g_f_life != nullptr,
-                 g_f_pos != nullptr, haveScreen);
+                 g_f_pos != nullptr, g_main_screenpos_field != nullptr, g_m_get_screenpos != nullptr,
+                 g_main_myplayer_field != nullptr, g_m_get_myplayer != nullptr, g_sets_class != nullptr);
             logged_fail_once = true;
         }
     } else {
@@ -495,9 +599,15 @@ static bool GetPlayerPos(float* px, float* py) {
     il2::f_field_static_get(g_main_player_field, &arr);
     void* data = nullptr; int len = 0;
     if (!ReadArrayHeader(arr, g_player_arr_class, &data, &len)) return false;
-    int my = 0;
-    if (g_main_myplayer_field) il2::f_field_static_get(g_main_myplayer_field, &my);
-    if (my < 0 || my >= len) return false;
+    int my = -1;
+    // Build moi 1.4.4.9: myPlayer la static property -> doc qua get_myPlayer()
+    if (g_m_get_myplayer) {
+        void* fp = *(void**)g_m_get_myplayer;
+        if (fp) my = ((int (*)(void*))fp)(g_m_get_myplayer);
+    }
+    if (my < 0 && g_main_myplayer_field) il2::f_field_static_get(g_main_myplayer_field, &my);
+    if (my < 0) my = 0;
+    if (my >= len) return false;
     void* p = ((void**)data)[my];
     if (!p) return false;
     V2 pos = {0.0f, 0.0f};
@@ -528,10 +638,30 @@ static bool AnyNpcToggled() {
     return false;
 }
 
+static void ScanESPInner(float sw, float sh);
+
+// Nom giam: moi loi doc nho trong ScanESP deu bi bat lai thay vi crash game
 static void ScanESP(float sw, float sh) {
     g_esp_targets.clear();
     g_npc_alive = -1;
+    if (g_esp_fault_count >= 5) return; // qua nhieu loi -> ESP da tu tat
     if (!EspInitRuntime()) return;
+    if (sigsetjmp(g_esp_jmp, 1) != 0) {
+        // Co loi doc nho -> khong crash, chi bo qua frame nay
+        g_in_esp_scan = 0;
+        g_esp_fault_count++;
+        g_esp_targets.clear();
+        g_npc_alive = -1;
+        LOGE("ESP: da chan loi doc nho thu %d - bo qua frame, khong crash", g_esp_fault_count);
+        if (g_esp_fault_count >= 5) { esp_enabled = false; LOGE("ESP: qua 5 loi -> tu tat ESP"); }
+        return;
+    }
+    g_in_esp_scan = 1;
+    ScanESPInner(sw, sh);
+    g_in_esp_scan = 0;
+}
+
+static void ScanESPInner(float sw, float sh) {
     if (!il2::f_field_static_get) return;
 
     void* arr = nullptr;
@@ -552,6 +682,12 @@ static void ScanESP(float sw, float sh) {
     for (int i = 0; i < npcLen; i++) {
         void* npc = ((void**)npcData)[i];
         if (!npc) continue;
+        if (((uintptr_t)npc & 0x7) != 0 || (uintptr_t)npc < 0x10000) continue;
+        // Object phai that su la NPC (chan doc rac neu mang bi loi)
+        if (il2::f_class_is_assignable && g_npc_class) {
+            void* npcKlass = *(void**)npc;
+            if (!npcKlass || !il2::f_class_is_assignable(g_npc_class, npcKlass)) continue;
+        }
 
         uint8_t active = 0;
         if (!ReadU8(npc, g_f_active, &active) || !active) continue;
@@ -579,19 +715,9 @@ static void ScanESP(float sw, float sh) {
             || InIdList(kCritterIds, sizeof(kCritterIds) / sizeof(int), netID);
         bool isProjNpc = GetSetBool(g_set_projnpc, netID);
 
-        // Ten NPC doc an toan (kiem tra dung la System.String truoc khi doc)
+        // Ten NPC doc an toan + cache theo netID (khong goi get_TypeName moi frame)
         char nm[64]; nm[0] = 0;
-        bool got_name = false;
-        void* s = nullptr;
-        if (g_f_name && ReadRef(npc, g_f_name, &s)) got_name = SafeCopyString(s, nm, sizeof(nm));
-        if (!got_name && g_f_givenname && ReadRef(npc, g_f_givenname, &s)) got_name = SafeCopyString(s, nm, sizeof(nm));
-        if (!got_name && g_m_npc_typename) {
-            void* fp = *(void**)g_m_npc_typename;
-            if (fp) {
-                void* ts = ((void* (*)(void*, void*))fp)(npc, g_m_npc_typename);
-                got_name = SafeCopyString(ts, nm, sizeof(nm));
-            }
-        }
+        bool got_name = ReadNpcName(npc, netID, nm, sizeof(nm));
 
         if (town) {
             // Town NPC chi hien khi checkbox ten tuong ung duoc bat (Golfer, Wizard...)
@@ -704,19 +830,19 @@ static void init_imgui() {
     if (imgui_ready) return;
     if (ImGui::GetCurrentContext() == nullptr) {
         IMGUI_CHECKVERSION(); ImGui::CreateContext(); ImGuiIO& io = ImGui::GetIO(); io.IniFilename = nullptr;
-        
-        ImFontConfig font_config; 
-        font_config.OversampleH = 3; font_config.OversampleV = 3; 
+
+        ImFontConfig font_config;
+        font_config.OversampleH = 3; font_config.OversampleV = 3;
         font_config.PixelSnapH = true; font_config.FontDataOwnedByAtlas = false;
-        
+
         LoadSystemFont();
-        if (!g_font_data.empty()) { 
-            ImFont* f = io.Fonts->AddFontFromMemoryTTF(g_font_data.data(), g_font_data.size(), 32.0f, &font_config); 
-            if (!f) io.Fonts->AddFontDefault(); 
-            io.FontGlobalScale = 1.0f; 
-        } else { 
-            io.Fonts->AddFontDefault(); 
-            io.FontGlobalScale = 1.3f; 
+        if (!g_font_data.empty()) {
+            ImFont* f = io.Fonts->AddFontFromMemoryTTF(g_font_data.data(), g_font_data.size(), 32.0f, &font_config);
+            if (!f) io.Fonts->AddFontDefault();
+            io.FontGlobalScale = 1.0f;
+        } else {
+            io.Fonts->AddFontDefault();
+            io.FontGlobalScale = 1.3f;
         }
 
         ImGuiStyle& style = ImGui::GetStyle();
@@ -734,9 +860,9 @@ static void init_imgui() {
         colors[ImGuiCol_ScrollbarGrabHovered] = ImVec4(0.26f, 0.32f, 0.46f, 1.00f); colors[ImGuiCol_Button] = ImVec4(0.11f, 0.17f, 0.34f, 1.00f);
         colors[ImGuiCol_ButtonHovered] = ImVec4(0.29f, 0.46f, 0.88f, 1.00f); colors[ImGuiCol_ButtonActive] = ImVec4(0.09f, 0.14f, 0.27f, 1.00f);
     }
-    
+
     if (g_backend_ready && ImGui::GetCurrentContext() != nullptr) { ImGui_ImplOpenGL3_Shutdown(); g_backend_ready = false; }
-    
+
     // --- ĐOẠN CODE LOAD LOGO TỪ /sdcard/icon.png ---
     g_icon_texture = 0;
     int w, h, comp;unsigned char* data = stbi_load_from_memory(my_icon, my_icon_len, &w, &h, &comp, 4);
@@ -750,24 +876,24 @@ static void init_imgui() {
             unsigned char a = data[i*4+3];
             g_icon_pixels[i] = (a << 24) | (b << 16) | (g << 8) | r;
         }
-        
-        glGenTextures(1, &g_icon_texture); 
+
+        glGenTextures(1, &g_icon_texture);
         glBindTexture(GL_TEXTURE_2D, g_icon_texture);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR); 
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, g_icon_w, g_icon_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, g_icon_pixels.data());
-        glGenerateMipmap(GL_TEXTURE_2D); 
+        glGenerateMipmap(GL_TEXTURE_2D);
         glBindTexture(GL_TEXTURE_2D, 0);
-        
+
         stbi_image_free(data);
         LOGI("Da load logo tu /sdcard/icon.png thanh cong!");
     } else {
         LOGE("Khong tim thay /sdcard/icon.png, dung logo mac dinh.");
     }
     // ------------------------------------------------
-    
-    ImGui_ImplOpenGL3_Init("#version 300 es"); 
-    g_backend_ready = true; 
+
+    ImGui_ImplOpenGL3_Init("#version 300 es");
+    g_backend_ready = true;
     imgui_ready = true;
 }
 
@@ -985,11 +1111,11 @@ static void DrawMenu() {
             ImVec2 textSize = ImGui::CalcTextSize(label); ImVec2 textPos = ImVec2(pos.x + (size.x - textSize.x) * 0.5f, pos.y + (size.y - textSize.y) * 0.5f - 1.0f);
             ImGui::GetWindowDrawList()->AddText(textPos, IM_COL32(255, 255, 255, 255), label); return pressed;
         };
-        if (CenterButton("Yes", ImVec2(bw, 35))) { 
+        if (CenterButton("Yes", ImVec2(bw, 35))) {
     menu_open = false;  // Ẩn bảng menu
     show_ball = false;  // Ẩn luôn cái bóng tròn
     // menu_disabled = true;  <-- XÓA HOẶC COMMENT DÒNG NÀY ĐI
-    ImGui::CloseCurrentPopup(); 
+    ImGui::CloseCurrentPopup();
 }
         ImGui::SameLine(0, spacing); if (CenterButton("No", ImVec2(bw, 35))) { ImGui::CloseCurrentPopup(); }
         ImGui::EndPopup();
@@ -1016,7 +1142,7 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
                 glViewport(0, 0, width, height);
                 ImGui_ImplOpenGL3_NewFrame(); ImGui::NewFrame();
                 RunESP();
-                if (menu_open) DrawMenu(); 
+                if (menu_open) DrawMenu();
 else if (show_ball) DrawBall((float)width, (float)height);
                 ImGui::Render(); ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
                 glUseProgram(last_program); glBindTexture(GL_TEXTURE_2D, last_texture);
@@ -1049,12 +1175,12 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     return JNI_VERSION_1_6;
 }
 
-extern "C" JNIEXPORT jboolean JNICALL 
+extern "C" JNIEXPORT jboolean JNICALL
 Java_com_unity3d_player_UnityPlayerActivity_nativeOnTouch(JNIEnv*, jobject, jint action, jfloat x, jfloat y) {
     if (menu_disabled || !imgui_ready) return JNI_FALSE;
     ImGuiIO& io = ImGui::GetIO();
     io.AddMousePosEvent(x, y);
-    if (action == 0) io.AddMouseButtonEvent(0, true); 
+    if (action == 0) io.AddMouseButtonEvent(0, true);
     else if (action == 1 || action == 3) io.AddMouseButtonEvent(0, false);
     return (io.WantCaptureMouse) ? JNI_TRUE : JNI_FALSE;
 }
@@ -1068,7 +1194,7 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_andreo_terraria_MainActivity_nati
     if (menu_disabled || !imgui_ready) return JNI_FALSE;
     ImGuiIO& io = ImGui::GetIO();
     io.AddMousePosEvent(x, y);
-    if (action == 0) io.AddMouseButtonEvent(0, true); 
+    if (action == 0) io.AddMouseButtonEvent(0, true);
     else if (action == 1 || action == 3) io.AddMouseButtonEvent(0, false);
     return (io.WantCaptureMouse) ? JNI_TRUE : JNI_FALSE;
 }
