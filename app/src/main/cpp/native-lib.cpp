@@ -16,7 +16,6 @@
 #include <cmath>
 #include <vector>
 #include <cstdint>
-#include <setjmp.h>
 
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -75,7 +74,7 @@ static const ImU32 COL_ACCENT     = IM_COL32(74, 118, 224, 255);
 static const ImU32 COL_TAB_IDLE   = IM_COL32(20, 24, 38, 255);
 static const ImU32 COL_TAB_HOVER  = IM_COL32(34, 42, 64, 255);
 static const ImU32 COL_TEXT_WHITE = IM_COL32(255, 255, 255, 255);
-static const char* MENU_TITLE     = "Terraria Mod Menu v2.1";
+static const char* MENU_TITLE     = "Terraria Mod Menu v2.2";
 static const float TAB_FONT_SIZE  = 22.0f;
 
 static ImU32 LerpCol(ImU32 a, ImU32 b, float f) {
@@ -153,25 +152,15 @@ static void* (*f_assembly_image)(void*);
 static const char* (*f_image_name)(void*);
 static void* (*f_class_from_name)(void*, const char*, const char*);
 static void* (*f_field_from_name)(void*, const char*);
-static void* (*f_method_from_name)(void*, const char*, int);
 static void  (*f_field_static_get)(void*, void*);
 static void  (*f_field_get_value)(void*, void*, void*);
-static void* (*f_get_corlib)();
 static void* (*f_thread_attach)(void*);
-static void* (*f_array_class_get)(void*, unsigned int);
-static int   (*f_class_is_assignable)(void*, void*);
-static int   (*f_string_len)(void*);
-static char16_t* (*f_string_chars)(void*);
-static void* (*f_nested_types)(void*, void**);
-static const char* (*f_class_get_name)(void*);
-static bool logged_fail = false;
-static void* game_image_cache = nullptr;
 
 static bool init() {
-    if (f_domain_get != nullptr) return true;
+    static bool logged_fail = false;
     void* h = dlopen("libil2cpp.so", RTLD_LAZY | RTLD_GLOBAL);
     if (!h) {
-        if (!logged_fail) { logged_fail = true; LOGE("ESP: libil2cpp.so chua load, se thu lai moi frame"); }
+        if (!logged_fail) { logged_fail = true; LOGE("ESP: libil2cpp.so not loaded"); }
         return false;
     }
     f_domain_get          = (void* (*)())dlsym(h, "il2cpp_domain_get");
@@ -179,34 +168,28 @@ static bool init() {
     f_assembly_image      = (void* (*)(void*))dlsym(h, "il2cpp_assembly_get_image");
     f_image_name          = (const char* (*)(void*))dlsym(h, "il2cpp_image_get_name");
     f_class_from_name     = (void* (*)(void*, const char*, const char*))dlsym(h, "il2cpp_class_from_name");
-    f_field_from_name      = (void* (*)(void*, const char*))dlsym(h, "il2cpp_class_get_field_from_name");
-    f_method_from_name    = (void* (*)(void*, const char*, int))dlsym(h, "il2cpp_class_get_method_from_name");
+    f_field_from_name     = (void* (*)(void*, const char*))dlsym(h, "il2cpp_class_get_field_from_name");
     f_field_static_get    = (void (*)(void*, void*))dlsym(h, "il2cpp_field_static_get_value");
     f_field_get_value     = (void (*)(void*, void*, void*))dlsym(h, "il2cpp_field_get_value");
-    f_get_corlib          = (void* (*)())dlsym(h, "il2cpp_get_corlib");
     f_thread_attach       = (void* (*)(void*))dlsym(h, "il2cpp_thread_attach");
-    f_array_class_get     = (void* (*)(void*, unsigned int))dlsym(h, "il2cpp_array_class_get");
-    f_class_is_assignable = (int (*)(void*, void*))dlsym(h, "il2cpp_class_is_assignable_from");
-    f_string_len          = (int (*)(void*))dlsym(h, "il2cpp_string_length");
-    f_string_chars        = (char16_t* (*)(void*))dlsym(h, "il2cpp_string_chars");
-    f_nested_types        = (void* (*)(void*, void**))dlsym(h, "il2cpp_class_get_nested_types");
-    f_class_get_name      = (const char* (*)(void*))dlsym(h, "il2cpp_class_get_name");
-    return f_domain_get && f_field_from_name && f_class_from_name && f_method_from_name
-        && f_field_static_get && f_field_get_value;
+    
+    if (!f_domain_get || !f_class_from_name || !f_field_static_get || !f_field_get_value) {
+        if (!logged_fail) { logged_fail = true; LOGE("ESP: missing il2cpp symbols"); }
+        return false;
+    }
+    return true;
 }
 
 static void* game_image() {
-    if (game_image_cache) return game_image_cache;
-    if (!init() || !f_domain_get()) return nullptr;
+    static void* cached = nullptr;
+    if (cached) return cached;
+    if (!init() || !f_domain_get) return nullptr;
     size_t n = 0;
-    void** asms = nullptr;
-    f_domain_assemblies(f_domain_get(), &n);
-    if (!n) return nullptr;
-    asms = (void**)f_domain_assemblies(f_domain_get(), &n);
+    void** asms = (void**)f_domain_assemblies(f_domain_get(), &n);
     if (!asms || !f_image_name) return nullptr;
     for (size_t i = 0; i < n; i++) {
         void* img = f_assembly_image ? f_assembly_image(asms[i]) : nullptr;
-        if (img && strstr(f_image_name(img), "Assembly-CSharp")) { game_image_cache = img; return img; }
+        if (img && strstr(f_image_name(img), "Assembly-CSharp")) { cached = img; return img; }
     }
     return nullptr;
 }
@@ -217,19 +200,10 @@ struct V2 { float x, y; };
 static void* g_main_class = nullptr;
 static void* g_npc_class = nullptr;
 static void* g_player_class = nullptr;
-static void* g_sets_class = nullptr;
-static void* g_string_class = nullptr;
-static void* g_bool_class = nullptr;
-static void* g_npc_arr_class = nullptr;
-static void* g_player_arr_class = nullptr;
-static void* g_bool_arr_class = nullptr;
-
 static void* g_main_npc_field = nullptr;
 static void* g_main_player_field = nullptr;
 static void* g_main_myplayer_field = nullptr;
-static void* g_m_get_myplayer = nullptr;
 static void* g_main_screenpos_field = nullptr;
-static void* g_m_get_screenpos = nullptr;
 
 static void* g_f_active = nullptr;
 static void* g_f_life = nullptr;
@@ -245,23 +219,9 @@ static void* g_f_name = nullptr;
 static void* g_f_givenname = nullptr;
 static void* g_player_pos_field = nullptr;
 
-static void* g_set_critter = nullptr;
-static void* g_set_bossbest = nullptr;
-static void* g_set_projnpc = nullptr;
-
 static int   g_npc_alive = -1;
 static bool  g_rt_ok = false;
-
-// Guard chong crash
-static thread_local sigjmp_buf g_esp_jmp;
-static thread_local volatile sig_atomic_t g_in_esp_scan = 0;
-static volatile int g_esp_fault_count = 0;
-static struct sigaction g_old_segv, g_old_bus;
-static bool g_esp_guard_installed = false;
-
-struct NpcNameEntry { int32_t netID; char name[48]; bool valid; };
-static NpcNameEntry g_name_cache[256];
-static int g_name_cache_count = 0;
+static bool  g_thread_attached = false;
 
 static const int kBossIds[] = { 4, 13, 14, 15, 35, 50, 68, 113, 114, 125, 126, 127, 128, 129, 130, 131, 134, 135, 136, 222, 245, 246, 247, 248, 249, 262, 263, 264, 266, 268, 325, 327, 328, 344, 345, 346, 370, 392, 393, 394, 395, 396, 397, 398, 400, 401, 422, 439, 440, 454, 455, 456, 457, 458, 459, 473, 474, 475, 476, 491, 493, 507, 517, 618, 636, 657, 668 };
 static const int kCritterIds[] = { 46, 47, 55, 57, 74, 148, 149, 168, 220, 230, 252, 258, 297, 298, 300, 303, 337, 355, 356, 357, 358, 359, 360, 361, 442, 443, 445, 447, 592, 593, 669 };
@@ -292,39 +252,14 @@ static bool ReadRef(void* obj, void* f, void** out) {
     *out = nullptr; il2::f_field_get_value(obj, f, out); return *out != nullptr;
 }
 
-static bool ReadArrayHeader(void* arr, void* expectArrClass, void** outData, int* outLen) {
-    if (!arr) return false;
-    if (expectArrClass && il2::f_class_is_assignable) {
-        void* arrKlass = *(void**)arr;
-        if (!arrKlass) return false;
-        if (!il2::f_class_is_assignable(expectArrClass, arrKlass)) return false;
-    }
-    int len = *(const int*)((const char*)arr + 0x18);
-    if (len <= 0 || len > 100000) return false;
-    *outData = (void*)((const char*)arr + 0x20);
-    *outLen = len;
-    return true;
-}
-
-static bool GetSetBool(void* field, int id) {
-    if (!field || !il2::f_field_static_get) return false;
-    void* arr = nullptr; il2::f_field_static_get(field, &arr);
-    void* data = nullptr; int len = 0;
-    if (!ReadArrayHeader(arr, g_bool_arr_class, &data, &len)) return false;
-    if (id < 0 || id >= len) return false;
-    return ((const uint8_t*)data)[id] != 0;
-}
-
-static bool SafeCopyString(void* s, char* out, int cap) {
-    if (!s || !il2::f_string_len || !il2::f_string_chars) return false;
-    if (((uintptr_t)s & 0x7) != 0 || (uintptr_t)s < 0x1000) return false;
-    if (g_string_class) { void* k = *(void**)s; if (k != g_string_class) return false; }
-    int n = il2::f_string_len(s);
-    if (n <= 0 || n > 4096) return false;
-    const char16_t* chars = il2::f_string_chars(s);
-    if (!chars) return false;
+// Đọc chuỗi UTF-16 trực tiếp từ bộ nhớ, an toàn tuyệt đối
+static bool ReadStringDirect(void* strObj, char* out, int cap) {
+    if (!strObj || ((uintptr_t)strObj & 0x7) != 0 || (uintptr_t)strObj < 0x10000) return false;
+    int len = *(int*)((char*)strObj + 0x10);
+    if (len <= 0 || len > 4096) return false;
+    char16_t* chars = (char16_t*)((char*)strObj + 0x14);
     int o = 0;
-    for (int i = 0; i < n && o < cap - 4; i++) {
+    for (int i = 0; i < len && o < cap - 4; i++) {
         char16_t c = chars[i];
         if (c < 0x80) { if (c < 0x20 && c != ' ') continue; out[o++] = (char)c; }
         else if (c < 0x800) { out[o++] = (char)(0xC0 | (c >> 6)); out[o++] = (char)(0x80 | (c & 0x3F)); }
@@ -334,103 +269,30 @@ static bool SafeCopyString(void* s, char* out, int cap) {
     return o > 0;
 }
 
-static void EspFaultHandler(int sig, siginfo_t* info, void* uctx) {
-    if (g_in_esp_scan) { g_in_esp_scan = 0; siglongjmp(g_esp_jmp, 1); }
-    struct sigaction* old2 = (sig == SIGSEGV) ? &g_old_segv : &g_old_bus;
-    if (old2->sa_flags & SA_SIGINFO && old2->sa_sigaction) { old2->sa_sigaction(sig, info, uctx); return; }
-    if (old2->sa_handler == SIG_DFL || old2->sa_handler == SIG_IGN || old2->sa_handler == SIG_ERR) {
-        struct sigaction sa; memset(&sa, 0, sizeof(sa)); sa.sa_handler = SIG_DFL;
-        sigaction(sig, &sa, nullptr); sigset_t m; sigemptyset(&m); sigaddset(&m, sig);
-        sigprocmask(SIG_UNBLOCK, &m, nullptr); raise(sig); return;
-    }
-    old2->sa_handler(sig);
-}
-
-static bool ReadNpcName(void* npc, int32_t netID, char* out, int cap) {
-    out[0] = 0;
-    if (netID > 0) {
-        for (int i = 0; i < g_name_cache_count; i++) {
-            if (g_name_cache[i].netID == netID && g_name_cache[i].valid && g_name_cache[i].name[0]) {
-                snprintf(out, cap, "%s", g_name_cache[i].name); return true;
-            }
-        }
-    }
-    char nm[64]; nm[0] = 0;
-    bool got = false;
-    void* s = nullptr;
-    if (!got && g_f_name && ReadRef(npc, g_f_name, &s)) got = SafeCopyString(s, nm, sizeof(nm));
-    if (!got && g_f_givenname && ReadRef(npc, g_f_givenname, &s)) got = SafeCopyString(s, nm, sizeof(nm));
-    if (got && netID > 0 && g_name_cache_count < 256) {
-        NpcNameEntry& e = g_name_cache[g_name_cache_count++];
-        e.netID = netID; e.valid = true;
-        snprintf(e.name, sizeof(e.name), "%s", nm);
-    }
-    if (got) snprintf(out, cap, "%s", nm);
-    return got;
-}
-
 static bool EspInitRuntime() {
     if (g_rt_ok) return true;
     if (!il2::init()) return false;
 
-    // Fix thread attach: dung domain_get() va luon attach lai
-    if (il2::f_thread_attach && il2::f_domain_get) {
+    if (!g_thread_attached && il2::f_thread_attach && il2::f_domain_get) {
         void* domain = il2::f_domain_get();
         if (domain) {
-            void* th = il2::f_thread_attach(domain);
-            if (!th) LOGE("ESP: thread_attach null");
+            il2::f_thread_attach(domain);
+            g_thread_attached = true;
         }
-    }
-
-    if (!g_esp_guard_installed) {
-        struct sigaction sa;
-        memset(&sa, 0, sizeof(sa));
-        sa.sa_sigaction = EspFaultHandler;
-        sa.sa_flags = SA_SIGINFO | SA_NODEFER;
-        sigemptyset(&sa.sa_mask);
-        sigaction(SIGSEGV, &sa, &g_old_segv);
-        sigaction(SIGBUS, &sa, &g_old_bus);
-        g_esp_guard_installed = true;
-        LOGI("ESP: guard SIGSEGV/SIGBUS da san sang");
     }
 
     void* img = il2::game_image();
     if (!img) return false;
 
-    void* corlib = il2::f_get_corlib ? il2::f_get_corlib() : nullptr;
-    if (!g_string_class && corlib) g_string_class = il2::f_class_from_name(corlib, "System", "String");
-    if (!g_bool_class && corlib) g_bool_class = il2::f_class_from_name(corlib, "System", "Boolean");
-
     if (!g_main_class) g_main_class = il2::f_class_from_name(img, "Terraria", "Main");
     if (!g_main_class) return false;
     if (!g_npc_class) g_npc_class = il2::f_class_from_name(img, "Terraria", "NPC");
     if (!g_player_class) g_player_class = il2::f_class_from_name(img, "Terraria", "Player");
-    
-    if (!g_sets_class) {
-        void* npcid_class = il2::f_class_from_name(img, "Terraria.ID", "NPCID");
-        if (npcid_class && il2::f_nested_types && il2::f_class_get_name) {
-            void* iter = nullptr; void* nk = nullptr;
-            while ((nk = il2::f_nested_types(npcid_class, &iter)) != nullptr) {
-                const char* nn = il2::f_class_get_name(nk);
-                if (nn && strcmp(nn, "Sets") == 0) { g_sets_class = nk; break; }
-            }
-        }
-        if (!g_sets_class) g_sets_class = il2::f_class_from_name(img, "Terraria.ID", "NPCID/Sets");
-        if (!g_sets_class) g_sets_class = il2::f_class_from_name(img, "Terraria", "NPCID/Sets");
-    }
-
-    if (il2::f_array_class_get) {
-        if (!g_npc_arr_class && g_npc_class) g_npc_arr_class = il2::f_array_class_get(g_npc_class, 1);
-        if (!g_player_arr_class && g_player_class) g_player_arr_class = il2::f_array_class_get(g_player_class, 1);
-        if (!g_bool_arr_class && g_bool_class) g_bool_arr_class = il2::f_array_class_get(g_bool_class, 1);
-    }
 
     if (!g_main_npc_field)      g_main_npc_field      = Field(g_main_class, "npc");
     if (!g_main_player_field)   g_main_player_field   = Field(g_main_class, "player");
     if (!g_main_myplayer_field) g_main_myplayer_field = Field(g_main_class, "myPlayer");
-    if (!g_m_get_myplayer)      g_m_get_myplayer = il2::f_method_from_name(g_main_class, "get_myPlayer", 0);
     if (!g_main_screenpos_field) g_main_screenpos_field = Field(g_main_class, "screenPosition");
-    if (!g_m_get_screenpos)     g_m_get_screenpos     = il2::f_method_from_name(g_main_class, "get_screenPosition", 0);
 
     if (g_npc_class) {
         if (!g_f_active)    g_f_active    = Field(g_npc_class, "active");
@@ -448,36 +310,8 @@ static bool EspInitRuntime() {
     }
     if (g_player_class && !g_player_pos_field) g_player_pos_field = Field(g_player_class, "position");
 
-    if (g_sets_class) {
-        if (!g_set_critter)  g_set_critter  = Field(g_sets_class, "CountsAsCritter");
-        if (!g_set_bossbest) g_set_bossbest = Field(g_sets_class, "ShouldBeCountedAsBossForBestiary");
-        if (!g_set_bossbest) g_set_bossbest = Field(g_sets_class, "ShouldBeCountedAsBoss");
-        if (!g_set_projnpc)  g_set_projnpc  = Field(g_sets_class, "ProjectileNPC");
-    }
-
-    bool haveScreen = (g_main_screenpos_field != nullptr) || (g_m_get_screenpos != nullptr);
-    g_rt_ok = g_main_npc_field && g_npc_arr_class && g_npc_class
-        && g_f_active && g_f_life && g_f_pos && haveScreen;
-    if (!g_rt_ok) {
-        static bool logged_fail_once = false;
-        if (!logged_fail_once) {
-            LOGI("ESP: resolve that bai | Main=%d npcField=%d npcArr=%d npcClass=%d active=%d life=%d pos=%d screenField=%d screenGet=%d mypField=%d mypGet=%d sets=%d",
-                 g_main_class != nullptr, g_main_npc_field != nullptr, g_npc_arr_class != nullptr,
-                 g_npc_class != nullptr, g_f_active != nullptr, g_f_life != nullptr,
-                 g_f_pos != nullptr, g_main_screenpos_field != nullptr, g_m_get_screenpos != nullptr,
-                 g_main_myplayer_field != nullptr, g_m_get_myplayer != nullptr, g_sets_class != nullptr);
-            logged_fail_once = true;
-        }
-    } else {
-        static bool logged_ok_once = false;
-        if (!logged_ok_once) {
-            LOGI("ESP runtime OK | name=%d town=%d boss=%d lifeMax=%d w/h=%d/%d sets=%d",
-                 g_f_name != nullptr, g_f_townnpc != nullptr,
-                 g_f_boss != nullptr, g_f_lifemax != nullptr, g_f_width != nullptr,
-                 g_f_height != nullptr, g_sets_class != nullptr);
-            logged_ok_once = true;
-        }
-    }
+    g_rt_ok = g_main_npc_field && g_npc_class && g_f_active && g_f_life && g_f_pos && g_main_screenpos_field;
+    if (g_rt_ok) LOGI("ESP: Runtime ready!");
     return g_rt_ok;
 }
 
@@ -489,25 +323,19 @@ static V2 GetCam() {
     return v;
 }
 
-// Fix triet de vu crash Zoom
-static V2 GetZoom() {
-    return {1.0f, 1.0f};
-}
-
 static bool GetPlayerPos(float* px, float* py) {
-    if (!g_main_player_field || !g_player_arr_class || !g_player_pos_field || !il2::f_field_static_get) return false;
+    if (!g_main_player_field || !g_player_pos_field || !il2::f_field_static_get) return false;
     void* arr = nullptr; il2::f_field_static_get(g_main_player_field, &arr);
-    void* data = nullptr; int len = 0;
-    if (!ReadArrayHeader(arr, g_player_arr_class, &data, &len)) return false;
-    int my = -1;
-    if (g_m_get_myplayer) {
-        void* fp = *(void**)g_m_get_myplayer;
-        if (fp) my = ((int (*)(void*))fp)(g_m_get_myplayer);
-    }
-    if (my < 0 && g_main_myplayer_field) il2::f_field_static_get(g_main_myplayer_field, &my);
-    if (my < 0) my = 0;
-    if (my >= len) return false;
-    void* p = ((void**)data)[my];
+    if (!arr) return false;
+    int len = *(int*)((char*)arr + 0x18);
+    if (len <= 0) return false;
+    void** data = (void**)((char*)arr + 0x20);
+    
+    int my = 0;
+    if (g_main_myplayer_field) il2::f_field_static_get(g_main_myplayer_field, &my);
+    if (my < 0 || my >= len) return false;
+    
+    void* p = data[my];
     if (!p) return false;
     V2 pos = {0.0f, 0.0f};
     if (!ReadF2(p, g_player_pos_field, &pos)) return false;
@@ -537,58 +365,33 @@ static bool AnyNpcToggled() {
     return false;
 }
 
-static void ScanESPInner(float sw, float sh);
-
-static void ScanESP(float sw, float sh) {
-    g_esp_targets.clear();
-    g_npc_alive = -1;
-    if (g_esp_fault_count >= 5) return;
-    if (sigsetjmp(g_esp_jmp, 1) != 0) {
-        g_in_esp_scan = 0; g_esp_fault_count++;
-        g_esp_targets.clear(); g_npc_alive = -1;
-        LOGE("ESP: da chan loi doc nho thu %d - bo qua frame, khong crash", g_esp_fault_count);
-        if (g_esp_fault_count >= 5) { esp_enabled = false; LOGE("ESP: qua 5 loi -> tu tat ESP"); }
-        return;
-    }
-    g_in_esp_scan = 1;
-    if (!EspInitRuntime()) { g_in_esp_scan = 0; return; }
-    ScanESPInner(sw, sh);
-    g_in_esp_scan = 0;
-}
-
 static void ScanESPInner(float sw, float sh) {
     if (!il2::f_field_static_get) return;
-
     void* arr = nullptr;
     il2::f_field_static_get(g_main_npc_field, &arr);
     if (!arr) return;
     
-    void* npcData = nullptr; int npcLen = 0;
-    if (!ReadArrayHeader(arr, g_npc_arr_class, &npcData, &npcLen)) return;
+    int npcLen = *(int*)((char*)arr + 0x18);
+    if (npcLen <= 0 || npcLen > 200) return;
+    void** npcData = (void**)((char*)arr + 0x20);
     
     g_npc_alive = 0;
     V2 cam = GetCam();
-    V2 zoom = GetZoom();
-    if (!(zoom.x > 0.01f) || !(zoom.y > 0.01f)) { zoom.x = 1.0f; zoom.y = 1.0f; }
-
     float px = 0.0f, py = 0.0f;
     GetPlayerPos(&px, &py);
 
     bool npcFilterOn = AnyNpcToggled();
 
     for (int i = 0; i < npcLen; i++) {
-        void* npc = ((void**)npcData)[i];
+        void* npc = npcData[i];
         if (!npc) continue;
         if (((uintptr_t)npc & 0x7) != 0 || (uintptr_t)npc < 0x10000) continue;
-        if (il2::f_class_is_assignable && g_npc_class) {
-            void* npcKlass = *(void**)npc;
-            if (!npcKlass || !il2::f_class_is_assignable(g_npc_class, npcKlass)) continue;
-        }
-
+        
         uint8_t active = 0;
         if (!ReadU8(npc, g_f_active, &active) || !active) continue;
+        
         int32_t life = 0;
-        if (!ReadI32(npc, g_f_life, &life) || life <= 0 || life > 10000000) continue;
+        if (!ReadI32(npc, g_f_life, &life) || life <= 0) continue;
         g_npc_alive++;
 
         if (!esp_enemies && !esp_boss && !npcFilterOn) continue;
@@ -600,24 +403,21 @@ static void ScanESPInner(float sw, float sh) {
         ReadI32(npc, g_f_type, &type);
         ReadI32(npc, g_f_netid, &netID);
         if (netID <= 0) netID = type;
-        if (netID < 0 || netID > 65535) netID = 0;
 
         uint8_t bossFlag = 0;
         ReadU8(npc, g_f_boss, &bossFlag);
-        bool isBoss = bossFlag != 0
-            || GetSetBool(g_set_bossbest, netID)
-            || InIdList(kBossIds, sizeof(kBossIds) / sizeof(int), netID);
-        bool isCritter = GetSetBool(g_set_critter, netID)
-            || InIdList(kCritterIds, sizeof(kCritterIds) / sizeof(int), netID);
-        bool isProjNpc = GetSetBool(g_set_projnpc, netID);
+        bool isBoss = bossFlag != 0 || InIdList(kBossIds, sizeof(kBossIds) / sizeof(int), netID);
+        bool isCritter = InIdList(kCritterIds, sizeof(kCritterIds) / sizeof(int), netID);
 
         char nm[64]; nm[0] = 0;
-        bool got_name = ReadNpcName(npc, netID, nm, sizeof(nm));
+        void* nameObj = nullptr;
+        if (g_f_name && ReadRef(npc, g_f_name, &nameObj)) ReadStringDirect(nameObj, nm, sizeof(nm));
+        else if (g_f_givenname && ReadRef(npc, g_f_givenname, &nameObj)) ReadStringDirect(nameObj, nm, sizeof(nm));
 
         if (town) {
-            if (!npcFilterOn || !got_name || !NameMatchesToggled(nm)) continue;
+            if (!npcFilterOn || !nm[0] || !NameMatchesToggled(nm)) continue;
         } else {
-            if (isCritter || isProjNpc) continue;
+            if (isCritter) continue;
             if (esp_enemies && !isBoss) { }
             else if (esp_boss && isBoss) { }
             else continue;
@@ -633,9 +433,11 @@ static void ScanESPInner(float sw, float sh) {
         ReadI32(npc, g_f_height, &h);
         if (w <= 0 || h <= 0 || w > 8192 || h > 8192) continue;
 
-        float bw = w * zoom.x, bh = h * zoom.y;
-        float cx = (pos.x - cam.x) * zoom.x + bw * 0.5f;
-        float cy = (pos.y - cam.y) * zoom.y + bh * 0.5f;
+        // Convert to screen
+        float bw = w;
+        float bh = h;
+        float cx = (pos.x - cam.x) + bw * 0.5f;
+        float cy = (pos.y - cam.y) + bh * 0.5f;
 
         bool offscreen = (cx + bw * 0.5f < 0.0f || cx - bw * 0.5f > sw ||
                           cy + bh * 0.5f < 0.0f || cy - bh * 0.5f > sh);
@@ -654,18 +456,21 @@ static void ScanESPInner(float sw, float sh) {
         t.dist_tiles = sqrtf(dcx * dcx + dcy * dcy) / 16.0f;
         t.is_boss = isBoss;
         t.color = isBoss ? IM_COL32(178, 70, 255, 255) : town ? IM_COL32(80, 220, 120, 255) : IM_COL32(255, 150, 40, 255);
-        if (got_name) snprintf(t.name, sizeof(t.name), "%s", nm);
+        if (nm[0]) snprintf(t.name, sizeof(t.name), "%s", nm);
         else snprintf(t.name, sizeof(t.name), "#%d", netID);
         g_esp_targets.push_back(t);
         if (g_esp_targets.size() >= 200) break;
     }
 }
 
+static void ScanESP(float sw, float sh) {
+    g_esp_targets.clear();
+    g_npc_alive = -1;
+    if (!EspInitRuntime()) return;
+    ScanESPInner(sw, sh);
+}
+
 static void RunESP() {
-    static bool esp_was_on = false;
-    if (esp_enabled && !esp_was_on) LOGI("ESP: nguoi dung bat ESP -> bat dau quet");
-    if (!esp_enabled && esp_was_on) LOGI("ESP: da tat");
-    esp_was_on = esp_enabled;
     if (!esp_enabled) return;
     ImVec2 disp = ImGui::GetIO().DisplaySize; float sw = disp.x, sh = disp.y;
     if (sw <= 1.0f || sh <= 1.0f) return;
@@ -1047,6 +852,11 @@ static void* hook_worker(void*) {
 
 // ==================== JNI FUNCTIONS ====================
 extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
+    strncpy(g_crash_path, "/sdcard/Android/data/com.and.games505.TerrariaPaid/files/crash.txt", sizeof(g_crash_path) - 1);
+    signal(SIGSEGV, native_crash_handler);
+    signal(SIGABRT, native_crash_handler);
+    signal(SIGFPE, native_crash_handler);
+
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
