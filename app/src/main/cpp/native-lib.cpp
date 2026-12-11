@@ -155,8 +155,13 @@ static const char* (*f_image_name)(void*);
 static void* (*f_class_from_name)(void*, const char*, const char*);
 static void* (*f_field_from_name)(void*, const char*);
 static void* (*f_method_from_name)(void*, const char*, int);
-static void (*f_field_static_get)(void*, void*);
-static int (*f_string_len)(void*);
+static void  (*f_field_static_get)(void*, void*);
+static void  (*f_field_get_value)(void*, void*, void*);
+static void* (*f_get_corlib)();
+static void* (*f_thread_attach)(void*);
+static void* (*f_array_class_get)(void*, unsigned int);
+static int   (*f_class_is_assignable)(void*, void*);
+static int   (*f_string_len)(void*);
 static char16_t* (*f_string_chars)(void*);
 static bool logged_fail = false;
 static void* game_image_cache = nullptr;
@@ -168,17 +173,23 @@ static bool init() {
         if (!logged_fail) { logged_fail = true; LOGE("ESP: libil2cpp.so chua load, se thu lai moi frame"); }
         return false;
     }
-    f_domain_get       = (void* (*)())dlsym(h, "il2cpp_domain_get");
-    f_domain_assemblies= (void* (*)(void*, size_t*))dlsym(h, "il2cpp_domain_get_assemblies");
-    f_assembly_image   = (void* (*)(void*))dlsym(h, "il2cpp_assembly_get_image");
-    f_image_name       = (const char* (*)(void*))dlsym(h, "il2cpp_image_get_name");
-    f_class_from_name  = (void* (*)(void*, const char*, const char*))dlsym(h, "il2cpp_class_from_name");
-    f_field_from_name  = (void* (*)(void*, const char*))dlsym(h, "il2cpp_class_get_field_from_name");
-    f_method_from_name = (void* (*)(void*, const char*, int))dlsym(h, "il2cpp_class_get_method_from_name");
-    f_field_static_get = (void (*)(void*, void*))dlsym(h, "il2cpp_field_static_get_value");
-    f_string_len       = (int (*)(void*))dlsym(h, "il2cpp_string_length");
-    f_string_chars     = (char16_t* (*)(void*))dlsym(h, "il2cpp_string_chars");
-    return f_domain_get && f_class_from_name && f_method_from_name && f_field_static_get;
+    f_domain_get          = (void* (*)())dlsym(h, "il2cpp_domain_get");
+    f_domain_assemblies   = (void* (*)(void*, size_t*))dlsym(h, "il2cpp_domain_get_assemblies");
+    f_assembly_image      = (void* (*)(void*))dlsym(h, "il2cpp_assembly_get_image");
+    f_image_name          = (const char* (*)(void*))dlsym(h, "il2cpp_image_get_name");
+    f_class_from_name     = (void* (*)(void*, const char*, const char*))dlsym(h, "il2cpp_class_from_name");
+    f_field_from_name      = (void* (*)(void*, const char*))dlsym(h, "il2cpp_class_get_field_from_name");
+    f_method_from_name    = (void* (*)(void*, const char*, int))dlsym(h, "il2cpp_class_get_method_from_name");
+    f_field_static_get    = (void (*)(void*, void*))dlsym(h, "il2cpp_field_static_get_value");
+    f_field_get_value     = (void (*)(void*, void*, void*))dlsym(h, "il2cpp_field_get_value");
+    f_get_corlib          = (void* (*)())dlsym(h, "il2cpp_get_corlib");
+    f_thread_attach       = (void* (*)(void*))dlsym(h, "il2cpp_thread_attach");
+    f_array_class_get     = (void* (*)(void*, unsigned int))dlsym(h, "il2cpp_array_class_get");
+    f_class_is_assignable = (int (*)(void*, void*))dlsym(h, "il2cpp_class_is_assignable_from");
+    f_string_len          = (int (*)(void*))dlsym(h, "il2cpp_string_length");
+    f_string_chars        = (char16_t* (*)(void*))dlsym(h, "il2cpp_string_chars");
+    return f_domain_get && f_field_from_name && f_class_from_name && f_method_from_name
+        && f_field_static_get && f_field_get_value;
 }
 
 static void* game_image() {
@@ -200,23 +211,52 @@ static void* game_image() {
 
 struct V2 { float x, y; };
 
+// ===== Runtime: moi thu duoc resolve THEO TEN, khong dung offset cung =====
 static void* g_main_class = nullptr;
+static void* g_npc_class = nullptr;
+static void* g_player_class = nullptr;
 static void* g_sets_class = nullptr;
-static void* g_main_npc_field = nullptr;
-static void* g_main_player_field = nullptr;
-static void* g_main_view_field = nullptr;
-static void* g_m_get_screenpos = nullptr;
-static void* g_m_get_screenw = nullptr;
-static void* g_m_get_screenh = nullptr;
-static void* g_m_get_myplayer = nullptr;
-static void* g_m_get_zoom = nullptr;
+static void* g_string_class = nullptr;
+static void* g_bool_class = nullptr;
+static void* g_npc_arr_class = nullptr;
+static void* g_player_arr_class = nullptr;
+static void* g_bool_arr_class = nullptr;
+
+// Static field cua Main
+static void* g_main_npc_field = nullptr;      // static NPC[] npc
+static void* g_main_player_field = nullptr;   // static Player[] player
+static void* g_main_myplayer_field = nullptr; // static int myPlayer
+static void* g_main_screenpos_field = nullptr;// static Vector2 screenPosition
+static void* g_main_view_field = nullptr;     // static GameViewMatrix
+static void* g_m_get_screenpos = nullptr;     // fallback: get_screenPosition()
+
+// Field instance cua NPC (di ke qua lop cha Entity)
+static void* g_f_active = nullptr;
+static void* g_f_life = nullptr;
+static void* g_f_lifemax = nullptr;
+static void* g_f_type = nullptr;
+static void* g_f_netid = nullptr;
+static void* g_f_boss = nullptr;
+static void* g_f_townnpc = nullptr;
+static void* g_f_pos = nullptr;               // Entity.position (Vector2)
+static void* g_f_width = nullptr;
+static void* g_f_height = nullptr;
+static void* g_f_name = nullptr;
+static void* g_f_givenname = nullptr;
+static void* g_player_pos_field = nullptr;    // Entity.position cho Player
+
+static void* g_m_npc_typename = nullptr;      // NPC.get_TypeName()
+static void* g_m_get_zoom = nullptr;          // GameViewMatrix.get_Zoom()
+static void* g_f_zoom = nullptr;              // GameViewMatrix._zoom (fallback)
+static bool  g_zoom_resolved = false;
+
 static void* g_set_critter = nullptr;
 static void* g_set_bossbest = nullptr;
 static void* g_set_projnpc = nullptr;
-static void* g_npc_class = nullptr;          // class Terraria.NPC
-static void* g_m_npc_typename = nullptr;     // NPC.get_TypeName()
-static int   g_npc_alive = -1;               // so NPC dang song (chan doan)
+
+static int   g_npc_alive = -1;
 static bool  g_rt_ok = false;
+static bool  g_thread_attached = false;
 
 static const int kBossIds[] = {
     4, 13, 14, 15, 35, 50, 68, 113, 114, 125, 126, 127, 128, 129, 130, 131,
@@ -239,81 +279,70 @@ static void* Field(void* klass, const char* name) {
     return (klass && il2::f_field_from_name) ? il2::f_field_from_name(klass, name) : nullptr;
 }
 
-static bool EspInitRuntime() {
-    if (g_rt_ok) return true;
-    if (!il2::init()) return false;
-    void* img = il2::game_image();
-    if (!img) return false;
-    if (!g_main_class) g_main_class = il2::f_class_from_name(img, "Terraria", "Main");
-    if (!g_main_class) return false;
-    if (!g_sets_class) g_sets_class = il2::f_class_from_name(img, "Terraria", "NPCID/Sets");
-    if (!g_main_npc_field)   g_main_npc_field   = Field(g_main_class, "npc");
-    if (!g_main_player_field) g_main_player_field = Field(g_main_class, "player");
-    if (!g_main_view_field)  g_main_view_field  = Field(g_main_class, "GameViewMatrix");
-    if (!g_m_get_screenpos)  g_m_get_screenpos  = il2::f_method_from_name(g_main_class, "get_screenPosition", 0);
-    if (!g_m_get_screenw)    g_m_get_screenw    = il2::f_method_from_name(g_main_class, "get_screenWidth", 0);
-    if (!g_m_get_screenh)    g_m_get_screenh    = il2::f_method_from_name(g_main_class, "get_screenHeight", 0);
-    if (!g_m_get_myplayer)   g_m_get_myplayer   = il2::f_method_from_name(g_main_class, "get_myPlayer", 0);
-    if (g_main_view_field && !g_m_get_zoom) {
-        void* svm = nullptr;
-        il2::f_field_static_get(g_main_view_field, &svm);
-        if (svm) { // klass pointer nam o dau object
-            void* svm_class = *(void**)svm;
-            g_m_get_zoom = il2::f_method_from_name(svm_class, "get_RenderZoom", 0);
-            if (!g_m_get_zoom) g_m_get_zoom = il2::f_method_from_name(svm_class, "get_Zoom", 0);
-        }
-    }
-    if (g_sets_class) {
-        if (!g_set_critter)  g_set_critter  = Field(g_sets_class, "CountsAsCritter");
-        if (!g_set_bossbest) g_set_bossbest = Field(g_sets_class, "ShouldBeCountedAsBossForBestiary");
-        if (!g_set_projnpc)  g_set_projnpc  = Field(g_sets_class, "ProjectileNPC");
-    }
-    if (!g_npc_class) g_npc_class = il2::f_class_from_name(img, "Terraria", "NPC");
-    if (g_npc_class && !g_m_npc_typename) g_m_npc_typename = il2::f_method_from_name(g_npc_class, "get_TypeName", 0);
-    g_rt_ok = g_main_npc_field && g_m_get_screenpos;
-    if (!g_rt_ok) {
-        static bool logged_fail_once = false;
-        if (!logged_fail_once) {
-            LOGI("ESP: resolve that bai | Main=%d npcField=%d screenPos=%d npcClass=%d typeName=%d",
-                 g_main_class != nullptr, g_main_npc_field != nullptr,
-                 g_m_get_screenpos != nullptr, g_npc_class != nullptr,
-                 g_m_npc_typename != nullptr);
-            logged_fail_once = true;
-        }
-    } else {
-        static bool logged_ok_once = false;
-        if (!logged_ok_once) {
-            LOGI("ESP runtime OK (1.6.4.2.1) | sets=%d typeName=%d",
-                 g_sets_class != nullptr, g_m_npc_typename != nullptr);
-            logged_ok_once = true;
-        }
-    }
-    return g_rt_ok;
+// Doc field instance qua il2cpp_field_get_value (an toan, khong can offset)
+static bool ReadU8(void* obj, void* f, uint8_t* out) {
+    if (!obj || !f || !il2::f_field_get_value) return false;
+    *out = 0;
+    il2::f_field_get_value(obj, f, out);
+    return true;
+}
+static bool ReadI32(void* obj, void* f, int32_t* out) {
+    if (!obj || !f || !il2::f_field_get_value) return false;
+    *out = 0;
+    il2::f_field_get_value(obj, f, out);
+    return true;
+}
+static bool ReadF2(void* obj, void* f, V2* out) {
+    if (!obj || !f || !il2::f_field_get_value) return false;
+    out->x = 0.0f; out->y = 0.0f;
+    il2::f_field_get_value(obj, f, out);
+    return true;
+}
+static bool ReadRef(void* obj, void* f, void** out) {
+    if (!obj || !f || !il2::f_field_get_value) return false;
+    *out = nullptr;
+    il2::f_field_get_value(obj, f, out);
+    return *out != nullptr;
 }
 
-static bool GetStaticArray(void* field, void** outData, int* outLen) {
-    if (!field || !il2::f_field_static_get) return false;
-    void* arr = nullptr;
-    il2::f_field_static_get(field, &arr);
+// Kiem tra day la array chuan (dung class) va doc do dai + con tro data.
+// Layout array arm64 il2cpp: klass 0x00, bounds 0x10, max_length 0x18, data 0x20.
+static bool ReadArrayHeader(void* arr, void* expectArrClass, void** outData, int* outLen) {
     if (!arr) return false;
-    int len = *(int*)((char*)arr + 0x18);
-    if (len <= 0) return false;
+    if (expectArrClass && il2::f_class_is_assignable) {
+        void* arrKlass = *(void**)arr;
+        if (!arrKlass) return false;
+        if (!il2::f_class_is_assignable(expectArrClass, arrKlass)) return false;
+    }
+    int len = *(const int*)((const char*)arr + 0x18);
+    if (len <= 0 || len > 100000) return false;
+    *outData = (void*)((const char*)arr + 0x20);
     *outLen = len;
-    *outData = (void*)((char*)arr + 0x20);
     return true;
 }
 
 static bool GetSetBool(void* field, int id) {
+    if (!field || !il2::f_field_static_get) return false;
+    void* arr = nullptr;
+    il2::f_field_static_get(field, &arr);
     void* data = nullptr; int len = 0;
-    if (!GetStaticArray(field, &data, &len) || id < 0 || id >= len) return false;
+    if (!ReadArrayHeader(arr, g_bool_arr_class, &data, &len)) return false;
+    if (id < 0 || id >= len) return false;
     return ((const uint8_t*)data)[id] != 0;
 }
 
-static bool CopyIl2String(void* s, char* out, int cap) {
+// Copy chuoi il2cpp (UTF-16 -> UTF-8), co kiem tra day dung la System.String
+static bool SafeCopyString(void* s, char* out, int cap) {
     if (!s || !il2::f_string_len || !il2::f_string_chars) return false;
+    if (((uintptr_t)s & 0x7) != 0 || (uintptr_t)s < 0x1000) return false;
+    if (g_string_class) {
+        void* k = *(void**)s;
+        if (k != g_string_class) return false;
+    }
     int n = il2::f_string_len(s);
+    if (n <= 0 || n > 4096) return false;
     const char16_t* chars = il2::f_string_chars(s);
-    if (n <= 0 || !chars) return false;
+    if (!chars) return false;
     int o = 0;
     for (int i = 0; i < n && o < cap - 4; i++) {
         char16_t c = chars[i];
@@ -330,115 +359,284 @@ static bool CopyIl2String(void* s, char* out, int cap) {
     return o > 0;
 }
 
-static bool ReadString(void* obj, int fieldOff, char* out, int cap) {
-    if (!obj) return false;
-    return CopyIl2String(*(void**)((char*)obj + fieldOff), out, cap);
+static bool EspInitRuntime() {
+    if (g_rt_ok) return true;
+    if (!il2::init()) return false;
+
+    // Gan thread render vao GC cua il2cpp (chi lam 1 lan) - tranh crash khi goi ham game tu thread EGL
+    if (!g_thread_attached && il2::f_thread_attach && il2::f_domain_get) {
+        il2::f_thread_attach(il2::f_domain_get());
+        g_thread_attached = true;
+    }
+
+    void* img = il2::game_image();
+    if (!img) return false;
+
+    void* corlib = il2::f_get_corlib ? il2::f_get_corlib() : nullptr;
+    if (!g_string_class && corlib) g_string_class = il2::f_class_from_name(corlib, "System", "String");
+    if (!g_bool_class && corlib) g_bool_class = il2::f_class_from_name(corlib, "System", "Boolean");
+
+    if (!g_main_class) g_main_class = il2::f_class_from_name(img, "Terraria", "Main");
+    if (!g_main_class) return false;
+    if (!g_npc_class) g_npc_class = il2::f_class_from_name(img, "Terraria", "NPC");
+    if (!g_player_class) g_player_class = il2::f_class_from_name(img, "Terraria", "Player");
+    if (!g_sets_class) g_sets_class = il2::f_class_from_name(img, "Terraria", "NPCID/Sets");
+
+    if (il2::f_array_class_get) {
+        if (!g_npc_arr_class && g_npc_class) g_npc_arr_class = il2::f_array_class_get(g_npc_class, 1);
+        if (!g_player_arr_class && g_player_class) g_player_arr_class = il2::f_array_class_get(g_player_class, 1);
+        if (!g_bool_arr_class && g_bool_class) g_bool_arr_class = il2::f_array_class_get(g_bool_class, 1);
+    }
+
+    if (!g_main_npc_field)      g_main_npc_field      = Field(g_main_class, "npc");
+    if (!g_main_player_field)   g_main_player_field   = Field(g_main_class, "player");
+    if (!g_main_myplayer_field) g_main_myplayer_field = Field(g_main_class, "myPlayer");
+    if (!g_main_screenpos_field) g_main_screenpos_field = Field(g_main_class, "screenPosition");
+    if (!g_main_view_field)     g_main_view_field     = Field(g_main_class, "GameViewMatrix");
+    if (!g_m_get_screenpos)     g_m_get_screenpos     = il2::f_method_from_name(g_main_class, "get_screenPosition", 0);
+
+    if (g_npc_class) {
+        if (!g_f_active)    g_f_active    = Field(g_npc_class, "active");
+        if (!g_f_life)      g_f_life      = Field(g_npc_class, "life");
+        if (!g_f_lifemax)   g_f_lifemax   = Field(g_npc_class, "lifeMax");
+        if (!g_f_type)      g_f_type      = Field(g_npc_class, "type");
+        if (!g_f_netid)     g_f_netid     = Field(g_npc_class, "netID");
+        if (!g_f_boss)      g_f_boss      = Field(g_npc_class, "boss");
+        if (!g_f_townnpc)   g_f_townnpc   = Field(g_npc_class, "townNPC");
+        if (!g_f_pos)       g_f_pos       = Field(g_npc_class, "position");
+        if (!g_f_width)     g_f_width     = Field(g_npc_class, "width");
+        if (!g_f_height)    g_f_height    = Field(g_npc_class, "height");
+        if (!g_f_name)      g_f_name      = Field(g_npc_class, "name");
+        if (!g_f_givenname) g_f_givenname = Field(g_npc_class, "_givenName");
+        if (!g_m_npc_typename) g_m_npc_typename = il2::f_method_from_name(g_npc_class, "get_TypeName", 0);
+    }
+    if (g_player_class && !g_player_pos_field) g_player_pos_field = Field(g_player_class, "position");
+
+    if (g_sets_class) {
+        if (!g_set_critter)  g_set_critter  = Field(g_sets_class, "CountsAsCritter");
+        if (!g_set_bossbest) g_set_bossbest = Field(g_sets_class, "ShouldBeCountedAsBossForBestiary");
+        if (!g_set_bossbest) g_set_bossbest = Field(g_sets_class, "ShouldBeCountedAsBoss");
+        if (!g_set_projnpc)  g_set_projnpc  = Field(g_sets_class, "ProjectileNPC");
+    }
+
+    bool haveScreen = (g_main_screenpos_field != nullptr) || (g_m_get_screenpos != nullptr);
+    g_rt_ok = g_main_npc_field && g_npc_arr_class && g_npc_class
+        && g_f_active && g_f_life && g_f_pos && haveScreen;
+    if (!g_rt_ok) {
+        static bool logged_fail_once = false;
+        if (!logged_fail_once) {
+            LOGI("ESP: resolve that bai | Main=%d npcField=%d npcArr=%d npcClass=%d active=%d life=%d pos=%d screen=%d",
+                 g_main_class != nullptr, g_main_npc_field != nullptr, g_npc_arr_class != nullptr,
+                 g_npc_class != nullptr, g_f_active != nullptr, g_f_life != nullptr,
+                 g_f_pos != nullptr, haveScreen);
+            logged_fail_once = true;
+        }
+    } else {
+        static bool logged_ok_once = false;
+        if (!logged_ok_once) {
+            LOGI("ESP runtime OK (resolve theo ten field, khong offset cung) | name=%d typename=%d town=%d boss=%d lifeMax=%d w/h=%d/%d sets=%d",
+                 g_f_name != nullptr, g_m_npc_typename != nullptr, g_f_townnpc != nullptr,
+                 g_f_boss != nullptr, g_f_lifemax != nullptr, g_f_width != nullptr,
+                 g_f_height != nullptr, g_sets_class != nullptr);
+            logged_ok_once = true;
+        }
+    }
+    return g_rt_ok;
 }
 
 static V2 GetCam() {
-    if (!g_m_get_screenpos) return {0, 0};
-    return ((V2 (*)(void*))(*(void**)g_m_get_screenpos))(g_m_get_screenpos);
+    V2 v = {0.0f, 0.0f};
+    if (g_main_screenpos_field && il2::f_field_static_get) {
+        il2::f_field_static_get(g_main_screenpos_field, &v);
+        if (v.x == v.x && v.y == v.y) return v; // loai NaN
+    }
+    if (g_m_get_screenpos) {
+        void* fp = *(void**)g_m_get_screenpos;
+        if (fp) {
+            V2 z = ((V2 (*)(void*))fp)(g_m_get_screenpos);
+            if (z.x == z.x && z.y == z.y) return z;
+        }
+    }
+    return {0.0f, 0.0f};
 }
+
 static V2 GetZoom() {
-    if (!g_main_view_field || !g_m_get_zoom) return {1.0f, 1.0f};
+    if (!g_main_view_field || !il2::f_field_static_get) return {1.0f, 1.0f};
     void* svm = nullptr;
     il2::f_field_static_get(g_main_view_field, &svm);
     if (!svm) return {1.0f, 1.0f};
-    V2 z = ((V2 (*)(void*, void*))(*(void**)g_m_get_zoom))(svm, g_m_get_zoom);
-    if (z.x <= 0.01f || z.y <= 0.01f) return {1.0f, 1.0f};
-    return z;
+    if (!g_zoom_resolved) {
+        g_zoom_resolved = true;
+        void* svm_class = *(void**)svm;
+        if (svm_class) {
+            g_m_get_zoom = il2::f_method_from_name(svm_class, "get_Zoom", 0);
+            if (!g_m_get_zoom) g_m_get_zoom = il2::f_method_from_name(svm_class, "get_RenderZoom", 0);
+            if (!g_f_zoom) g_f_zoom = Field(svm_class, "_zoom");
+            if (!g_f_zoom) g_f_zoom = Field(svm_class, "Zoom");
+        }
+    }
+    if (g_m_get_zoom) {
+        void* fp = *(void**)g_m_get_zoom;
+        if (fp) {
+            V2 z = ((V2 (*)(void*, void*))fp)(svm, g_m_get_zoom);
+            if (z.x > 0.01f && z.y > 0.01f && z.x == z.x && z.y == z.y) return z;
+        }
+    }
+    if (g_f_zoom) {
+        V2 z = {1.0f, 1.0f};
+        if (ReadF2(svm, g_f_zoom, &z) && z.x > 0.01f && z.y > 0.01f) return z;
+    }
+    return {1.0f, 1.0f};
 }
+
 static bool GetPlayerPos(float* px, float* py) {
+    if (!g_main_player_field || !g_player_arr_class || !g_player_pos_field || !il2::f_field_static_get) return false;
+    void* arr = nullptr;
+    il2::f_field_static_get(g_main_player_field, &arr);
     void* data = nullptr; int len = 0;
-    if (!g_main_player_field || !g_m_get_myplayer) return false;
-    if (!GetStaticArray(g_main_player_field, &data, &len)) return false;
-    int my = ((int (*)(void*))(*(void**)g_m_get_myplayer))(g_m_get_myplayer);
+    if (!ReadArrayHeader(arr, g_player_arr_class, &data, &len)) return false;
+    int my = 0;
+    if (g_main_myplayer_field) il2::f_field_static_get(g_main_myplayer_field, &my);
     if (my < 0 || my >= len) return false;
     void* p = ((void**)data)[my];
     if (!p) return false;
-    *px = *(float*)((char*)p + 0x14);
-    *py = *(float*)((char*)p + 0x18);
+    V2 pos = {0.0f, 0.0f};
+    if (!ReadF2(p, g_player_pos_field, &pos)) return false;
+    *px = pos.x; *py = pos.y;
     return true;
+}
+
+static bool NameMatchesToggled(const char* nm) {
+    if (!nm || !nm[0]) return false;
+    for (int i = 0; i < npc_count; i++) {
+        if (!npc_toggles[i] || !npc_names[i][0]) continue;
+        const char* a = nm; const char* b = npc_names[i];
+        while (*a && *b) {
+            char ca = *a, cb = *b;
+            if (ca >= 'A' && ca <= 'Z') ca += 32;
+            if (cb >= 'A' && cb <= 'Z') cb += 32;
+            if (ca != cb) break;
+            a++; b++;
+        }
+        if (*a == 0 && *b == 0) return true;
+    }
+    return false;
+}
+
+static bool AnyNpcToggled() {
+    for (int i = 0; i < npc_count; i++) if (npc_toggles[i]) return true;
+    return false;
 }
 
 static void ScanESP(float sw, float sh) {
     g_esp_targets.clear();
     g_npc_alive = -1;
     if (!EspInitRuntime()) return;
+    if (!il2::f_field_static_get) return;
 
+    void* arr = nullptr;
+    il2::f_field_static_get(g_main_npc_field, &arr);
     void* npcData = nullptr; int npcLen = 0;
-    if (!GetStaticArray(g_main_npc_field, &npcData, &npcLen)) return;
+    if (!ReadArrayHeader(arr, g_npc_arr_class, &npcData, &npcLen)) return;
     g_npc_alive = 0;
 
     V2 cam = GetCam();
     V2 zoom = GetZoom();
+    if (!(zoom.x > 0.01f) || !(zoom.y > 0.01f)) { zoom.x = 1.0f; zoom.y = 1.0f; }
 
     float px = 0.0f, py = 0.0f;
     GetPlayerPos(&px, &py);
 
+    bool npcFilterOn = AnyNpcToggled();
+
     for (int i = 0; i < npcLen; i++) {
         void* npc = ((void**)npcData)[i];
         if (!npc) continue;
-        const char* base = (const char*)npc;
 
-        if (*(const uint8_t*)(base + 0x49) == 0) continue;
-        int life = *(const int*)(base + 0x1C0);
-        if (life <= 0) continue;
-        g_npc_alive++; // dem NPC con song (ko phan biet loai) - chan doan logcat
-        if (!esp_enemies && !esp_boss) continue; // khong bat quet thi chi dem
-        if (*(const uint8_t*)(base + 0x268)) continue;
-        if (*(const uint8_t*)(base + 0x23C)) continue;
+        uint8_t active = 0;
+        if (!ReadU8(npc, g_f_active, &active) || !active) continue;
+        int32_t life = 0;
+        if (!ReadI32(npc, g_f_life, &life) || life <= 0 || life > 10000000) continue;
+        g_npc_alive++; // dem NPC con song (chan doan logcat)
 
-        int type   = *(const int*)(base + 0x164);
-        int netID  = *(const int*)(base + 0x230);
+        if (!esp_enemies && !esp_boss && !npcFilterOn) continue;
+
+        uint8_t town = 0;
+        ReadU8(npc, g_f_townnpc, &town);
+
+        int32_t type = 0, netID = 0;
+        ReadI32(npc, g_f_type, &type);
+        ReadI32(npc, g_f_netid, &netID);
         if (netID <= 0) netID = type;
-        bool bossFlag = *(const uint8_t*)(base + 0x214) != 0;
+        if (netID < 0 || netID > 65535) netID = 0;
 
-        bool isBoss = bossFlag
+        uint8_t bossFlag = 0;
+        ReadU8(npc, g_f_boss, &bossFlag);
+        bool isBoss = bossFlag != 0
             || GetSetBool(g_set_bossbest, netID)
             || InIdList(kBossIds, sizeof(kBossIds) / sizeof(int), netID);
         bool isCritter = GetSetBool(g_set_critter, netID)
             || InIdList(kCritterIds, sizeof(kCritterIds) / sizeof(int), netID);
         bool isProjNpc = GetSetBool(g_set_projnpc, netID);
-        if (isCritter || isProjNpc) continue;
 
-        if (esp_enemies && !isBoss) { /* enemy */ }
-        else if (esp_boss && isBoss) { /* boss */ }
-        else continue;
+        // Ten NPC doc an toan (kiem tra dung la System.String truoc khi doc)
+        char nm[64]; nm[0] = 0;
+        bool got_name = false;
+        void* s = nullptr;
+        if (g_f_name && ReadRef(npc, g_f_name, &s)) got_name = SafeCopyString(s, nm, sizeof(nm));
+        if (!got_name && g_f_givenname && ReadRef(npc, g_f_givenname, &s)) got_name = SafeCopyString(s, nm, sizeof(nm));
+        if (!got_name && g_m_npc_typename) {
+            void* fp = *(void**)g_m_npc_typename;
+            if (fp) {
+                void* ts = ((void* (*)(void*, void*))fp)(npc, g_m_npc_typename);
+                got_name = SafeCopyString(ts, nm, sizeof(nm));
+            }
+        }
 
-        float wx = *(const float*)(base + 0x14);
-        float wy = *(const float*)(base + 0x18);
-        int w  = *(const int*)(base + 0x3C);
-        int h  = *(const int*)(base + 0x40);
-        if (w <= 0 || h <= 0) continue;
+        if (town) {
+            // Town NPC chi hien khi checkbox ten tuong ung duoc bat (Golfer, Wizard...)
+            if (!npcFilterOn || !got_name || !NameMatchesToggled(nm)) continue;
+        } else {
+            if (isCritter || isProjNpc) continue;
+            if (esp_enemies && !isBoss) { /* enemy */ }
+            else if (esp_boss && isBoss) { /* boss */ }
+            else continue;
+        }
+
+        V2 pos = {0.0f, 0.0f};
+        if (!ReadF2(npc, g_f_pos, &pos)) continue;
+        if (!(pos.x == pos.x) || !(pos.y == pos.y)) continue; // NaN
+        if (fabsf(pos.x) > 1e7f || fabsf(pos.y) > 1e7f) continue;
+
+        int32_t w = 0, h = 0;
+        ReadI32(npc, g_f_width, &w);
+        ReadI32(npc, g_f_height, &h);
+        if (w <= 0 || h <= 0 || w > 8192 || h > 8192) continue;
 
         float bw = w * zoom.x, bh = h * zoom.y;
-        float cx = (wx - cam.x) * zoom.x + bw * 0.5f;
-        float cy = (wy - cam.y) * zoom.y + bh * 0.5f;
+        float cx = (pos.x - cam.x) * zoom.x + bw * 0.5f;
+        float cy = (pos.y - cam.y) * zoom.y + bh * 0.5f;
 
         bool offscreen = (cx + bw * 0.5f < 0.0f || cx - bw * 0.5f > sw ||
                           cy + bh * 0.5f < 0.0f || cy - bh * 0.5f > sh);
-        if (offscreen && !isBoss) continue;
+        if (offscreen && !isBoss && !town) continue;
+
+        int32_t lifeMax = 0;
+        ReadI32(npc, g_f_lifemax, &lifeMax);
+        if (lifeMax <= 0) lifeMax = life;
 
         EspTarget t;
         memset(&t, 0, sizeof(EspTarget));
         t.cx = cx; t.cy = cy; t.w = bw; t.h = bh;
         t.hp = (float)life;
-        t.maxhp = (float)(*(const int*)(base + 0x1C4));
-        if (t.maxhp <= 0) t.maxhp = (t.hp > 0) ? t.hp : 1.0f;
-        float dcx = wx + w * 0.5f - px;
-        float dcy = wy + h * 0.5f - py;
+        t.maxhp = (float)lifeMax;
+        float dcx = pos.x + w * 0.5f - px;
+        float dcy = pos.y + h * 0.5f - py;
         t.dist_tiles = sqrtf(dcx * dcx + dcy * dcy) / 16.0f;
         t.is_boss = isBoss;
-        t.color = isBoss ? IM_COL32(178, 70, 255, 255) : IM_COL32(255, 150, 40, 255);
-        // 1.6.4.2.1: ten NPC = _givenName (0xF0), neu khong co thi goi get_TypeName()
-        // (offset 0xE0 cu da tro thanh bool needsUniqueInfoUpdate trong dump moi)
-        bool got_name = ReadString(npc, 0xF0, t.name, sizeof(t.name));
-        if (!got_name && g_m_npc_typename) {
-            void* s = ((void* (*)(void*, void*))(*(void**)g_m_npc_typename))(npc, g_m_npc_typename);
-            got_name = CopyIl2String(s, t.name, sizeof(t.name));
-        }
-        if (!got_name) snprintf(t.name, sizeof(t.name), "#%d", netID);
+        t.color = isBoss ? IM_COL32(178, 70, 255, 255) : town ? IM_COL32(80, 220, 120, 255) : IM_COL32(255, 150, 40, 255);
+        if (got_name) snprintf(t.name, sizeof(t.name), "%s", nm);
+        else snprintf(t.name, sizeof(t.name), "#%d", netID);
         g_esp_targets.push_back(t);
         if (g_esp_targets.size() >= 200) break;
     }
