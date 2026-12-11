@@ -44,6 +44,7 @@ static int current_tab = 0;
 static bool is_hooked = false;
 static auto last_frame_time = std::chrono::high_resolution_clock::now();
 
+// Biến trang thái ESP
 static bool esp_enabled = false;
 static bool esp_enemies = false;
 static bool esp_enemy_count = false;
@@ -389,14 +390,13 @@ static bool ReadNpcName(void* npc, int32_t netID, char* out, int cap) {
     char nm[64]; nm[0] = 0;
     bool got = false;
     void* s = nullptr;
-    if (g_m_npc_typename) {
-        void* fp = *(void**)g_m_npc_typename;
-        if (fp) {
-            void* ts = ((void* (*)(void*, void*))fp)(npc, g_m_npc_typename);
-            got = SafeCopyString(ts, nm, sizeof(nm));
-        }
-    }
+    
+    // TẮT HOÀN TOÀN get_TypeName ĐỂ TRÁNH CRASH
+    // if (g_m_npc_typename) { ... }
+    
+    if (!got && g_f_name && ReadRef(npc, g_f_name, &s)) got = SafeCopyString(s, nm, sizeof(nm));
     if (!got && g_f_givenname && ReadRef(npc, g_f_givenname, &s)) got = SafeCopyString(s, nm, sizeof(nm));
+    
     if (got && netID > 0 && g_name_cache_count < 256) {
         NpcNameEntry& e = g_name_cache[g_name_cache_count++];
         e.netID = netID; e.valid = true;
@@ -479,7 +479,7 @@ static bool EspInitRuntime() {
         if (!g_f_height)    g_f_height    = Field(g_npc_class, "height");
         if (!g_f_name)      g_f_name      = Field(g_npc_class, "name");
         if (!g_f_givenname) g_f_givenname = Field(g_npc_class, "_givenName");
-        if (!g_m_npc_typename) g_m_npc_typename = il2::f_method_from_name(g_npc_class, "get_TypeName", 0);
+        // g_m_npc_typename bi vo hieu hoa de tranh crash
     }
     if (g_player_class && !g_player_pos_field) g_player_pos_field = Field(g_player_class, "position");
 
@@ -506,8 +506,8 @@ static bool EspInitRuntime() {
     } else {
         static bool logged_ok_once = false;
         if (!logged_ok_once) {
-            LOGI("ESP runtime OK (resolve theo ten field, khong offset cung) | name=%d typename=%d town=%d boss=%d lifeMax=%d w/h=%d/%d sets=%d",
-                 g_f_name != nullptr, g_m_npc_typename != nullptr, g_f_townnpc != nullptr,
+            LOGI("ESP runtime OK (resolve theo ten field, khong offset cung) | name=%d town=%d boss=%d lifeMax=%d w/h=%d/%d sets=%d",
+                 g_f_name != nullptr, g_f_townnpc != nullptr,
                  g_f_boss != nullptr, g_f_lifemax != nullptr, g_f_width != nullptr,
                  g_f_height != nullptr, g_sets_class != nullptr);
             logged_ok_once = true;
@@ -534,7 +534,6 @@ static V2 GetCam() {
 
 // ===== FIX TRIỆT ĐỂ VỤ CRASH ZOOM =====
 static V2 GetZoom() {
-    // Tạm thời trả về 1.0f để tránh crash do tràn RAM khi đọc struct GameViewMatrix
     return {1.0f, 1.0f};
 }
 // ======================================
@@ -605,13 +604,17 @@ static void ScanESP(float sw, float sh) {
 }
 
 static void ScanESPInner(float sw, float sh) {
-    if (!il2::f_field_static_get) return;
+    if (!il2::f_field_static_get) { LOGE("ESP: thieu f_field_static_get"); return; }
 
     void* arr = nullptr;
     il2::f_field_static_get(g_main_npc_field, &arr);
+    if (!arr) { LOGE("ESP: mang npc null"); return; }
+    
     void* npcData = nullptr; int npcLen = 0;
-    if (!ReadArrayHeader(arr, g_npc_arr_class, &npcData, &npcLen)) return;
+    if (!ReadArrayHeader(arr, g_npc_arr_class, &npcData, &npcLen)) { LOGE("ESP: doc header mang that bai"); return; }
+    
     g_npc_alive = 0;
+    // LOGI("ESP: bat dau quet %d NPC", npcLen);
 
     V2 cam = GetCam();
     V2 zoom = GetZoom();
@@ -706,6 +709,7 @@ static void ScanESPInner(float sw, float sh) {
         g_esp_targets.push_back(t);
         if (g_esp_targets.size() >= 200) break;
     }
+    // LOGI("ESP: quet xong. Tim thay %d muc tieu, %d NPC song", (int)g_esp_targets.size(), g_npc_alive);
 }
 
 static void RunESP() {
