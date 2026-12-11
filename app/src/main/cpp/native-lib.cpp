@@ -75,7 +75,7 @@ static const ImU32 COL_ACCENT     = IM_COL32(74, 118, 224, 255);
 static const ImU32 COL_TAB_IDLE   = IM_COL32(20, 24, 38, 255);
 static const ImU32 COL_TAB_HOVER  = IM_COL32(34, 42, 64, 255);
 static const ImU32 COL_TEXT_WHITE = IM_COL32(255, 255, 255, 255);
-static const char* MENU_TITLE     = "Terraria Mod Menu";
+static const char* MENU_TITLE     = "Terraria Mod Menu v2.1";
 static const float TAB_FONT_SIZE  = 22.0f;
 
 static ImU32 LerpCol(ImU32 a, ImU32 b, float f) {
@@ -213,6 +213,9 @@ static void* g_m_get_zoom = nullptr;
 static void* g_set_critter = nullptr;
 static void* g_set_bossbest = nullptr;
 static void* g_set_projnpc = nullptr;
+static void* g_npc_class = nullptr;          // class Terraria.NPC
+static void* g_m_npc_typename = nullptr;     // NPC.get_TypeName()
+static int   g_npc_alive = -1;               // so NPC dang song (chan doan)
 static bool  g_rt_ok = false;
 
 static const int kBossIds[] = {
@@ -265,8 +268,26 @@ static bool EspInitRuntime() {
         if (!g_set_bossbest) g_set_bossbest = Field(g_sets_class, "ShouldBeCountedAsBossForBestiary");
         if (!g_set_projnpc)  g_set_projnpc  = Field(g_sets_class, "ProjectileNPC");
     }
+    if (!g_npc_class) g_npc_class = il2::f_class_from_name(img, "Terraria", "NPC");
+    if (g_npc_class && !g_m_npc_typename) g_m_npc_typename = il2::f_method_from_name(g_npc_class, "get_TypeName", 0);
     g_rt_ok = g_main_npc_field && g_m_get_screenpos;
-    if (!g_rt_ok) LOGI("ESP: chua resolve duoc Main.npc / get_screenPosition");
+    if (!g_rt_ok) {
+        static bool logged_fail_once = false;
+        if (!logged_fail_once) {
+            LOGI("ESP: resolve that bai | Main=%d npcField=%d screenPos=%d npcClass=%d typeName=%d",
+                 g_main_class != nullptr, g_main_npc_field != nullptr,
+                 g_m_get_screenpos != nullptr, g_npc_class != nullptr,
+                 g_m_npc_typename != nullptr);
+            logged_fail_once = true;
+        }
+    } else {
+        static bool logged_ok_once = false;
+        if (!logged_ok_once) {
+            LOGI("ESP runtime OK (1.6.4.2.1) | sets=%d typeName=%d",
+                 g_sets_class != nullptr, g_m_npc_typename != nullptr);
+            logged_ok_once = true;
+        }
+    }
     return g_rt_ok;
 }
 
@@ -288,10 +309,8 @@ static bool GetSetBool(void* field, int id) {
     return ((const uint8_t*)data)[id] != 0;
 }
 
-static bool ReadString(void* obj, int fieldOff, char* out, int cap) {
-    if (!obj || !il2::f_string_len || !il2::f_string_chars) return false;
-    void* s = *(void**)((char*)obj + fieldOff);
-    if (!s) return false;
+static bool CopyIl2String(void* s, char* out, int cap) {
+    if (!s || !il2::f_string_len || !il2::f_string_chars) return false;
     int n = il2::f_string_len(s);
     const char16_t* chars = il2::f_string_chars(s);
     if (n <= 0 || !chars) return false;
@@ -309,6 +328,11 @@ static bool ReadString(void* obj, int fieldOff, char* out, int cap) {
     }
     out[o] = 0;
     return o > 0;
+}
+
+static bool ReadString(void* obj, int fieldOff, char* out, int cap) {
+    if (!obj) return false;
+    return CopyIl2String(*(void**)((char*)obj + fieldOff), out, cap);
 }
 
 static V2 GetCam() {
@@ -339,11 +363,12 @@ static bool GetPlayerPos(float* px, float* py) {
 
 static void ScanESP(float sw, float sh) {
     g_esp_targets.clear();
-    if (!esp_enemies && !esp_boss) return;
+    g_npc_alive = -1;
     if (!EspInitRuntime()) return;
 
     void* npcData = nullptr; int npcLen = 0;
     if (!GetStaticArray(g_main_npc_field, &npcData, &npcLen)) return;
+    g_npc_alive = 0;
 
     V2 cam = GetCam();
     V2 zoom = GetZoom();
@@ -359,6 +384,8 @@ static void ScanESP(float sw, float sh) {
         if (*(const uint8_t*)(base + 0x49) == 0) continue;
         int life = *(const int*)(base + 0x1C0);
         if (life <= 0) continue;
+        g_npc_alive++; // dem NPC con song (ko phan biet loai) - chan doan logcat
+        if (!esp_enemies && !esp_boss) continue; // khong bat quet thi chi dem
         if (*(const uint8_t*)(base + 0x268)) continue;
         if (*(const uint8_t*)(base + 0x23C)) continue;
 
@@ -404,8 +431,14 @@ static void ScanESP(float sw, float sh) {
         t.dist_tiles = sqrtf(dcx * dcx + dcy * dcy) / 16.0f;
         t.is_boss = isBoss;
         t.color = isBoss ? IM_COL32(178, 70, 255, 255) : IM_COL32(255, 150, 40, 255);
-        if (!ReadString(npc, 0xE0, t.name, sizeof(t.name)))
-            snprintf(t.name, sizeof(t.name), "#%d", netID);
+        // 1.6.4.2.1: ten NPC = _givenName (0xF0), neu khong co thi goi get_TypeName()
+        // (offset 0xE0 cu da tro thanh bool needsUniqueInfoUpdate trong dump moi)
+        bool got_name = ReadString(npc, 0xF0, t.name, sizeof(t.name));
+        if (!got_name && g_m_npc_typename) {
+            void* s = ((void* (*)(void*, void*))(*(void**)g_m_npc_typename))(npc, g_m_npc_typename);
+            got_name = CopyIl2String(s, t.name, sizeof(t.name));
+        }
+        if (!got_name) snprintf(t.name, sizeof(t.name), "#%d", netID);
         g_esp_targets.push_back(t);
         if (g_esp_targets.size() >= 200) break;
     }
@@ -436,7 +469,11 @@ static void RunESP() {
         if (esp_settings[7] && e.is_boss) DrawBossIndicator(dl, sw, sh, e.cx, e.cy, IM_COL32(255, 50, 50, 255));
     }
     if (esp_enemy_count) {
-        char count_str[64]; snprintf(count_str, sizeof(count_str), "Enemies: %d", (int)g_esp_targets.size());
+        char count_str[96];
+        if (g_npc_alive >= 0)
+            snprintf(count_str, sizeof(count_str), "Enemies: %d  [NPC song: %d]", (int)g_esp_targets.size(), g_npc_alive);
+        else
+            snprintf(count_str, sizeof(count_str), "Enemies: %d", (int)g_esp_targets.size());
         float ts = 24.0f; ImVec2 t_size = font->CalcTextSizeA(ts, 100000.0f, 0.0f, count_str);
         ImVec2 t_pos(sw * 0.5f - t_size.x * 0.5f, 50.0f);
         dl->AddText(font, ts, ImVec2(t_pos.x + 1, t_pos.y + 1), IM_COL32(0, 0, 0, 255), count_str);
