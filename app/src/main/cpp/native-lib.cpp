@@ -619,6 +619,7 @@ static bool EspInitRuntime() {
     if (!g_main_npc_field)      g_main_npc_field      = il2::find_field_fuzzy(g_main_class, "npc");
     if (!g_main_player_field)   g_main_player_field   = Field(g_main_class, "player");
     if (!g_main_myplayer_field) g_main_myplayer_field = Field(g_main_class, "myPlayer");
+    if (!g_main_myplayer_field) g_main_myplayer_field = il2::find_field_fuzzy(g_main_class, "myPlayer");
     if (!g_main_screenpos_field) g_main_screenpos_field = Field(g_main_class, "screenPosition");
     if (!g_main_screenpos_field) g_main_screenpos_field = il2::find_field_fuzzy(g_main_class, "screenPosition");
 
@@ -710,16 +711,8 @@ static V2 GetCam() {
         il2::f_field_static_get(g_main_screenpos_field, &v);
         if (v.x == v.x && v.y == v.y) return v;
     }
-    if (g_m_get_screenpos) {
-        void* fp = *(void**)g_m_get_screenpos;
-        if (fp) {
-            V2 z = ((V2 (*)(void*))fp)(g_m_get_screenpos);
-            if (z.x == z.x && z.y == z.y) return z;
-        }
-    }
     return {0.0f, 0.0f};
 }
-
 static V2 GetZoom() {
     V2 v = {1.0f, 1.0f};
     if (!kApplyZoom || !g_main_gvm_field || !g_gvm_zoom_field || !il2::f_field_static_get) return v;
@@ -740,13 +733,8 @@ static bool GetPlayerPos(float* px, float* py) {
     void* data = nullptr; int len = 0;
     if (!ReadArrayHeader(arr, g_player_arr_class, &data, &len)) return false;
     int my = -1;
-    if (g_m_get_myplayer) {
-        void* fp = *(void**)g_m_get_myplayer;
-        if (fp) my = ((int (*)(void*))fp)(g_m_get_myplayer);
-    }
-    if (my < 0 && g_main_myplayer_field) il2::f_field_static_get(g_main_myplayer_field, &my);
-    if (my < 0) my = 0;
-    if (my >= len) return false;
+    if (g_main_myplayer_field) il2::f_field_static_get(g_main_myplayer_field, &my);
+    if (my < 0 || my >= len) my = 0;
     void* p = ((void**)data)[my];
     if (!p) return false;
     V2 pos = {0.0f, 0.0f};
