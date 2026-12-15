@@ -16,6 +16,7 @@
 #include <cmath>
 #include <vector>
 #include <cstdint>
+#include <setjmp.h>
 
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -43,7 +44,6 @@ static int current_tab = 0;
 static bool is_hooked = false;
 static auto last_frame_time = std::chrono::high_resolution_clock::now();
 
-// Biến trang thái ESP
 static bool esp_enabled = false;
 static bool esp_enemies = false;
 static bool esp_enemy_count = false;
@@ -67,20 +67,21 @@ static const char* npc_names[] = {
 static const int npc_count = sizeof(npc_names) / sizeof(npc_names[0]);
 static bool npc_toggles[7] = {false};
 
-// ==================== THEME (DEEP SPACE) ====================
+// ==================== THEME ====================
 static const ImU32 COL_HDR_TOP    = IM_COL32(28, 40, 78, 255);
 static const ImU32 COL_HDR_BOT    = IM_COL32(9, 13, 28, 255);
 static const ImU32 COL_ACCENT     = IM_COL32(74, 118, 224, 255);
 static const ImU32 COL_TAB_IDLE   = IM_COL32(20, 24, 38, 255);
 static const ImU32 COL_TAB_HOVER  = IM_COL32(34, 42, 64, 255);
 static const ImU32 COL_TEXT_WHITE = IM_COL32(255, 255, 255, 255);
-static const char* MENU_TITLE     = "Terraria Mod Menu v2.2";
+static const char* MENU_TITLE     = "Terraria Mod Menu v2.3";
 static const float TAB_FONT_SIZE  = 22.0f;
 
 static ImU32 LerpCol(ImU32 a, ImU32 b, float f) {
     int ar = a & 0xFF, ag = (a >> 8) & 0xFF, ab = (a >> 16) & 0xFF, aa = (a >> 24) & 0xFF;
     int br = b & 0xFF, bg = (b >> 8) & 0xFF, bb = (b >> 16) & 0xFF, ba = (b >> 24) & 0xFF;
-    return IM_COL32(ar + (int)((br - ar) * f), ag + (int)((bg - ag) * f), ab + (int)((bb - ab) * f), aa + (int)((ba - aa) * f));
+    return IM_COL32(ar + (int)((br - ar) * f), ag + (int)((bg - ag) * f),
+                    ab + (int)((bb - ab) * f), aa + (int)((ba - aa) * f));
 }
 
 // ==================== ESP ENGINE ====================
@@ -115,7 +116,9 @@ static void EspDrawHPBar(ImDrawList* dl, float x, float y, float h, float hp, fl
     float pct = (maxhp > 0.0f) ? hp / maxhp : 0.0f;
     if (pct < 0.0f) pct = 0.0f; if (pct > 1.0f) pct = 1.0f;
     float bw = h * 0.10f; if (bw < 3.0f) bw = 3.0f; if (bw > 10.0f) bw = 10.0f;
-    ImU32 fill = (pct > 0.6f) ? IM_COL32(60, 230, 110, 255) : (pct > 0.3f) ? IM_COL32(255, 205, 60, 255) : IM_COL32(255, 70, 70, 255);
+    ImU32 fill = (pct > 0.6f) ? IM_COL32(60, 230, 110, 255)
+               : (pct > 0.3f) ? IM_COL32(255, 205, 60, 255)
+               : IM_COL32(255, 70, 70, 255);
     dl->AddRectFilled(ImVec2(x, y), ImVec2(x + bw, y + h), IM_COL32(0, 0, 0, 200));
     float fh = h * pct;
     if (fh > 1.0f) dl->AddRectFilled(ImVec2(x + 1, y + h - fh), ImVec2(x + bw - 1, y + h - 1), fill);
@@ -126,8 +129,7 @@ static void DrawBossIndicator(ImDrawList* dl, float sw, float sh, float bx, floa
     bool on_screen = (bx > margin && bx < sw - margin && by > margin && by < sh - margin);
     if (on_screen) {
         float arrowY = by - 55.0f;
-        ImVec2 p1(bx, arrowY + 12.0f); ImVec2 p2(bx - 10.0f, arrowY); ImVec2 p3(bx + 10.0f, arrowY);
-        dl->AddTriangleFilled(p1, p2, p3, color);
+        dl->AddTriangleFilled(ImVec2(bx, arrowY + 12.0f), ImVec2(bx - 10.0f, arrowY), ImVec2(bx + 10.0f, arrowY), color);
     } else {
         ImVec2 center(sw * 0.5f, sh * 0.5f);
         float dx = bx - center.x; float dy = by - center.y;
@@ -136,15 +138,16 @@ static void DrawBossIndicator(ImDrawList* dl, float sw, float sh, float bx, floa
         if (dx > 0.1f) t_x = (sw - margin - center.x) / dx; else if (dx < -0.1f) t_x = (margin - center.x) / dx;
         if (dy > 0.1f) t_y = (sh - margin - center.y) / dy; else if (dy < -0.1f) t_y = (margin - center.y) / dy;
         float t = fminf(t_x, t_y);
-        ImVec2 arrowPos(center.x + dx * t, center.y + dy * t);
+        ImVec2 ap(center.x + dx * t, center.y + dy * t);
         float size = 16.0f;
-        ImVec2 p1(arrowPos.x + cosf(angle) * size, arrowPos.y + sinf(angle) * size);
-        ImVec2 p2(arrowPos.x + cosf(angle + 2.5f) * size, arrowPos.y + sinf(angle + 2.5f) * size);
-        ImVec2 p3(arrowPos.x + cosf(angle - 2.5f) * size, arrowPos.y + sinf(angle - 2.5f) * size);
+        ImVec2 p1(ap.x + cosf(angle) * size, ap.y + sinf(angle) * size);
+        ImVec2 p2(ap.x + cosf(angle + 2.5f) * size, ap.y + sinf(angle + 2.5f) * size);
+        ImVec2 p3(ap.x + cosf(angle - 2.5f) * size, ap.y + sinf(angle - 2.5f) * size);
         dl->AddTriangleFilled(p1, p2, p3, color);
     }
 }
 
+// ==================== IL2CPP BRIDGE ====================
 namespace il2 {
 static void* (*f_domain_get)();
 static void* (*f_domain_assemblies)(void*, size_t*);
@@ -152,15 +155,25 @@ static void* (*f_assembly_image)(void*);
 static const char* (*f_image_name)(void*);
 static void* (*f_class_from_name)(void*, const char*, const char*);
 static void* (*f_field_from_name)(void*, const char*);
+static void* (*f_method_from_name)(void*, const char*, int);
 static void  (*f_field_static_get)(void*, void*);
 static void  (*f_field_get_value)(void*, void*, void*);
+static void* (*f_get_corlib)();
 static void* (*f_thread_attach)(void*);
+static void* (*f_array_class_get)(void*, unsigned int);
+static int   (*f_class_is_assignable)(void*, void*);
+static int   (*f_string_len)(void*);
+static char16_t* (*f_string_chars)(void*);
+static void* (*f_nested_types)(void*, void**);
+static const char* (*f_class_get_name)(void*);
+static bool logged_fail = false;
+static void* game_image_cache = nullptr;
 
 static bool init() {
-    static bool logged_fail = false;
+    if (f_domain_get != nullptr) return true;
     void* h = dlopen("libil2cpp.so", RTLD_LAZY | RTLD_GLOBAL);
     if (!h) {
-        if (!logged_fail) { logged_fail = true; LOGE("ESP: libil2cpp.so not loaded"); }
+        if (!logged_fail) { logged_fail = true; LOGE("ESP: libil2cpp.so chua load"); }
         return false;
     }
     f_domain_get          = (void* (*)())dlsym(h, "il2cpp_domain_get");
@@ -169,27 +182,30 @@ static bool init() {
     f_image_name          = (const char* (*)(void*))dlsym(h, "il2cpp_image_get_name");
     f_class_from_name     = (void* (*)(void*, const char*, const char*))dlsym(h, "il2cpp_class_from_name");
     f_field_from_name     = (void* (*)(void*, const char*))dlsym(h, "il2cpp_class_get_field_from_name");
+    f_method_from_name    = (void* (*)(void*, const char*, int))dlsym(h, "il2cpp_class_get_method_from_name");
     f_field_static_get    = (void (*)(void*, void*))dlsym(h, "il2cpp_field_static_get_value");
     f_field_get_value     = (void (*)(void*, void*, void*))dlsym(h, "il2cpp_field_get_value");
+    f_get_corlib          = (void* (*)())dlsym(h, "il2cpp_get_corlib");
     f_thread_attach       = (void* (*)(void*))dlsym(h, "il2cpp_thread_attach");
-    
-    if (!f_domain_get || !f_class_from_name || !f_field_static_get || !f_field_get_value) {
-        if (!logged_fail) { logged_fail = true; LOGE("ESP: missing il2cpp symbols"); }
-        return false;
-    }
-    return true;
+    f_array_class_get     = (void* (*)(void*, unsigned int))dlsym(h, "il2cpp_array_class_get");
+    f_class_is_assignable = (int (*)(void*, void*))dlsym(h, "il2cpp_class_is_assignable_from");
+    f_string_len          = (int (*)(void*))dlsym(h, "il2cpp_string_length");
+    f_string_chars        = (char16_t* (*)(void*))dlsym(h, "il2cpp_string_chars");
+    f_nested_types        = (void* (*)(void*, void**))dlsym(h, "il2cpp_class_get_nested_types");
+    f_class_get_name      = (const char* (*)(void*))dlsym(h, "il2cpp_class_get_name");
+    return f_domain_get && f_field_from_name && f_class_from_name && f_method_from_name
+        && f_field_static_get && f_field_get_value;
 }
 
 static void* game_image() {
-    static void* cached = nullptr;
-    if (cached) return cached;
-    if (!init() || !f_domain_get) return nullptr;
+    if (game_image_cache) return game_image_cache;
+    if (!init() || !f_domain_get()) return nullptr;
     size_t n = 0;
     void** asms = (void**)f_domain_assemblies(f_domain_get(), &n);
     if (!asms || !f_image_name) return nullptr;
     for (size_t i = 0; i < n; i++) {
         void* img = f_assembly_image ? f_assembly_image(asms[i]) : nullptr;
-        if (img && strstr(f_image_name(img), "Assembly-CSharp")) { cached = img; return img; }
+        if (img && strstr(f_image_name(img), "Assembly-CSharp")) { game_image_cache = img; return img; }
     }
     return nullptr;
 }
@@ -197,14 +213,29 @@ static void* game_image() {
 
 struct V2 { float x, y; };
 
+// ===== Globals =====
 static void* g_main_class = nullptr;
 static void* g_npc_class = nullptr;
 static void* g_player_class = nullptr;
+static void* g_sets_class = nullptr;
+static void* g_string_class = nullptr;
+static void* g_bool_class = nullptr;
+static void* g_npc_arr_class = nullptr;
+static void* g_player_arr_class = nullptr;
+static void* g_bool_arr_class = nullptr;
+
+// Fields static của Main
 static void* g_main_npc_field = nullptr;
 static void* g_main_player_field = nullptr;
 static void* g_main_myplayer_field = nullptr;
 static void* g_main_screenpos_field = nullptr;
 
+// Methods static getter của Main (dump 1.6.4.2.1: là PROPERTY không phải field)
+static void* g_m_get_myplayer = nullptr;
+static void* g_m_get_screenpos = nullptr;
+static void* g_m_npc_typename = nullptr;
+
+// Fields instance của NPC
 static void* g_f_active = nullptr;
 static void* g_f_life = nullptr;
 static void* g_f_lifemax = nullptr;
@@ -219,12 +250,37 @@ static void* g_f_name = nullptr;
 static void* g_f_givenname = nullptr;
 static void* g_player_pos_field = nullptr;
 
-static int   g_npc_alive = -1;
-static bool  g_rt_ok = false;
-static bool  g_thread_attached = false;
+static void* g_set_critter = nullptr;
+static void* g_set_bossbest = nullptr;
+static void* g_set_projnpc = nullptr;
 
-static const int kBossIds[] = { 4, 13, 14, 15, 35, 50, 68, 113, 114, 125, 126, 127, 128, 129, 130, 131, 134, 135, 136, 222, 245, 246, 247, 248, 249, 262, 263, 264, 266, 268, 325, 327, 328, 344, 345, 346, 370, 392, 393, 394, 395, 396, 397, 398, 400, 401, 422, 439, 440, 454, 455, 456, 457, 458, 459, 473, 474, 475, 476, 491, 493, 507, 517, 618, 636, 657, 668 };
-static const int kCritterIds[] = { 46, 47, 55, 57, 74, 148, 149, 168, 220, 230, 252, 258, 297, 298, 300, 303, 337, 355, 356, 357, 358, 359, 360, 361, 442, 443, 445, 447, 592, 593, 669 };
+static int  g_npc_alive = -1;
+static bool g_rt_ok = false;
+static bool g_thread_attached = false;
+
+// ===== Guard chống crash =====
+static thread_local sigjmp_buf g_esp_jmp;
+static thread_local volatile sig_atomic_t g_in_esp_scan = 0;
+static volatile int g_esp_fault_count = 0;
+static struct sigaction g_old_segv, g_old_bus, g_old_ill, g_old_fpe, g_old_abrt, g_old_trap;
+static bool g_esp_guard_installed = false;
+
+// ===== Cache tên NPC theo netID =====
+struct NpcNameEntry { int32_t netID; char name[48]; bool valid; };
+static NpcNameEntry g_name_cache[256];
+static int g_name_cache_count = 0;
+
+static const int kBossIds[] = {
+    4, 13, 14, 15, 35, 50, 68, 113, 114, 125, 126, 127, 128, 129, 130, 131,
+    134, 135, 136, 222, 245, 246, 247, 248, 249, 262, 263, 264, 266, 268,
+    325, 327, 328, 344, 345, 346, 370, 392, 393, 394, 395, 396, 397, 398,
+    400, 401, 422, 439, 440, 454, 455, 456, 457, 458, 459, 473, 474, 475,
+    476, 491, 493, 507, 517, 618, 636, 657, 668
+};
+static const int kCritterIds[] = {
+    46, 47, 55, 57, 74, 148, 149, 168, 220, 230, 252, 258, 297, 298, 300,
+    303, 337, 355, 356, 357, 358, 359, 360, 361, 442, 443, 445, 447, 592, 593, 669
+};
 
 static bool InIdList(const int* list, int count, int id) {
     for (int i = 0; i < count; i++) if (list[i] == id) return true;
@@ -252,21 +308,119 @@ static bool ReadRef(void* obj, void* f, void** out) {
     *out = nullptr; il2::f_field_get_value(obj, f, out); return *out != nullptr;
 }
 
-// Đọc chuỗi UTF-16 trực tiếp từ bộ nhớ, an toàn tuyệt đối
-static bool ReadStringDirect(void* strObj, char* out, int cap) {
-    if (!strObj || ((uintptr_t)strObj & 0x7) != 0 || (uintptr_t)strObj < 0x10000) return false;
-    int len = *(int*)((char*)strObj + 0x10);
-    if (len <= 0 || len > 4096) return false;
-    char16_t* chars = (char16_t*)((char*)strObj + 0x14);
+static bool ReadArrayHeader(void* arr, void* expectArrClass, void** outData, int* outLen) {
+    if (!arr) return false;
+    if (expectArrClass && il2::f_class_is_assignable) {
+        void* arrKlass = *(void**)arr;
+        if (!arrKlass) return false;
+        if (!il2::f_class_is_assignable(expectArrClass, arrKlass)) return false;
+    }
+    int len = *(const int*)((const char*)arr + 0x18);
+    if (len <= 0 || len > 1024) return false;
+    *outData = (void*)((const char*)arr + 0x20);
+    *outLen = len;
+    return true;
+}
+
+static bool GetSetBool(void* field, int id) {
+    if (!field || !il2::f_field_static_get) return false;
+    void* arr = nullptr;
+    il2::f_field_static_get(field, &arr);
+    void* data = nullptr; int len = 0;
+    if (!ReadArrayHeader(arr, g_bool_arr_class, &data, &len)) return false;
+    if (id < 0 || id >= len) return false;
+    return ((const uint8_t*)data)[id] != 0;
+}
+
+static bool SafeCopyString(void* s, char* out, int cap) {
+    if (!s || !il2::f_string_len || !il2::f_string_chars) return false;
+    if (((uintptr_t)s & 0x7) != 0 || (uintptr_t)s < 0x1000) return false;
+    if (g_string_class) {
+        void* k = *(void**)s;
+        if (k != g_string_class) return false;
+    }
+    int n = il2::f_string_len(s);
+    if (n <= 0 || n > 4096) return false;
+    const char16_t* chars = il2::f_string_chars(s);
+    if (!chars) return false;
     int o = 0;
-    for (int i = 0; i < len && o < cap - 4; i++) {
+    for (int i = 0; i < n && o < cap - 4; i++) {
         char16_t c = chars[i];
         if (c < 0x80) { if (c < 0x20 && c != ' ') continue; out[o++] = (char)c; }
         else if (c < 0x800) { out[o++] = (char)(0xC0 | (c >> 6)); out[o++] = (char)(0x80 | (c & 0x3F)); }
-        else { out[o++] = (char)(0xE0 | (c >> 12)); out[o++] = (char)(0x80 | ((c >> 6) & 0x3F)); out[o++] = (char)(0x80 | (c & 0x3F)); }
+        else {
+            out[o++] = (char)(0xE0 | (c >> 12));
+            out[o++] = (char)(0x80 | ((c >> 6) & 0x3F));
+            out[o++] = (char)(0x80 | (c & 0x3F));
+        }
     }
     out[o] = 0;
     return o > 0;
+}
+
+// Đọc tên NPC qua get_TypeName() có cache theo netID
+static bool ReadNpcName(void* npc, int32_t netID, char* out, int cap) {
+    out[0] = 0;
+    if (netID > 0) {
+        for (int i = 0; i < g_name_cache_count; i++) {
+            if (g_name_cache[i].netID == netID && g_name_cache[i].valid && g_name_cache[i].name[0]) {
+                snprintf(out, cap, "%s", g_name_cache[i].name);
+                return true;
+            }
+        }
+    }
+    if (g_m_npc_typename) {
+        void* fp = *(void**)g_m_npc_typename;
+        if (fp) {
+            void* s = ((void* (*)(void*, void*))fp)(npc, g_m_npc_typename);
+            char nm[64]; nm[0] = 0;
+            if (SafeCopyString(s, nm, sizeof(nm))) {
+                if (netID > 0 && g_name_cache_count < 256) {
+                    NpcNameEntry& e = g_name_cache[g_name_cache_count++];
+                    e.netID = netID; e.valid = true;
+                    snprintf(e.name, sizeof(e.name), "%s", nm);
+                }
+                snprintf(out, cap, "%s", nm);
+                return true;
+            }
+        }
+    }
+    // Fallback: field name/_givenName (nếu có)
+    void* nameObj = nullptr;
+    if (g_f_name && ReadRef(npc, g_f_name, &nameObj)) {
+        if (SafeCopyString(nameObj, out, cap)) return true;
+    }
+    if (g_f_givenname && ReadRef(npc, g_f_givenname, &nameObj)) {
+        if (SafeCopyString(nameObj, out, cap)) return true;
+    }
+    return false;
+}
+
+static struct sigaction* OldHandlerFor(int sig) {
+    if (sig == SIGSEGV) return &g_old_segv;
+    if (sig == SIGBUS)  return &g_old_bus;
+    if (sig == SIGILL)  return &g_old_ill;
+    if (sig == SIGFPE)  return &g_old_fpe;
+    if (sig == SIGABRT) return &g_old_abrt;
+    if (sig == SIGTRAP) return &g_old_trap;
+    return nullptr;
+}
+
+static void EspFaultHandler(int sig, siginfo_t* info, void* uctx) {
+    if (g_in_esp_scan) {
+        g_in_esp_scan = 0;
+        LOGE("ESP: bat signal %d trong luc quet -> longjmp", sig);
+        siglongjmp(g_esp_jmp, 1);
+    }
+    struct sigaction* old2 = OldHandlerFor(sig);
+    if (old2 && (old2->sa_flags & SA_SIGINFO) && old2->sa_sigaction) { old2->sa_sigaction(sig, info, uctx); return; }
+    if (old2 && old2->sa_handler != SIG_DFL && old2->sa_handler != SIG_IGN && old2->sa_handler != SIG_ERR) {
+        old2->sa_handler(sig); return;
+    }
+    struct sigaction sa; memset(&sa, 0, sizeof(sa)); sa.sa_handler = SIG_DFL;
+    sigaction(sig, &sa, nullptr);
+    sigset_t m; sigemptyset(&m); sigaddset(&m, sig); sigprocmask(SIG_UNBLOCK, &m, nullptr);
+    raise(sig);
 }
 
 static bool EspInitRuntime() {
@@ -274,25 +428,65 @@ static bool EspInitRuntime() {
     if (!il2::init()) return false;
 
     if (!g_thread_attached && il2::f_thread_attach && il2::f_domain_get) {
-        void* domain = il2::f_domain_get();
-        if (domain) {
-            il2::f_thread_attach(domain);
-            g_thread_attached = true;
-        }
+        void* th = il2::f_thread_attach(il2::f_domain_get());
+        g_thread_attached = true;
+        if (!th) LOGE("ESP: il2cpp_thread_attach tra ve null");
+    }
+
+    if (!g_esp_guard_installed) {
+        struct sigaction sa;
+        memset(&sa, 0, sizeof(sa));
+        sa.sa_sigaction = EspFaultHandler;
+        sa.sa_flags = SA_SIGINFO | SA_NODEFER;
+        sigemptyset(&sa.sa_mask);
+        sigaction(SIGSEGV, &sa, &g_old_segv);
+        sigaction(SIGBUS,  &sa, &g_old_bus);
+        sigaction(SIGILL,  &sa, &g_old_ill);
+        sigaction(SIGFPE,  &sa, &g_old_fpe);
+        sigaction(SIGABRT, &sa, &g_old_abrt);
+        sigaction(SIGTRAP, &sa, &g_old_trap);
+        g_esp_guard_installed = true;
+        LOGI("ESP: guard signal da san sang");
     }
 
     void* img = il2::game_image();
     if (!img) return false;
+
+    void* corlib = il2::f_get_corlib ? il2::f_get_corlib() : nullptr;
+    if (!g_string_class && corlib) g_string_class = il2::f_class_from_name(corlib, "System", "String");
+    if (!g_bool_class && corlib) g_bool_class = il2::f_class_from_name(corlib, "System", "Boolean");
 
     if (!g_main_class) g_main_class = il2::f_class_from_name(img, "Terraria", "Main");
     if (!g_main_class) return false;
     if (!g_npc_class) g_npc_class = il2::f_class_from_name(img, "Terraria", "NPC");
     if (!g_player_class) g_player_class = il2::f_class_from_name(img, "Terraria", "Player");
 
+    if (!g_sets_class) {
+        void* npcid_class = il2::f_class_from_name(img, "Terraria.ID", "NPCID");
+        if (npcid_class && il2::f_nested_types && il2::f_class_get_name) {
+            void* iter = nullptr; void* nk = nullptr;
+            while ((nk = il2::f_nested_types(npcid_class, &iter)) != nullptr) {
+                const char* nn = il2::f_class_get_name(nk);
+                if (nn && strcmp(nn, "Sets") == 0) { g_sets_class = nk; break; }
+            }
+        }
+        if (!g_sets_class) g_sets_class = il2::f_class_from_name(img, "Terraria.ID", "NPCID/Sets");
+    }
+
+    if (il2::f_array_class_get) {
+        if (!g_npc_arr_class && g_npc_class) g_npc_arr_class = il2::f_array_class_get(g_npc_class, 1);
+        if (!g_player_arr_class && g_player_class) g_player_arr_class = il2::f_array_class_get(g_player_class, 1);
+        if (!g_bool_arr_class && g_bool_class) g_bool_arr_class = il2::f_array_class_get(g_bool_class, 1);
+    }
+
     if (!g_main_npc_field)      g_main_npc_field      = Field(g_main_class, "npc");
     if (!g_main_player_field)   g_main_player_field   = Field(g_main_class, "player");
     if (!g_main_myplayer_field) g_main_myplayer_field = Field(g_main_class, "myPlayer");
     if (!g_main_screenpos_field) g_main_screenpos_field = Field(g_main_class, "screenPosition");
+
+    // 1.6.4.2.1: myPlayer + screenPosition là static PROPERTY
+    if (!g_m_get_myplayer)  g_m_get_myplayer  = il2::f_method_from_name(g_main_class, "get_myPlayer", 0);
+    if (!g_m_get_screenpos) g_m_get_screenpos = il2::f_method_from_name(g_main_class, "get_screenPosition", 0);
 
     if (g_npc_class) {
         if (!g_f_active)    g_f_active    = Field(g_npc_class, "active");
@@ -307,11 +501,35 @@ static bool EspInitRuntime() {
         if (!g_f_height)    g_f_height    = Field(g_npc_class, "height");
         if (!g_f_name)      g_f_name      = Field(g_npc_class, "name");
         if (!g_f_givenname) g_f_givenname = Field(g_npc_class, "_givenName");
+        if (!g_m_npc_typename) g_m_npc_typename = il2::f_method_from_name(g_npc_class, "get_TypeName", 0);
     }
     if (g_player_class && !g_player_pos_field) g_player_pos_field = Field(g_player_class, "position");
 
-    g_rt_ok = g_main_npc_field && g_npc_class && g_f_active && g_f_life && g_f_pos && g_main_screenpos_field;
-    if (g_rt_ok) LOGI("ESP: Runtime ready!");
+    if (g_sets_class) {
+        if (!g_set_critter)  g_set_critter  = Field(g_sets_class, "CountsAsCritter");
+        if (!g_set_bossbest) g_set_bossbest = Field(g_sets_class, "ShouldBeCountedAsBossForBestiary");
+        if (!g_set_bossbest) g_set_bossbest = Field(g_sets_class, "ShouldBeCountedAsBoss");
+        if (!g_set_projnpc)  g_set_projnpc  = Field(g_sets_class, "ProjectileNPC");
+    }
+
+    bool haveScreen = (g_main_screenpos_field != nullptr) || (g_m_get_screenpos != nullptr);
+    g_rt_ok = g_main_npc_field && g_npc_arr_class && g_npc_class
+        && g_f_active && g_f_life && g_f_pos && haveScreen;
+    if (g_rt_ok) {
+        LOGI("ESP: Runtime ready! | getMyPlayer=%d getScreenPos=%d typename=%d sets=%d",
+             g_m_get_myplayer != nullptr, g_m_get_screenpos != nullptr,
+             g_m_npc_typename != nullptr, g_sets_class != nullptr);
+    } else {
+        static bool logged_fail_once = false;
+        if (!logged_fail_once) {
+            logged_fail_once = true;
+            LOGI("ESP: resolve that bai | Main=%d npcField=%d npcArr=%d npcClass=%d active=%d life=%d pos=%d screenField=%d screenGet=%d mypGet=%d",
+                 g_main_class != nullptr, g_main_npc_field != nullptr, g_npc_arr_class != nullptr,
+                 g_npc_class != nullptr, g_f_active != nullptr, g_f_life != nullptr,
+                 g_f_pos != nullptr, g_main_screenpos_field != nullptr,
+                 g_m_get_screenpos != nullptr, g_m_get_myplayer != nullptr);
+        }
+    }
     return g_rt_ok;
 }
 
@@ -319,23 +537,37 @@ static V2 GetCam() {
     V2 v = {0.0f, 0.0f};
     if (g_main_screenpos_field && il2::f_field_static_get) {
         il2::f_field_static_get(g_main_screenpos_field, &v);
+        if (v.x == v.x && v.y == v.y) return v;
     }
-    return v;
+    if (g_m_get_screenpos) {
+        void* fp = *(void**)g_m_get_screenpos;
+        if (fp) {
+            V2 z = ((V2 (*)(void*))fp)(g_m_get_screenpos);
+            if (z.x == z.x && z.y == z.y) return z;
+        }
+    }
+    return {0.0f, 0.0f};
+}
+
+static V2 GetZoom() {
+    return {1.0f, 1.0f};
 }
 
 static bool GetPlayerPos(float* px, float* py) {
-    if (!g_main_player_field || !g_player_pos_field || !il2::f_field_static_get) return false;
-    void* arr = nullptr; il2::f_field_static_get(g_main_player_field, &arr);
-    if (!arr) return false;
-    int len = *(int*)((char*)arr + 0x18);
-    if (len <= 0) return false;
-    void** data = (void**)((char*)arr + 0x20);
-    
-    int my = 0;
-    if (g_main_myplayer_field) il2::f_field_static_get(g_main_myplayer_field, &my);
-    if (my < 0 || my >= len) return false;
-    
-    void* p = data[my];
+    if (!g_main_player_field || !g_player_arr_class || !g_player_pos_field || !il2::f_field_static_get) return false;
+    void* arr = nullptr;
+    il2::f_field_static_get(g_main_player_field, &arr);
+    void* data = nullptr; int len = 0;
+    if (!ReadArrayHeader(arr, g_player_arr_class, &data, &len)) return false;
+    int my = -1;
+    if (g_m_get_myplayer) {
+        void* fp = *(void**)g_m_get_myplayer;
+        if (fp) my = ((int (*)(void*))fp)(g_m_get_myplayer);
+    }
+    if (my < 0 && g_main_myplayer_field) il2::f_field_static_get(g_main_myplayer_field, &my);
+    if (my < 0) my = 0;
+    if (my >= len) return false;
+    void* p = ((void**)data)[my];
     if (!p) return false;
     V2 pos = {0.0f, 0.0f};
     if (!ReadF2(p, g_player_pos_field, &pos)) return false;
@@ -365,31 +597,57 @@ static bool AnyNpcToggled() {
     return false;
 }
 
+static void ScanESPInner(float sw, float sh);
+
+static void ScanESP(float sw, float sh) {
+    g_esp_targets.clear();
+    g_npc_alive = -1;
+    if (g_esp_fault_count >= 5) return;
+    if (sigsetjmp(g_esp_jmp, 1) != 0) {
+        g_in_esp_scan = 0;
+        g_esp_fault_count++;
+        g_esp_targets.clear();
+        g_npc_alive = -1;
+        LOGE("ESP: chan loi doc nho thu %d - bo frame", g_esp_fault_count);
+        if (g_esp_fault_count >= 5) { esp_enabled = false; LOGE("ESP: qua 5 loi -> tu tat ESP"); }
+        return;
+    }
+    g_in_esp_scan = 1;
+    if (!EspInitRuntime()) { g_in_esp_scan = 0; return; }
+    ScanESPInner(sw, sh);
+    g_in_esp_scan = 0;
+}
+
 static void ScanESPInner(float sw, float sh) {
     if (!il2::f_field_static_get) return;
+
     void* arr = nullptr;
     il2::f_field_static_get(g_main_npc_field, &arr);
     if (!arr) return;
-    
-    int npcLen = *(int*)((char*)arr + 0x18);
-    if (npcLen <= 0 || npcLen > 200) return;
-    void** npcData = (void**)((char*)arr + 0x20);
-    
+
+    void* npcData = nullptr; int npcLen = 0;
+    if (!ReadArrayHeader(arr, g_npc_arr_class, &npcData, &npcLen)) return;
     g_npc_alive = 0;
+
     V2 cam = GetCam();
+    V2 zoom = GetZoom();
+
     float px = 0.0f, py = 0.0f;
     GetPlayerPos(&px, &py);
 
     bool npcFilterOn = AnyNpcToggled();
 
     for (int i = 0; i < npcLen; i++) {
-        void* npc = npcData[i];
+        void* npc = ((void**)npcData)[i];
         if (!npc) continue;
         if (((uintptr_t)npc & 0x7) != 0 || (uintptr_t)npc < 0x10000) continue;
-        
+        if (il2::f_class_is_assignable && g_npc_class) {
+            void* npcKlass = *(void**)npc;
+            if (!npcKlass || !il2::f_class_is_assignable(g_npc_class, npcKlass)) continue;
+        }
+
         uint8_t active = 0;
         if (!ReadU8(npc, g_f_active, &active) || !active) continue;
-        
         int32_t life = 0;
         if (!ReadI32(npc, g_f_life, &life) || life <= 0) continue;
         g_npc_alive++;
@@ -406,18 +664,20 @@ static void ScanESPInner(float sw, float sh) {
 
         uint8_t bossFlag = 0;
         ReadU8(npc, g_f_boss, &bossFlag);
-        bool isBoss = bossFlag != 0 || InIdList(kBossIds, sizeof(kBossIds) / sizeof(int), netID);
-        bool isCritter = InIdList(kCritterIds, sizeof(kCritterIds) / sizeof(int), netID);
+        bool isBoss = bossFlag != 0
+            || GetSetBool(g_set_bossbest, netID)
+            || InIdList(kBossIds, sizeof(kBossIds) / sizeof(int), netID);
+        bool isCritter = GetSetBool(g_set_critter, netID)
+            || InIdList(kCritterIds, sizeof(kCritterIds) / sizeof(int), netID);
+        bool isProjNpc = GetSetBool(g_set_projnpc, netID);
 
         char nm[64]; nm[0] = 0;
-        void* nameObj = nullptr;
-        if (g_f_name && ReadRef(npc, g_f_name, &nameObj)) ReadStringDirect(nameObj, nm, sizeof(nm));
-        else if (g_f_givenname && ReadRef(npc, g_f_givenname, &nameObj)) ReadStringDirect(nameObj, nm, sizeof(nm));
+        bool got_name = ReadNpcName(npc, netID, nm, sizeof(nm));
 
         if (town) {
-            if (!npcFilterOn || !nm[0] || !NameMatchesToggled(nm)) continue;
+            if (!npcFilterOn || !got_name || !NameMatchesToggled(nm)) continue;
         } else {
-            if (isCritter) continue;
+            if (isCritter || isProjNpc) continue;
             if (esp_enemies && !isBoss) { }
             else if (esp_boss && isBoss) { }
             else continue;
@@ -433,11 +693,9 @@ static void ScanESPInner(float sw, float sh) {
         ReadI32(npc, g_f_height, &h);
         if (w <= 0 || h <= 0 || w > 8192 || h > 8192) continue;
 
-        // Convert to screen
-        float bw = w;
-        float bh = h;
-        float cx = (pos.x - cam.x) + bw * 0.5f;
-        float cy = (pos.y - cam.y) + bh * 0.5f;
+        float bw = w * zoom.x, bh = h * zoom.y;
+        float cx = (pos.x - cam.x) * zoom.x + bw * 0.5f;
+        float cy = (pos.y - cam.y) * zoom.y + bh * 0.5f;
 
         bool offscreen = (cx + bw * 0.5f < 0.0f || cx - bw * 0.5f > sw ||
                           cy + bh * 0.5f < 0.0f || cy - bh * 0.5f > sh);
@@ -455,23 +713,23 @@ static void ScanESPInner(float sw, float sh) {
         float dcy = pos.y + h * 0.5f - py;
         t.dist_tiles = sqrtf(dcx * dcx + dcy * dcy) / 16.0f;
         t.is_boss = isBoss;
-        t.color = isBoss ? IM_COL32(178, 70, 255, 255) : town ? IM_COL32(80, 220, 120, 255) : IM_COL32(255, 150, 40, 255);
-        if (nm[0]) snprintf(t.name, sizeof(t.name), "%s", nm);
+        t.color = isBoss ? IM_COL32(178, 70, 255, 255)
+                : town ? IM_COL32(80, 220, 120, 255)
+                : IM_COL32(255, 150, 40, 255);
+        if (got_name) snprintf(t.name, sizeof(t.name), "%s #%d", nm, netID);
         else snprintf(t.name, sizeof(t.name), "#%d", netID);
         g_esp_targets.push_back(t);
         if (g_esp_targets.size() >= 200) break;
     }
 }
 
-static void ScanESP(float sw, float sh) {
-    g_esp_targets.clear();
-    g_npc_alive = -1;
-    if (!EspInitRuntime()) return;
-    ScanESPInner(sw, sh);
-}
-
 static void RunESP() {
+    static bool esp_was_on = false;
+    if (esp_enabled && !esp_was_on) LOGI("ESP: bat dau quet");
+    if (!esp_enabled && esp_was_on) LOGI("ESP: da tat");
+    esp_was_on = esp_enabled;
     if (!esp_enabled) return;
+
     ImVec2 disp = ImGui::GetIO().DisplaySize; float sw = disp.x, sh = disp.y;
     if (sw <= 1.0f || sh <= 1.0f) return;
     ImDrawList* dl = ImGui::GetBackgroundDrawList(); if (!dl) return;
@@ -490,14 +748,24 @@ static void RunESP() {
         if (esp_settings[3]) EspDrawHPBar(dl, bx + e.w + 3.0f, by, e.h, e.hp, e.maxhp);
         float below_y = by + e.h + 3.0f;
         if (esp_settings[5]) EspText(dl, font, 20.0f, by - 24.0f, e.cx, IM_COL32(235, 240, 255, 255), e.name);
-        if (esp_settings[4]) { char hbuf[32]; snprintf(hbuf, sizeof(hbuf), "%d/%d", (int)e.hp, (int)e.maxhp); EspText(dl, font, 18.0f, below_y, e.cx, IM_COL32(255, 255, 255, 235), hbuf); below_y += 21.0f; }
-        if (esp_settings[6]) { char dbuf[32]; snprintf(dbuf, sizeof(dbuf), "%.0fm", e.dist_tiles); EspText(dl, font, 18.0f, below_y, e.cx, IM_COL32(150, 200, 255, 235), dbuf); }
+        if (esp_settings[4]) {
+            char hbuf[32]; snprintf(hbuf, sizeof(hbuf), "%d/%d", (int)e.hp, (int)e.maxhp);
+            EspText(dl, font, 18.0f, below_y, e.cx, IM_COL32(255, 255, 255, 235), hbuf);
+            below_y += 21.0f;
+        }
+        if (esp_settings[6]) {
+            char dbuf[32]; snprintf(dbuf, sizeof(dbuf), "%.0fm", e.dist_tiles);
+            EspText(dl, font, 18.0f, below_y, e.cx, IM_COL32(150, 200, 255, 235), dbuf);
+        }
         if (esp_settings[7] && e.is_boss) DrawBossIndicator(dl, sw, sh, e.cx, e.cy, IM_COL32(255, 50, 50, 255));
     }
+
     if (esp_enemy_count) {
         char count_str[96];
-        if (g_npc_alive >= 0) snprintf(count_str, sizeof(count_str), "Enemies: %d  [NPC song: %d]", (int)g_esp_targets.size(), g_npc_alive);
-        else snprintf(count_str, sizeof(count_str), "Enemies: %d", (int)g_esp_targets.size());
+        if (g_npc_alive >= 0)
+            snprintf(count_str, sizeof(count_str), "Enemies: %d  [NPC song: %d]", (int)g_esp_targets.size(), g_npc_alive);
+        else
+            snprintf(count_str, sizeof(count_str), "Enemies: %d", (int)g_esp_targets.size());
         float ts = 24.0f; ImVec2 t_size = font->CalcTextSizeA(ts, 100000.0f, 0.0f, count_str);
         ImVec2 t_pos(sw * 0.5f - t_size.x * 0.5f, 50.0f);
         dl->AddText(font, ts, ImVec2(t_pos.x + 1, t_pos.y + 1), IM_COL32(0, 0, 0, 255), count_str);
@@ -506,6 +774,7 @@ static void RunESP() {
     g_esp_targets.clear();
 }
 
+// ==================== CRASH HANDLER ====================
 static void native_crash_handler(int sig) {
     int fd = open(g_crash_path, O_WRONLY | O_CREAT | O_APPEND, 0666);
     if (fd != -1) {
@@ -541,24 +810,34 @@ static void init_imgui() {
             if (!f) io.Fonts->AddFontDefault();
             io.FontGlobalScale = 1.0f;
         } else {
-            io.Fonts->AddFontDefault();
-            io.FontGlobalScale = 1.3f;
+            io.Fonts->AddFontDefault(); io.FontGlobalScale = 1.3f;
         }
 
         ImGuiStyle& style = ImGui::GetStyle();
-        style.WindowRounding = 8.0f; style.ChildRounding = 6.0f; style.FrameRounding = 8.0f; style.ScrollbarRounding = 8.0f; style.GrabRounding = 8.0f; style.PopupRounding = 8.0f;
-        style.AntiAliasedLines = true; style.AntiAliasedFill = true; style.WindowBorderSize = 1.0f; style.FrameBorderSize = 1.0f; style.PopupBorderSize = 1.0f;
+        style.WindowRounding = 8.0f; style.ChildRounding = 6.0f; style.FrameRounding = 8.0f;
+        style.ScrollbarRounding = 8.0f; style.GrabRounding = 8.0f; style.PopupRounding = 8.0f;
+        style.AntiAliasedLines = true; style.AntiAliasedFill = true;
+        style.WindowBorderSize = 1.0f; style.FrameBorderSize = 1.0f; style.PopupBorderSize = 1.0f;
         style.WindowPadding = ImVec2(0, 0); style.FramePadding = ImVec2(10, 7); style.ItemSpacing = ImVec2(8, 8);
         ImVec4* colors = style.Colors;
-        colors[ImGuiCol_WindowBg] = ImVec4(0.025f, 0.032f, 0.055f, 0.98f); colors[ImGuiCol_ChildBg] = ImVec4(0.035f, 0.045f, 0.075f, 1.00f);
-        colors[ImGuiCol_PopupBg] = ImVec4(0.04f, 0.05f, 0.08f, 1.00f); colors[ImGuiCol_Text] = ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
-        colors[ImGuiCol_Border] = ImVec4(0.15f, 0.20f, 0.35f, 1.00f); colors[ImGuiCol_FrameBg] = ImVec4(0.07f, 0.09f, 0.15f, 1.00f);
-        colors[ImGuiCol_FrameBgHovered] = ImVec4(0.11f, 0.14f, 0.24f, 1.00f); colors[ImGuiCol_FrameBgActive] = ImVec4(0.29f, 0.46f, 0.88f, 1.00f);
-        colors[ImGuiCol_CheckMark] = ImVec4(1.00f, 1.00f, 1.00f, 1.00f); colors[ImGuiCol_Header] = ImVec4(0.29f, 0.46f, 0.88f, 1.00f);
-        colors[ImGuiCol_HeaderHovered] = ImVec4(0.34f, 0.52f, 0.94f, 1.00f); colors[ImGuiCol_Separator] = ImVec4(0.10f, 0.13f, 0.22f, 1.00f);
-        colors[ImGuiCol_ScrollbarBg] = ImVec4(0.02f, 0.02f, 0.02f, 0.00f); colors[ImGuiCol_ScrollbarGrab] = ImVec4(0.18f, 0.22f, 0.34f, 1.00f);
-        colors[ImGuiCol_ScrollbarGrabHovered] = ImVec4(0.26f, 0.32f, 0.46f, 1.00f); colors[ImGuiCol_Button] = ImVec4(0.11f, 0.17f, 0.34f, 1.00f);
-        colors[ImGuiCol_ButtonHovered] = ImVec4(0.29f, 0.46f, 0.88f, 1.00f); colors[ImGuiCol_ButtonActive] = ImVec4(0.09f, 0.14f, 0.27f, 1.00f);
+        colors[ImGuiCol_WindowBg] = ImVec4(0.025f, 0.032f, 0.055f, 0.98f);
+        colors[ImGuiCol_ChildBg] = ImVec4(0.035f, 0.045f, 0.075f, 1.00f);
+        colors[ImGuiCol_PopupBg] = ImVec4(0.04f, 0.05f, 0.08f, 1.00f);
+        colors[ImGuiCol_Text] = ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
+        colors[ImGuiCol_Border] = ImVec4(0.15f, 0.20f, 0.35f, 1.00f);
+        colors[ImGuiCol_FrameBg] = ImVec4(0.07f, 0.09f, 0.15f, 1.00f);
+        colors[ImGuiCol_FrameBgHovered] = ImVec4(0.11f, 0.14f, 0.24f, 1.00f);
+        colors[ImGuiCol_FrameBgActive] = ImVec4(0.29f, 0.46f, 0.88f, 1.00f);
+        colors[ImGuiCol_CheckMark] = ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
+        colors[ImGuiCol_Header] = ImVec4(0.29f, 0.46f, 0.88f, 1.00f);
+        colors[ImGuiCol_HeaderHovered] = ImVec4(0.34f, 0.52f, 0.94f, 1.00f);
+        colors[ImGuiCol_Separator] = ImVec4(0.10f, 0.13f, 0.22f, 1.00f);
+        colors[ImGuiCol_ScrollbarBg] = ImVec4(0.02f, 0.02f, 0.02f, 0.00f);
+        colors[ImGuiCol_ScrollbarGrab] = ImVec4(0.18f, 0.22f, 0.34f, 1.00f);
+        colors[ImGuiCol_ScrollbarGrabHovered] = ImVec4(0.26f, 0.32f, 0.46f, 1.00f);
+        colors[ImGuiCol_Button] = ImVec4(0.11f, 0.17f, 0.34f, 1.00f);
+        colors[ImGuiCol_ButtonHovered] = ImVec4(0.29f, 0.46f, 0.88f, 1.00f);
+        colors[ImGuiCol_ButtonActive] = ImVec4(0.09f, 0.14f, 0.27f, 1.00f);
     }
 
     if (g_backend_ready && ImGui::GetCurrentContext() != nullptr) { ImGui_ImplOpenGL3_Shutdown(); g_backend_ready = false; }
@@ -566,8 +845,7 @@ static void init_imgui() {
     g_icon_texture = 0;
     int w, h, comp; unsigned char* data = stbi_load_from_memory(my_icon, my_icon_len, &w, &h, &comp, 4);
     if (data) {
-        g_icon_w = w; g_icon_h = h;
-        g_icon_pixels.resize(w * h);
+        g_icon_w = w; g_icon_h = h; g_icon_pixels.resize(w * h);
         for (int i = 0; i < w * h; i++) {
             unsigned char r = data[i*4+0]; unsigned char g = data[i*4+1];
             unsigned char b = data[i*4+2]; unsigned char a = data[i*4+3];
@@ -582,8 +860,7 @@ static void init_imgui() {
     }
 
     ImGui_ImplOpenGL3_Init("#version 300 es");
-    g_backend_ready = true;
-    imgui_ready = true;
+    g_backend_ready = true; imgui_ready = true;
 }
 
 static bool CustomCheckbox(const char* label, bool* v) {
@@ -618,7 +895,8 @@ static void InitSparks() {
     for (int i = 0; i < SPARK_MAX; i++) {
         Spark& s = g_sparks[i];
         s.x = SparkHash(i, 1); s.y = SparkHash(i, 2); s.size = 0.9f + SparkHash(i, 3) * 1.5f;
-        s.speed = 0.015f + SparkHash(i, 4) * 0.035f; s.phase = SparkHash(i, 5) * 6.2831f; s.bright = 0.50f + SparkHash(i, 6) * 0.50f;
+        s.speed = 0.015f + SparkHash(i, 4) * 0.035f; s.phase = SparkHash(i, 5) * 6.2831f;
+        s.bright = 0.50f + SparkHash(i, 6) * 0.50f;
     }
     g_sparks_ready = true;
 }
@@ -702,7 +980,8 @@ static void DrawBall(float width, float height) {
         dl->AddCircle(center, base_size * 0.5f - 1.0f, IM_COL32(255, 255, 255, 255), 64, 1.5f);
     } else {
         ImVec2 c(wp.x + base_size * 0.5f, wp.y + base_size * 0.5f); float r = base_size * 0.5f - 2.0f;
-        dl->AddCircleFilled(c, r, IM_COL32(18, 26, 48, 235), 48); dl->AddCircle(c, r, IM_COL32(74, 118, 224, 255), 48, 2.5f);
+        dl->AddCircleFilled(c, r, IM_COL32(18, 26, 48, 235), 48);
+        dl->AddCircle(c, r, IM_COL32(74, 118, 224, 255), 48, 2.5f);
         float bw = r * 0.62f;
         for (int i = 0; i < 3; i++) {
             float y = c.y - r * 0.30f + i * r * 0.30f;
@@ -713,10 +992,11 @@ static void DrawBall(float width, float height) {
 }
 
 static void DrawMenu() {
-    ImGui::SetNextWindowSize(ImVec2(650, 500), ImGuiCond_FirstUseEver); ImGui::SetNextWindowPos(ImVec2(60, 110), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(650, 500), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowPos(ImVec2(60, 110), ImGuiCond_FirstUseEver);
     ImGui::Begin("##MainMenu", &menu_open, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoCollapse);
-    ImVec2 p = ImGui::GetWindowPos(); ImVec2 sz = ImGui::GetWindowSize(); ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImGuiStyle& style = ImGui::GetStyle(); ImFont* font = ImGui::GetFont();
+    ImVec2 p = ImGui::GetWindowPos(); ImVec2 sz = ImGui::GetWindowSize();
+    ImDrawList* dl = ImGui::GetWindowDrawList(); ImGuiStyle& style = ImGui::GetStyle(); ImFont* font = ImGui::GetFont();
     if (!font) { ImGui::End(); return; }
     const float HDR_H = 46.0f;
     ImGui::SetCursorPos(ImVec2(0, 0)); ImGui::InvisibleButton("##title_drag", ImVec2(sz.x - 80, HDR_H));
@@ -728,7 +1008,8 @@ static void DrawMenu() {
         float f = (float)i / (float)(NSEG - 1);
         ImU32 c = LerpCol(COL_HDR_TOP, COL_HDR_BOT, f);
         float y0 = p.y + seg_h * (float)i; float y1 = p.y + seg_h * (float)(i + 1) + 0.5f;
-        float rnd = (i == 0) ? style.WindowRounding : 0.0f; ImDrawFlags fl = (i == 0) ? ImDrawFlags_RoundCornersTop : 0;
+        float rnd = (i == 0) ? style.WindowRounding : 0.0f;
+        ImDrawFlags fl = (i == 0) ? ImDrawFlags_RoundCornersTop : 0;
         dl->AddRectFilled(ImVec2(p.x, y0), ImVec2(p.x + sz.x, y1), c, rnd, fl);
     }
     dl->AddRect(p, ImVec2(p.x + sz.x, p.y + HDR_H), IM_COL32(90, 120, 190, 140), style.WindowRounding, ImDrawFlags_RoundCornersTop, 1.0f);
@@ -737,7 +1018,8 @@ static void DrawMenu() {
     dl->AddText(font, TAB_FONT_SIZE, ImVec2(p.x + (sz.x - tsz.x) * 0.5f, p.y + (HDR_H - tsz.y) * 0.5f), COL_TEXT_WHITE, MENU_TITLE);
     ImGui::SetCursorPos(ImVec2(sz.x - 42, 9)); if (ImGui::InvisibleButton("##close", ImVec2(34, 28))) show_exit_confirm = true;
     ImVec2 cm = ImGui::GetItemRectMin(); ImVec2 cx = ImGui::GetItemRectMax(); ImVec2 cc((cm.x + cx.x) * 0.5f, (cm.y + cx.y) * 0.5f); float xr = 7.0f;
-    dl->AddLine(ImVec2(cc.x - xr, cc.y - xr), ImVec2(cc.x + xr, cc.y + xr), COL_TEXT_WHITE, 2.4f); dl->AddLine(ImVec2(cc.x + xr, cc.y - xr), ImVec2(cc.x - xr, cc.y + xr), COL_TEXT_WHITE, 2.4f);
+    dl->AddLine(ImVec2(cc.x - xr, cc.y - xr), ImVec2(cc.x + xr, cc.y + xr), COL_TEXT_WHITE, 2.4f);
+    dl->AddLine(ImVec2(cc.x + xr, cc.y - xr), ImVec2(cc.x - xr, cc.y + xr), COL_TEXT_WHITE, 2.4f);
     ImGui::SetCursorPos(ImVec2(sz.x - 42 - 34, 9)); if (ImGui::InvisibleButton("##minimize", ImVec2(34, 28))) menu_open = false;
     ImVec2 mm = ImGui::GetItemRectMin(); ImVec2 mx = ImGui::GetItemRectMax(); ImVec2 mc((mm.x + mx.x) * 0.5f, (mm.y + mx.y) * 0.5f);
     dl->AddLine(ImVec2(mc.x - 7.0f, mc.y), ImVec2(mc.x + 7.0f, mc.y), COL_TEXT_WHITE, 2.4f);
@@ -747,7 +1029,9 @@ static void DrawMenu() {
     {
         DrawSparks(ImGui::GetWindowPos(), ImGui::GetWindowSize(), 22); float child_width = ImGui::GetWindowWidth();
         auto TabButton = [&font, child_width](const char* label, int id, int& current) {
-            ImGui::PushID(id); ImVec2 size(130, 44); ImGui::SetCursorPosX((child_width - size.x) * 0.5f); ImVec2 pos = ImGui::GetCursorScreenPos();
+            ImGui::PushID(id); ImVec2 size(130, 44);
+            ImGui::SetCursorPosX((child_width - size.x) * 0.5f);
+            ImVec2 pos = ImGui::GetCursorScreenPos();
             if (ImGui::InvisibleButton(label, size)) current = id;
             bool isActive = (current == id); bool hovered = ImGui::IsItemHovered();
             ImU32 bg_col = isActive ? COL_ACCENT : (hovered ? COL_TAB_HOVER : COL_TAB_IDLE);
@@ -756,7 +1040,9 @@ static void DrawMenu() {
             ImGui::GetWindowDrawList()->AddText(font, TAB_FONT_SIZE, ImVec2(pos.x + (size.x - textSize.x) * 0.5f, pos.y + (size.y - textSize.y) * 0.5f), COL_TEXT_WHITE, label);
             ImGui::PopID(); ImGui::Dummy(ImVec2(0, 2));
         };
-        ImGui::SetCursorPosY(10); TabButton("ESP", 0, current_tab); TabButton("Aim", 1, current_tab); TabButton("Function", 2, current_tab); TabButton("Item", 3, current_tab);
+        ImGui::SetCursorPosY(10);
+        TabButton("ESP", 0, current_tab); TabButton("Aim", 1, current_tab);
+        TabButton("Function", 2, current_tab); TabButton("Item", 3, current_tab);
     } ImGui::EndChild(); ImGui::PopStyleColor();
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.045f, 0.055f, 0.095f, 1.00f));
     ImGui::SetCursorPos(ImVec2(166, body_y)); ImGui::BeginChild("RightContent", ImVec2(sz.x - 174.0f, body_h), true);
@@ -772,33 +1058,46 @@ static void DrawMenu() {
             CustomCheckbox("HP Text", &esp_settings[4]); ImGui::SameLine(180); CustomCheckbox("Names", &esp_settings[5]);
             CustomCheckbox("Distance", &esp_settings[6]); ImGui::SameLine(180); CustomCheckbox("Boss Indicator", &esp_settings[7]);
             ImGui::Dummy(ImVec2(0, 4)); const char* line_pos_items[] = { "Top", "Center", "Bottom" };
-            CustomComboBox("##LinePos", &esp_line_origin, line_pos_items, 3, 160.0f); ImGui::SameLine(); ImGui::AlignTextToFramePadding(); ImGui::Text("Line Position");
-            ImGui::Dummy(ImVec2(0, 8)); ImGui::Separator(); ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "Enemies");
+            CustomComboBox("##LinePos", &esp_line_origin, line_pos_items, 3, 160.0f);
+            ImGui::SameLine(); ImGui::AlignTextToFramePadding(); ImGui::Text("Line Position");
+            ImGui::Dummy(ImVec2(0, 8)); ImGui::Separator();
+            ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "Enemies");
             CustomCheckbox("Enemies", &esp_enemies);
-            ImGui::Dummy(ImVec2(0, 8)); ImGui::Separator(); ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "NPC");
+            ImGui::Dummy(ImVec2(0, 8)); ImGui::Separator();
+            ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "NPC");
             for (int i = 0; i < npc_count; i++) CustomCheckbox(npc_names[i], &npc_toggles[i]);
-            ImGui::Dummy(ImVec2(0, 8)); ImGui::Separator(); ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "Bosses");
+            ImGui::Dummy(ImVec2(0, 8)); ImGui::Separator();
+            ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "Bosses");
             CustomCheckbox("Boss ESP", &esp_boss);
-            ImGui::Dummy(ImVec2(0, 8)); ImGui::Separator(); ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "Items");
+            ImGui::Dummy(ImVec2(0, 8)); ImGui::Separator();
+            ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "Items");
             for (int i = 0; i < item_count; i++) CustomCheckbox(item_names[i], &item_toggles[i]);
         } else if (current_tab == 1) { static bool aim_enabled = false; CustomCheckbox("Aim Enabled", &aim_enabled); }
         else if (current_tab == 2) { ImGui::Text("Function Settings - Coming soon"); }
         else if (current_tab == 3) { ImGui::Text("Item Settings - Coming soon"); }
         ImGui::Unindent(12);
     } ImGui::EndChild(); ImGui::PopStyleColor(); ImGui::End();
+
     if (show_exit_confirm) { ImGui::OpenPopup("Close Confirmation"); show_exit_confirm = false; }
     ImVec2 viewport_center = ImVec2(ImGui::GetIO().DisplaySize.x * 0.5f, ImGui::GetIO().DisplaySize.y * 0.5f);
-    ImGui::SetNextWindowPos(viewport_center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f)); ImGui::SetNextWindowSize(ImVec2(300, 150));
+    ImGui::SetNextWindowPos(viewport_center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(300, 150));
     if (ImGui::BeginPopupModal("Close Confirmation", NULL, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize)) {
         float win_w = ImGui::GetWindowWidth(); const char* text = "Close Menu?"; float tw = ImGui::CalcTextSize(text).x;
-        ImGui::Dummy(ImVec2(0, 20)); ImGui::SetCursorPosX((win_w - tw) * 0.5f); ImGui::TextColored(ImVec4(1,1,1,1), "%s", text); ImGui::Dummy(ImVec2(0, 25));
-        float bw = 90.0f; float spacing = 20.0f; float start_x = (win_w - (bw * 2 + spacing)) * 0.5f; ImGui::SetCursorPosX(start_x);
+        ImGui::Dummy(ImVec2(0, 20)); ImGui::SetCursorPosX((win_w - tw) * 0.5f);
+        ImGui::TextColored(ImVec4(1,1,1,1), "%s", text); ImGui::Dummy(ImVec2(0, 25));
+        float bw = 90.0f; float spacing = 20.0f;
+        float start_x = (win_w - (bw * 2 + spacing)) * 0.5f; ImGui::SetCursorPosX(start_x);
         auto CenterButton = [](const char* label, ImVec2 size) {
-            ImVec2 pos = ImGui::GetCursorScreenPos(); bool pressed = ImGui::InvisibleButton(label, size); bool hovered = ImGui::IsItemHovered();
-            ImU32 bg = ImGui::GetColorU32(hovered ? ImGuiCol_ButtonHovered : ImGuiCol_Button); if (pressed) bg = ImGui::GetColorU32(ImGuiCol_ButtonActive);
+            ImVec2 pos = ImGui::GetCursorScreenPos();
+            bool pressed = ImGui::InvisibleButton(label, size); bool hovered = ImGui::IsItemHovered();
+            ImU32 bg = ImGui::GetColorU32(hovered ? ImGuiCol_ButtonHovered : ImGuiCol_Button);
+            if (pressed) bg = ImGui::GetColorU32(ImGuiCol_ButtonActive);
             ImGui::GetWindowDrawList()->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), bg, 4.0f);
-            ImVec2 textSize = ImGui::CalcTextSize(label); ImVec2 textPos = ImVec2(pos.x + (size.x - textSize.x) * 0.5f, pos.y + (size.y - textSize.y) * 0.5f - 1.0f);
-            ImGui::GetWindowDrawList()->AddText(textPos, IM_COL32(255, 255, 255, 255), label); return pressed;
+            ImVec2 textSize = ImGui::CalcTextSize(label);
+            ImVec2 textPos = ImVec2(pos.x + (size.x - textSize.x) * 0.5f, pos.y + (size.y - textSize.y) * 0.5f - 1.0f);
+            ImGui::GetWindowDrawList()->AddText(textPos, IM_COL32(255, 255, 255, 255), label);
+            return pressed;
         };
         if (CenterButton("Yes", ImVec2(bw, 35))) { menu_open = false; show_ball = false; ImGui::CloseCurrentPopup(); }
         ImGui::SameLine(0, spacing); if (CenterButton("No", ImVec2(bw, 35))) { ImGui::CloseCurrentPopup(); }
@@ -815,9 +1114,11 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
             EGLint width = 0, height = 0;
             eglQuerySurface(dpy, surf, EGL_WIDTH,  &width); eglQuerySurface(dpy, surf, EGL_HEIGHT, &height);
             if (width > 0 && height > 0) {
-                ImGuiIO& io = ImGui::GetIO(); io.DisplaySize = ImVec2((float)width, (float)height); io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
+                ImGuiIO& io = ImGui::GetIO(); io.DisplaySize = ImVec2((float)width, (float)height);
+                io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
                 auto current_time = std::chrono::high_resolution_clock::now();
-                io.DeltaTime = std::chrono::duration<float>(current_time - last_frame_time).count(); last_frame_time = current_time;
+                io.DeltaTime = std::chrono::duration<float>(current_time - last_frame_time).count();
+                last_frame_time = current_time;
                 if (io.DeltaTime <= 0.0f || io.DeltaTime > 0.1f) io.DeltaTime = 1.0f / 60.0f;
                 GLint last_program; glGetIntegerv(GL_CURRENT_PROGRAM, &last_program);
                 GLint last_texture; glGetIntegerv(GL_TEXTURE_BINDING_2D, &last_texture);
@@ -843,7 +1144,8 @@ static void* hook_worker(void*) {
     if (init_res != 0) { LOGE("Loi khoi tao ShadowHook: %d", init_res); return nullptr; }
     for (int i = 0; i < 300; i++) {
         if (shadowhook_hook_sym_name("libEGL.so", "eglSwapBuffers", (void*)hook_eglSwapBuffers, (void**)&orig_eglSwapBuffers)) {
-            is_hooked = true; LOGI("=== DA HOOK eglSwapBuffers (lan thu %d) ===", i + 1); return nullptr;
+            is_hooked = true; LOGI("=== DA HOOK eglSwapBuffers (lan thu %d) ===", i + 1);
+            return nullptr;
         }
         usleep(100 * 1000);
     }
