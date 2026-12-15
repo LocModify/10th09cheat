@@ -88,7 +88,7 @@ static const ImU32 COL_ACCENT     = IM_COL32(74, 118, 224, 255);
 static const ImU32 COL_TAB_IDLE   = IM_COL32(20, 24, 38, 255);
 static const ImU32 COL_TAB_HOVER  = IM_COL32(34, 42, 64, 255);
 static const ImU32 COL_TEXT_WHITE = IM_COL32(255, 255, 255, 255);
-static const char* MENU_TITLE     = "Terraria Mod Menu v2.6";
+static const char* MENU_TITLE     = "Terraria Mod Menu v2.7";
 static const float TAB_FONT_SIZE  = 22.0f;
 
 static ImU32 LerpCol(ImU32 a, ImU32 b, float f) {
@@ -380,7 +380,6 @@ static void* g_main_gvm_field = nullptr;
 static void* g_gvm_zoom_field = nullptr;
 static const bool kApplyZoom = true;
 
-// CHẨN ĐOÁN - PHẢI VOLATILE để siglongjmp không reset
 static volatile int  g_scan_stage = 0;
 static volatile char g_diag[32] = "-";
 static volatile int  g_npc_len = -1;
@@ -504,8 +503,6 @@ static bool ReadNpcName(void* npc, int32_t netID, char* out, int cap) {
             }
         }
     }
-    // Bỏ gọi get_TypeName() — gọi method C# từ thread EGL gây crash Unity
-    // Chỉ dùng field name/_givenName (1.6.4.2.1 không có field name → trả về "#netID")
     void* nameObj = nullptr;
     if (g_f_name && ReadRef(npc, g_f_name, &nameObj)) {
         if (SafeCopyString(nameObj, out, cap)) return true;
@@ -515,6 +512,7 @@ static bool ReadNpcName(void* npc, int32_t netID, char* out, int cap) {
     }
     return false;
 }
+
 static struct sigaction* OldHandlerFor(int sig) {
     if (sig == SIGSEGV) return &g_old_segv;
     if (sig == SIGBUS)  return &g_old_bus;
@@ -705,14 +703,30 @@ static bool EspInitRuntime() {
     return g_rt_ok;
 }
 
+// ===== FORWARD DECLS cho fallback cam =====
+static V2 GetZoom();
+static bool GetPlayerPos(float* px, float* py);
+
 static V2 GetCam() {
     V2 v = {0.0f, 0.0f};
     if (g_main_screenpos_field && il2::f_field_static_get) {
         il2::f_field_static_get(g_main_screenpos_field, &v);
-        if (v.x == v.x && v.y == v.y) return v;
+        if (v.x == v.x && v.y == v.y && (v.x != 0.0f || v.y != 0.0f)) return v;
+    }
+    // Fallback: compute camera from player[0] position
+    float px = 0.0f, py = 0.0f;
+    if (GetPlayerPos(&px, &py)) {
+        ImVec2 disp = ImGui::GetIO().DisplaySize;
+        V2 z = GetZoom();
+        if (!(z.x > 0.01f)) z.x = 1.0f;
+        if (!(z.y > 0.01f)) z.y = 1.0f;
+        v.x = px - (disp.x * 0.5f) / z.x;
+        v.y = py - (disp.y * 0.5f) / z.y;
+        return v;
     }
     return {0.0f, 0.0f};
 }
+
 static V2 GetZoom() {
     V2 v = {1.0f, 1.0f};
     if (!kApplyZoom || !g_main_gvm_field || !g_gvm_zoom_field || !il2::f_field_static_get) return v;
@@ -734,7 +748,8 @@ static bool GetPlayerPos(float* px, float* py) {
     if (!ReadArrayHeader(arr, g_player_arr_class, &data, &len)) return false;
     int my = -1;
     if (g_main_myplayer_field) il2::f_field_static_get(g_main_myplayer_field, &my);
-    if (my < 0 || my >= len) my = 0;
+    if (my < 0) my = 0;
+    if (my >= len) return false;
     void* p = ((void**)data)[my];
     if (!p) return false;
     V2 pos = {0.0f, 0.0f};
@@ -921,12 +936,11 @@ static void RunESP() {
     static bool esp_was_on = false;
     if (esp_enabled && !esp_was_on) {
         LOGI("ESP: bat dau quet");
-        g_esp_fault_count = 0;   // reset để có cơ hội retry
+        g_esp_fault_count = 0;
     }
     if (!esp_enabled && esp_was_on) LOGI("ESP: da tat");
     esp_was_on = esp_enabled;
     if (!esp_enabled) return;
-    // ... phần còn lại giữ nguyên
 
     ImVec2 disp = ImGui::GetIO().DisplaySize; float sw = disp.x, sh = disp.y;
     if (sw <= 1.0f || sh <= 1.0f) return;
@@ -1362,7 +1376,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v2.6 volatile (2026-12-15) DA LOAD VA DANG HOOK EGL ===");
+    LOGI("=== native-lib v2.7 camfallback (2026-12-15) DA LOAD VA DANG HOOK EGL ===");
     return JNI_VERSION_1_6;
 }
 
