@@ -169,6 +169,9 @@ static const char* (*f_class_get_name)(void*);
 static const char* (*f_class_namespace)(void*);
 static int   (*f_image_class_count)(void*);
 static void* (*f_image_class)(void*, int);
+static void* (*f_class_get_fields)(void*, void**);   // il2cpp_class_get_fields
+static const char* (*f_field_get_name)(void*);       // il2cpp_field_get_name
+static void* (*f_class_get_parent)(void*);           // il2cpp_class_get_parent
 static bool logged_fail = false;
 static void* game_image_cache = nullptr;
 
@@ -199,6 +202,9 @@ static bool init() {
     f_class_namespace     = (const char* (*)(void*))dlsym(h, "il2cpp_class_get_namespace");
     f_image_class_count   = (int (*)(void*))dlsym(h, "il2cpp_image_get_class_count");
     f_image_class         = (void* (*)(void*, int))dlsym(h, "il2cpp_image_get_class");
+    f_class_get_fields    = (void* (*)(void*, void**))dlsym(h, "il2cpp_class_get_fields");
+    f_field_get_name      = (const char* (*)(void*))dlsym(h, "il2cpp_field_get_name");
+    f_class_get_parent    = (void* (*)(void*))dlsym(h, "il2cpp_class_get_parent");
     if (!(f_domain_get && f_field_from_name && f_class_from_name && f_method_from_name
         && f_field_static_get && f_field_get_value)) {
         if (!logged_fail) {
@@ -213,6 +219,45 @@ static bool init() {
     return true;
 }
 
+// Duyệt TOÀN BỘ class trong image (hoặc mọi image nếu img=null) tìm class theo tên,
+// kiểm chứng bằng field bắt buộc -> không phụ thuộc namespace/tên image/dump.cs
+static void* find_class_by_scan(void* img, const char* cls_name, const char* ns_hint, const char* must_field) {
+    if (!init() || !f_image_class_count || !f_image_class || !f_class_get_name) return nullptr;
+    void* imgs[128];
+    int ni = 0;
+    if (img) {
+        imgs[ni++] = img;
+    } else {
+        if (!f_domain_get() || !f_domain_assemblies || !f_assembly_image) return nullptr;
+        size_t n = 0;
+        void** asms = (void**)f_domain_assemblies(f_domain_get(), &n);
+        if (!asms) return nullptr;
+        for (size_t i = 0; i < n && ni < 128; i++) {
+            void* im = f_assembly_image(asms[i]);
+            if (im) imgs[ni++] = im;
+        }
+    }
+    for (int i = 0; i < ni; i++) {
+        int total = f_image_class_count(imgs[i]);
+        if (total <= 0 || total > 65536) continue;
+        for (int c = 0; c < total; c++) {
+            void* ck = f_image_class(imgs[i], c);
+            if (!ck) continue;
+            const char* nm = f_class_get_name(ck);
+            if (!nm || strcmp(nm, cls_name) != 0) continue;
+            if (ns_hint && f_class_namespace) {
+                const char* ns = f_class_namespace(ck);
+                if (!ns || strstr(ns, ns_hint) == nullptr) continue;
+            }
+            if (must_field && f_field_from_name && !f_field_from_name(ck, must_field)) continue;
+            if (!ns_hint && f_class_namespace)
+                LOGI("ESP: scan tim duoc class %s (namespace=%s)", cls_name, f_class_namespace(ck));
+            return ck;
+        }
+    }
+    return nullptr;
+}
+
 static void* game_image() {
     if (game_image_cache) return game_image_cache;
     if (!init() || !f_domain_get()) return nullptr;
@@ -223,11 +268,11 @@ static void* game_image() {
         void* img = f_assembly_image ? f_assembly_image(asms[i]) : nullptr;
         if (img && strstr(f_image_name(img), "Assembly-CSharp")) { game_image_cache = img; return img; }
     }
-    // Fallback: tên image có thể khác Assembly-CSharp -> tìm image nào chứa Terraria.Main
-    if (f_class_from_name && f_assembly_image) {
+    // Fallback: tìm image nào chứa class "Main" có field "npc" (không phụ thuộc namespace)
+    if (f_assembly_image) {
         for (size_t i = 0; i < n; i++) {
             void* img = f_assembly_image(asms[i]);
-            if (img && f_class_from_name(img, "Terraria", "Main")) { game_image_cache = img; return img; }
+            if (img && find_class_by_scan(img, "Main", nullptr, "npc")) { game_image_cache = img; return img; }
         }
     }
     // Vẫn không thấy -> log danh sách image (1 lần) để xem game code nằm ở đâu
@@ -254,6 +299,31 @@ static void* find_class_any_image(const char* namesp, const char* name) {
         if (!im) continue;
         void* k = f_class_from_name(im, namesp, name);
         if (k) return k;
+    }
+    return nullptr;
+}
+
+// Tìm field theo từ khóa: khớp chính xác trước, rồi khớp "chứa" (bắt cả field ẩn
+// kiểu "<screenPosition>k__BackingField"), duyệt cả field của class cha
+static void* find_field_fuzzy(void* klass, const char* keyword) {
+    if (!klass || !f_class_get_fields || !f_field_get_name) return nullptr;
+    void* k = klass;
+    int depth = 0;
+    while (k && depth < 8) {
+        void* iter = nullptr;
+        void* exact = nullptr;
+        void* partial = nullptr;
+        void* f;
+        while ((f = f_class_get_fields(k, &iter)) != nullptr) {
+            const char* n = f_field_get_name(f);
+            if (!n) continue;
+            if (strcmp(n, keyword) == 0) { exact = f; break; }
+            if (!partial && strstr(n, keyword)) partial = f;
+        }
+        if (exact) return exact;
+        if (partial) return partial;
+        k = f_class_get_parent ? f_class_get_parent(k) : nullptr;
+        depth++;
     }
     return nullptr;
 }
@@ -527,11 +597,14 @@ static bool EspInitRuntime() {
 
     if (!g_main_class) g_main_class = il2::f_class_from_name(img, "Terraria", "Main");
     if (!g_main_class) g_main_class = il2::find_class_any_image("Terraria", "Main");
+    if (!g_main_class) g_main_class = il2::find_class_by_scan(nullptr, "Main", nullptr, "npc");
     if (!g_main_class) { snprintf(g_diag, sizeof(g_diag), "I1G1M0"); return false; }
     if (!g_npc_class) g_npc_class = il2::f_class_from_name(img, "Terraria", "NPC");
     if (!g_npc_class) g_npc_class = il2::find_class_any_image("Terraria", "NPC");
+    if (!g_npc_class) g_npc_class = il2::find_class_by_scan(nullptr, "NPC", nullptr, "active");
     if (!g_player_class) g_player_class = il2::f_class_from_name(img, "Terraria", "Player");
     if (!g_player_class) g_player_class = il2::find_class_any_image("Terraria", "Player");
+    if (!g_player_class) g_player_class = il2::find_class_by_scan(nullptr, "Player", nullptr, "position");
 
     if (!g_sets_class) {
         void* npcid_class = il2::f_class_from_name(img, "Terraria.ID", "NPCID");
@@ -565,9 +638,12 @@ static bool EspInitRuntime() {
     }
 
     if (!g_main_npc_field)      g_main_npc_field      = Field(g_main_class, "npc");
+    if (!g_main_npc_field)      g_main_npc_field      = il2::find_field_fuzzy(g_main_class, "npc");
     if (!g_main_player_field)   g_main_player_field   = Field(g_main_class, "player");
     if (!g_main_myplayer_field) g_main_myplayer_field = Field(g_main_class, "myPlayer");
     if (!g_main_screenpos_field) g_main_screenpos_field = Field(g_main_class, "screenPosition");
+    // field ẩn của auto-property: "<screenPosition>k__BackingField"
+    if (!g_main_screenpos_field) g_main_screenpos_field = il2::find_field_fuzzy(g_main_class, "screenPosition");
 
     // Zoom thật: static SpriteViewMatrix Main.GameViewMatrix + private Vector2 _zoom
     if (!g_main_gvm_field) g_main_gvm_field = Field(g_main_class, "GameViewMatrix");
@@ -583,13 +659,16 @@ static bool EspInitRuntime() {
 
     if (g_npc_class) {
         if (!g_f_active)    g_f_active    = Field(g_npc_class, "active");
+        if (!g_f_active)    g_f_active    = il2::find_field_fuzzy(g_npc_class, "active");
         if (!g_f_life)      g_f_life      = Field(g_npc_class, "life");
+        if (!g_f_life)      g_f_life      = il2::find_field_fuzzy(g_npc_class, "life");
         if (!g_f_lifemax)   g_f_lifemax   = Field(g_npc_class, "lifeMax");
         if (!g_f_type)      g_f_type      = Field(g_npc_class, "type");
         if (!g_f_netid)     g_f_netid     = Field(g_npc_class, "netID");
         if (!g_f_boss)      g_f_boss      = Field(g_npc_class, "boss");
         if (!g_f_townnpc)   g_f_townnpc   = Field(g_npc_class, "townNPC");
         if (!g_f_pos)       g_f_pos       = Field(g_npc_class, "position");
+        if (!g_f_pos)       g_f_pos       = il2::find_field_fuzzy(g_npc_class, "position");
         if (!g_f_width)     g_f_width     = Field(g_npc_class, "width");
         if (!g_f_height)    g_f_height    = Field(g_npc_class, "height");
         if (!g_f_name)      g_f_name      = Field(g_npc_class, "name");
@@ -627,6 +706,28 @@ static bool EspInitRuntime() {
                  g_npc_class != nullptr, g_f_active != nullptr, g_f_life != nullptr,
                  g_f_pos != nullptr, g_main_screenpos_field != nullptr,
                  g_m_get_screenpos != nullptr, g_m_get_myplayer != nullptr);
+            // Dump tên field của Main/NPC (lọc theo từ khóa) để xem tên thật trong lib
+            if (il2::f_class_get_fields && il2::f_field_get_name) {
+                struct DumpSpec { void* k; const char* tag; };
+                DumpSpec specs[2] = { {g_main_class, "Main"}, {g_npc_class, "NPC"} };
+                for (int si = 0; si < 2; si++) {
+                    if (!specs[si].k) continue;
+                    void* iter = nullptr;
+                    void* f;
+                    int cnt = 0;
+                    while ((f = il2::f_class_get_fields(specs[si].k, &iter)) != nullptr && cnt < 60) {
+                        const char* n = il2::f_field_get_name(f);
+                        if (!n) continue;
+                        if (strstr(n, "npc") || strstr(n, "NPC") || strstr(n, "screen") ||
+                            strstr(n, "Screen") || strstr(n, "player") || strstr(n, "Player") ||
+                            strstr(n, "active") || strstr(n, "life") || strstr(n, "position") ||
+                            strstr(n, "zoom") || strstr(n, "GameView")) {
+                            LOGI("ESP: field %s: %s", specs[si].tag, n);
+                            cnt++;
+                        }
+                    }
+                }
+            }
         }
     }
     return g_rt_ok;
@@ -1301,7 +1402,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib build v2.4-espdiag (2026-12-15) DA LOAD VA DANG HOOK EGL ===");
+    LOGI("=== native-lib build v2.5-scan (2026-12-15) DA LOAD VA DANG HOOK EGL ===");
     return JNI_VERSION_1_6;
 }
 
