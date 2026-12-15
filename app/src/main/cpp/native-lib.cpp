@@ -166,6 +166,9 @@ static int   (*f_string_len)(void*);
 static char16_t* (*f_string_chars)(void*);
 static void* (*f_nested_types)(void*, void**);
 static const char* (*f_class_get_name)(void*);
+static const char* (*f_class_namespace)(void*);
+static int   (*f_image_class_count)(void*);
+static void* (*f_image_class)(void*, int);
 static bool logged_fail = false;
 static void* game_image_cache = nullptr;
 
@@ -193,6 +196,9 @@ static bool init() {
     f_string_chars        = (char16_t* (*)(void*))dlsym(h, "il2cpp_string_chars");
     f_nested_types        = (void* (*)(void*, void**))dlsym(h, "il2cpp_class_get_nested_types");
     f_class_get_name      = (const char* (*)(void*))dlsym(h, "il2cpp_class_get_name");
+    f_class_namespace     = (const char* (*)(void*))dlsym(h, "il2cpp_class_get_namespace");
+    f_image_class_count   = (int (*)(void*))dlsym(h, "il2cpp_image_get_class_count");
+    f_image_class         = (void* (*)(void*, int))dlsym(h, "il2cpp_image_get_class");
     return f_domain_get && f_field_from_name && f_class_from_name && f_method_from_name
         && f_field_static_get && f_field_get_value;
 }
@@ -253,6 +259,17 @@ static void* g_player_pos_field = nullptr;
 static void* g_set_critter = nullptr;
 static void* g_set_bossbest = nullptr;
 static void* g_set_projnpc = nullptr;
+
+// Zoom thật của game (SpriteViewMatrix._zoom) - zoom mobile hay # 1 nên nhân cứng 1.0 làm box sai vị trí
+static void* g_main_gvm_field = nullptr;      // static SpriteViewMatrix Main.GameViewMatrix
+static void* g_gvm_zoom_field = nullptr;      // private Vector2 SpriteViewMatrix._zoom
+static const bool kApplyZoom = true;          // neu box sai vi tri khi zoom # 1 thi doi thanh false
+
+// Chẩn đoán từng công đoạn quét (hiện luôn trên HUD, không cần logcat)
+static int  g_scan_stage = 0;   // 0=init fail, 1=init ok, 2=doc duoc mang npc, 3=doc duoc cam+zoom
+static int  g_npc_len = -1;
+static V2   g_cam_dbg = {0.0f, 0.0f};
+static V2   g_zoom_dbg = {1.0f, 1.0f};
 
 static int  g_npc_alive = -1;
 static bool g_rt_ok = false;
@@ -315,9 +332,18 @@ static bool ReadArrayHeader(void* arr, void* expectArrClass, void** outData, int
         if (!arrKlass) return false;
         if (!il2::f_class_is_assignable(expectArrClass, arrKlass)) return false;
     }
-    int len = *(const int*)((const char*)arr + 0x18);
+    // Header mảng il2cpp KHÁC NHAU giữa 32-bit và 64-bit:
+    //   arm64: klass(8)+monitor(8)+bounds(8)+max_length(8) -> len ở 0x18, data ở 0x20
+    //   armv7: klass(4)+monitor(4)+bounds(4)+max_length(4) -> len ở 0x0C, data ở 0x10
+    // Fix cũ đọc cứng 0x18 -> trên bản 32-bit len thành rác -> mảng luôn bị chê -> Enemies: 0
+#ifdef __LP64__
+    const int kLenOff = 0x18, kDataOff = 0x20;
+#else
+    const int kLenOff = 0x0C, kDataOff = 0x10;
+#endif
+    int len = *(const int*)((const char*)arr + kLenOff);
     if (len <= 0 || len > 1024) return false;
-    *outData = (void*)((const char*)arr + 0x20);
+    *outData = (void*)((const char*)arr + kDataOff);
     *outLen = len;
     return true;
 }
@@ -471,6 +497,18 @@ static bool EspInitRuntime() {
             }
         }
         if (!g_sets_class) g_sets_class = il2::f_class_from_name(img, "Terraria.ID", "NPCID/Sets");
+        // Fallback chắc chắn: duyệt toàn bộ class trong Assembly-CSharp tìm
+        // namespace "Terraria.ID" + tên "Sets" (nested class nằm trong image)
+        if (!g_sets_class && il2::f_image_class_count && il2::f_image_class && il2::f_class_get_name && il2::f_class_namespace) {
+            int total = il2::f_image_class_count(img);
+            for (int ci = 0; ci < total; ci++) {
+                void* ck = il2::f_image_class(img, ci);
+                if (!ck) continue;
+                const char* nn = il2::f_class_get_name(ck);
+                const char* ns = il2::f_class_namespace(ck);
+                if (nn && strcmp(nn, "Sets") == 0 && ns && strcmp(ns, "Terraria.ID") == 0) { g_sets_class = ck; break; }
+            }
+        }
     }
 
     if (il2::f_array_class_get) {
@@ -483,6 +521,13 @@ static bool EspInitRuntime() {
     if (!g_main_player_field)   g_main_player_field   = Field(g_main_class, "player");
     if (!g_main_myplayer_field) g_main_myplayer_field = Field(g_main_class, "myPlayer");
     if (!g_main_screenpos_field) g_main_screenpos_field = Field(g_main_class, "screenPosition");
+
+    // Zoom thật: static SpriteViewMatrix Main.GameViewMatrix + private Vector2 _zoom
+    if (!g_main_gvm_field) g_main_gvm_field = Field(g_main_class, "GameViewMatrix");
+    if (!g_gvm_zoom_field) {
+        void* svm = il2::f_class_from_name(img, "Terraria.Graphics", "SpriteViewMatrix");
+        if (svm) g_gvm_zoom_field = Field(svm, "_zoom");
+    }
 
     // 1.6.4.2.1: myPlayer + screenPosition là static PROPERTY
     if (!g_m_get_myplayer)  g_m_get_myplayer  = il2::f_method_from_name(g_main_class, "get_myPlayer", 0);
@@ -513,12 +558,14 @@ static bool EspInitRuntime() {
     }
 
     bool haveScreen = (g_main_screenpos_field != nullptr) || (g_m_get_screenpos != nullptr);
-    g_rt_ok = g_main_npc_field && g_npc_arr_class && g_npc_class
+    // npc_arr_class CHỈ dùng để kiểm tra chéo kiểu mảng, thiếu nó không sao
+    // (bản cũ bắt buộc có -> nếu il2cpp_array_class_get lỗi thì init chết vĩnh viễn)
+    g_rt_ok = g_main_npc_field && g_npc_class
         && g_f_active && g_f_life && g_f_pos && haveScreen;
     if (g_rt_ok) {
-        LOGI("ESP: Runtime ready! | getMyPlayer=%d getScreenPos=%d typename=%d sets=%d",
+        LOGI("ESP: Runtime ready! | getMyPlayer=%d getScreenPos=%d typename=%d sets=%d zoomField=%d",
              g_m_get_myplayer != nullptr, g_m_get_screenpos != nullptr,
-             g_m_npc_typename != nullptr, g_sets_class != nullptr);
+             g_m_npc_typename != nullptr, g_sets_class != nullptr, g_gvm_zoom_field != nullptr);
     } else {
         static bool logged_fail_once = false;
         if (!logged_fail_once) {
@@ -550,7 +597,16 @@ static V2 GetCam() {
 }
 
 static V2 GetZoom() {
-    return {1.0f, 1.0f};
+    V2 v = {1.0f, 1.0f};
+    if (!kApplyZoom || !g_main_gvm_field || !g_gvm_zoom_field || !il2::f_field_static_get) return v;
+    void* gvm = nullptr;
+    il2::f_field_static_get(g_main_gvm_field, &gvm);
+    if (!gvm) return v;
+    if (ReadF2(gvm, g_gvm_zoom_field, &v)) {
+        if (!(v.x == v.x) || !(v.y == v.y) || v.x < 0.05f || v.y < 0.05f || v.x > 8.0f || v.y > 8.0f)
+            v = {1.0f, 1.0f};
+    }
+    return v;
 }
 
 static bool GetPlayerPos(float* px, float* py) {
@@ -602,6 +658,8 @@ static void ScanESPInner(float sw, float sh);
 static void ScanESP(float sw, float sh) {
     g_esp_targets.clear();
     g_npc_alive = -1;
+    g_npc_len = -1;
+    g_scan_stage = 0;
     if (g_esp_fault_count >= 5) return;
     if (sigsetjmp(g_esp_jmp, 1) != 0) {
         g_in_esp_scan = 0;
@@ -614,6 +672,7 @@ static void ScanESP(float sw, float sh) {
     }
     g_in_esp_scan = 1;
     if (!EspInitRuntime()) { g_in_esp_scan = 0; return; }
+    g_scan_stage = 1;
     ScanESPInner(sw, sh);
     g_in_esp_scan = 0;
 }
@@ -628,9 +687,24 @@ static void ScanESPInner(float sw, float sh) {
     void* npcData = nullptr; int npcLen = 0;
     if (!ReadArrayHeader(arr, g_npc_arr_class, &npcData, &npcLen)) return;
     g_npc_alive = 0;
+    g_npc_len = npcLen;
+    g_scan_stage = 2;
 
     V2 cam = GetCam();
     V2 zoom = GetZoom();
+    g_cam_dbg = cam; g_zoom_dbg = zoom;
+    g_scan_stage = 3;
+    // log one-shot dùng cờ tĩnh riêng (g_scan_stage bị reset mỗi frame,
+    // nếu chặn bằng stage thì log 60 dòng/giây làm ngập logcat)
+    static bool s_logged_arr = false, s_logged_cam = false, s_logged_npc = false;
+    if (!s_logged_arr) {
+        s_logged_arr = true;
+        LOGI("ESP: doc duoc mang npc | len=%d", npcLen);
+    }
+    if (!s_logged_cam) {
+        s_logged_cam = true;
+        LOGI("ESP: cam=%.1f,%.1f zoom=%.3f,%.3f", cam.x, cam.y, zoom.x, zoom.y);
+    }
 
     float px = 0.0f, py = 0.0f;
     GetPlayerPos(&px, &py);
@@ -650,6 +724,16 @@ static void ScanESPInner(float sw, float sh) {
         if (!ReadU8(npc, g_f_active, &active) || !active) continue;
         int32_t life = 0;
         if (!ReadI32(npc, g_f_life, &life) || life <= 0) continue;
+        if (!s_logged_npc) {
+            s_logged_npc = true;
+            int32_t t0 = 0, n0 = 0;
+            ReadI32(npc, g_f_type, &t0);
+            ReadI32(npc, g_f_netid, &n0);
+            char nm0[64]; nm0[0] = 0;
+            ReadNpcName(npc, n0 > 0 ? n0 : t0, nm0, sizeof(nm0));
+            LOGI("ESP: NPC song dau tien | slot=%d type=%d netID=%d name=%s life=%d", i, t0, n0, nm0, life);
+        }
+        g_scan_stage = 4;
         g_npc_alive++;
 
         if (!esp_enemies && !esp_boss && !npcFilterOn) continue;
@@ -761,11 +845,11 @@ static void RunESP() {
     }
 
     if (esp_enemy_count) {
-        char count_str[96];
-        if (g_npc_alive >= 0)
-            snprintf(count_str, sizeof(count_str), "Enemies: %d  [NPC song: %d]", (int)g_esp_targets.size(), g_npc_alive);
-        else
-            snprintf(count_str, sizeof(count_str), "Enemies: %d", (int)g_esp_targets.size());
+        // Suffix chẩn đoán: st0=init hỏng, st1=init ok, st2=đọc được mảng npc,
+        // st3=đọc được cam/zoom, st4=thấy NPC sống. Nhìn màn hình là biết chết ở đâu.
+        char count_str[128];
+        snprintf(count_str, sizeof(count_str), "Enemies: %d  [st%d len%d song%d z%.2f]",
+                 (int)g_esp_targets.size(), g_scan_stage, g_npc_len, g_npc_alive, g_zoom_dbg.x);
         float ts = 24.0f; ImVec2 t_size = font->CalcTextSizeA(ts, 100000.0f, 0.0f, count_str);
         ImVec2 t_pos(sw * 0.5f - t_size.x * 0.5f, 50.0f);
         dl->AddText(font, ts, ImVec2(t_pos.x + 1, t_pos.y + 1), IM_COL32(0, 0, 0, 255), count_str);
@@ -1162,7 +1246,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== THU VIEN DA DUOC LOAD VA DANG HOOK EGL ===");
+    LOGI("=== native-lib build v2.3-espfix (2026-12-15) DA LOAD VA DANG HOOK EGL ===");
     return JNI_VERSION_1_6;
 }
 
