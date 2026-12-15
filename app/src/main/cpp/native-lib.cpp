@@ -23,8 +23,22 @@
 #include "backends/imgui_impl_opengl3.h"
 #include <shadowhook.h>
 
-#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "TerrariaMod", __VA_ARGS__)
-#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "TerrariaMod", __VA_ARGS__)
+#include <cstdarg>
+
+static void ModLog(int prio, const char* fmt, ...) {
+    char buf[512];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    __android_log_print(prio, "TerrariaMod", "%s", buf);
+    static const char* path = "/sdcard/Android/data/com.and.games505.TerrariaPaid/files/modlog.txt";
+    FILE* f = fopen(path, "a");
+    if (f) { fprintf(f, "%s\n", buf); fclose(f); }
+}
+
+#define LOGI(...) ModLog(ANDROID_LOG_INFO, __VA_ARGS__)
+#define LOGE(...) ModLog(ANDROID_LOG_ERROR, __VA_ARGS__)
 
 static char g_crash_path[256] = {0};
 static std::vector<unsigned char> g_font_data;
@@ -490,22 +504,8 @@ static bool ReadNpcName(void* npc, int32_t netID, char* out, int cap) {
             }
         }
     }
-    if (g_m_npc_typename) {
-        void* fp = *(void**)g_m_npc_typename;
-        if (fp) {
-            void* s = ((void* (*)(void*, void*))fp)(npc, g_m_npc_typename);
-            char nm[64]; nm[0] = 0;
-            if (SafeCopyString(s, nm, sizeof(nm))) {
-                if (netID > 0 && g_name_cache_count < 256) {
-                    NpcNameEntry& e = g_name_cache[g_name_cache_count++];
-                    e.netID = netID; e.valid = true;
-                    snprintf(e.name, sizeof(e.name), "%s", nm);
-                }
-                snprintf(out, cap, "%s", nm);
-                return true;
-            }
-        }
-    }
+    // Bỏ gọi get_TypeName() — gọi method C# từ thread EGL gây crash Unity
+    // Chỉ dùng field name/_givenName (1.6.4.2.1 không có field name → trả về "#netID")
     void* nameObj = nullptr;
     if (g_f_name && ReadRef(npc, g_f_name, &nameObj)) {
         if (SafeCopyString(nameObj, out, cap)) return true;
@@ -515,7 +515,6 @@ static bool ReadNpcName(void* npc, int32_t netID, char* out, int cap) {
     }
     return false;
 }
-
 static struct sigaction* OldHandlerFor(int sig) {
     if (sig == SIGSEGV) return &g_old_segv;
     if (sig == SIGBUS)  return &g_old_bus;
@@ -932,10 +931,14 @@ static void ScanESPInner(float sw, float sh) {
 
 static void RunESP() {
     static bool esp_was_on = false;
-    if (esp_enabled && !esp_was_on) LOGI("ESP: bat dau quet");
+    if (esp_enabled && !esp_was_on) {
+        LOGI("ESP: bat dau quet");
+        g_esp_fault_count = 0;   // reset để có cơ hội retry
+    }
     if (!esp_enabled && esp_was_on) LOGI("ESP: da tat");
     esp_was_on = esp_enabled;
     if (!esp_enabled) return;
+    // ... phần còn lại giữ nguyên
 
     ImVec2 disp = ImGui::GetIO().DisplaySize; float sw = disp.x, sh = disp.y;
     if (sw <= 1.0f || sh <= 1.0f) return;
