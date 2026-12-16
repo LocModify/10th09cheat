@@ -86,7 +86,7 @@ static const ImU32 COL_ACCENT     = IM_COL32(74, 118, 224, 255);
 static const ImU32 COL_TAB_IDLE   = IM_COL32(20, 24, 38, 255);
 static const ImU32 COL_TAB_HOVER  = IM_COL32(34, 42, 64, 255);
 static const ImU32 COL_TEXT_WHITE = IM_COL32(255, 255, 255, 255);
-static const char* MENU_TITLE     = "Terraria Mod Menu v3.4";
+static const char* MENU_TITLE     = "Terraria Mod Menu v3.5";
 static const float TAB_FONT_SIZE  = 22.0f;
 
 static ImU32 LerpCol(ImU32 a, ImU32 b, float f) {
@@ -190,6 +190,9 @@ static void* (*f_image_class)(void*, int);
 static void* (*f_class_get_fields)(void*, void**);
 static const char* (*f_field_get_name)(void*);
 static void* (*f_class_get_parent)(void*);
+static const void* (*f_field_get_type)(void*);
+static const char* (*f_type_get_name)(const void*);
+static int   (*f_field_get_flags)(void*);
 static bool logged_fail = false;
 static void* game_image_cache = nullptr;
 
@@ -223,6 +226,9 @@ static bool init() {
     f_class_get_fields    = (void* (*)(void*, void**))dlsym(h, "il2cpp_class_get_fields");
     f_field_get_name      = (const char* (*)(void*))dlsym(h, "il2cpp_field_get_name");
     f_class_get_parent    = (void* (*)(void*))dlsym(h, "il2cpp_class_get_parent");
+    f_field_get_type      = (const void* (*)(void*))dlsym(h, "il2cpp_field_get_type");
+    f_type_get_name       = (const char* (*)(const void*))dlsym(h, "il2cpp_type_get_name");
+    f_field_get_flags     = (int (*)(void*))dlsym(h, "il2cpp_field_get_flags");
     if (!(f_domain_get && f_field_from_name && f_class_from_name && f_method_from_name
         && f_field_static_get && f_field_get_value)) {
         if (!logged_fail) { logged_fail = true; LOGE("ESP: thieu symbol il2cpp"); }
@@ -588,114 +594,146 @@ static bool HasCI(const char* s, const char* kw) {
     return false;
 }
 
-static int MatFieldScore(const char* n) {
-    if (!n || !n[0]) return -1;
-    if (strstr(n, "<TransformationMatrix>"))                  return 100;
-    if (HasCI(n, "transformation"))                           return 95;
-    if (HasCI(n, "transform"))                                return 90;
-    if (HasCI(n, "withou"))                                   return 10;
-    if (!strcmp(n, "_matrix") || !strcmp(n, "matrix"))        return 80;
-    if (HasCI(n, "matrix"))                                   return 60;
-    if (HasCI(n, "zoom"))                                     return 30;
-    return -1;
-}
+// ================== W2S v3.5 : tu dong do & kiem chung ==================
+struct WCand { void* f; char type[72]; };
+static WCand g_v2_cands[256];   static int g_v2_n = 0;
+static WCand g_mat_cands[256];  static int g_mat_n = 0;
+static WCand g_flt_cands[256];  static int g_flt_n = 0;
+static bool  g_cands_built = false;
+static int   g_cand_dump_left = 0;
 
-static float  g_mat16[16];
-static bool   g_mat_ok = false;
-static bool   g_gvm_pick_done = false;
-
-static bool PickMatrixField(void* klass) {
-    if (!klass || !il2::f_class_get_fields || !il2::f_field_get_name) return false;
-    void* k = klass;
-    int best = -1;
-    int depth = 0;
-    while (k && depth < 8) {
-        void* iter = nullptr; void* f = nullptr;
-        while ((f = il2::f_class_get_fields(k, &iter)) != nullptr) {
-            const char* n = il2::f_field_get_name(f);
-            LOGI("GVM.field[d%d]: %s", depth, n ? n : "(null)");
-            int sc = MatFieldScore(n);
-            if (sc > best) { best = sc; g_gvm_matrix_field = f; }
-        }
-        k = il2::f_class_get_parent ? il2::f_class_get_parent(k) : nullptr;
-        depth++;
-    }
-    // fallback: neu class that su khong co field nao khop, thu lay SpriteViewMatrix / ViewMatrix tu image
-    if (!g_gvm_matrix_field) {
-        const char* cns[] = { "Terraria.Graphics", "Terraria.Graphics", "Terraria" };
-        const char* cnm[] = { "SpriteViewMatrix", "ViewMatrix", "GameViewMatrix" };
-        for (int i = 0; i < 3 && !g_gvm_matrix_field; i++) {
-            void* img = il2::game_image();
-            void* c = img ? il2::f_class_from_name(img, cns[i], cnm[i]) : nullptr;
-            if (!c) c = il2::find_class_any_image(cns[i], cnm[i]);
-            if (!c) continue;
-            void* it2 = nullptr; void* f2 = nullptr; int b2 = -1;
-            while ((f2 = il2::f_class_get_fields(c, &it2)) != nullptr) {
-                const char* n2 = il2::f_field_get_name(f2);
-                LOGI("GVM.fallback(%s): %s", cnm[i], n2 ? n2 : "(null)");
-                int sc2 = MatFieldScore(n2);
-                if (sc2 > b2) { b2 = sc2; g_gvm_matrix_field = f2; }
-            }
-        }
-    }
-    if (g_gvm_matrix_field) {
-        int fin = MatFieldScore(il2::f_field_get_name(g_gvm_matrix_field));
-        if (fin < 80) {
-            LOGE("GVM: field '%s' score %d -> chi co zoom, khong co translation, bo",
-                 il2::f_field_get_name(g_gvm_matrix_field), fin);
-            g_gvm_matrix_field = nullptr;
-        }
-    }
-    if (g_gvm_matrix_field)
-        LOGI("GVM: chon field '%s' (score %d)", il2::f_field_get_name(g_gvm_matrix_field), best);
-    else
-        LOGE("GVM: khong tim thay field ma tran nao");
-    return g_gvm_matrix_field != nullptr;
-}
-
-// ==== W2S state ====
 static float g_w2s_a = 1.0f, g_w2s_b = 0.0f, g_w2s_c = 0.0f;
 static float g_w2s_d = 0.0f, g_w2s_e = 1.0f, g_w2s_f = 0.0f;
 static float g_w2s_zoom = 1.0f;
 static bool  g_w2s_ok = false;
-static int   g_w2s_mode = 0;      // 0 = auto (ma tran -> screenpos), 1 = ep screenPosition
-static int   g_w2s_src = 0;       // nguon dang dung: 0 none 1 matrix 2 sp+zoom 3 sp+player 4 player 6 last
-static bool  g_w2s_dbg = true;    // ve vong tron xanh de can chinh
-static bool  g_dbg_hud = true;    // bang so lieu goc tren man hinh
+static int   g_w2s_src = 0;
+static bool  g_w2s_dbg = true;
+static bool  g_dbg_hud = true;
 static bool  g_w2s_logged = false;
+static bool  g_w2s_rescan = true;
+static bool  g_anchor_player = false;   // true = luon neo vao player (bo qua screenPosition)
 
-static float g_k_manual = 0.0f;   // > 0: nguoi dung tu chinh px/world
-static float g_k_zoom   = 0.0f;   // px/world suy ra tu zoom field
-static float g_k_pl     = 0.0f;   // px/world suy ra tu player-center
+static float g_k_manual = 0.0f;
+static float g_off_x = 0.0f, g_off_y = 0.0f;
+static float g_k_zoom   = 0.0f;
+static float g_k_pl     = 0.0f;
 static float g_k_used   = 0.0f;
 static V2    g_dbg_sp   = {0, 0};
 static V2    g_dbg_pl   = {0, 0};
 static int32_t g_dbg_gw = 0, g_dbg_gh = 0;
 static float g_dbg_zoomf = 0.0f;
-static float g_dbg_m[4] = {0, 0, 0, 0};   // m0, m5, m12, m13
+static float g_dbg_m[4] = {0, 0, 0, 0};
+static int   g_dbg_nsp = 0, g_dbg_nmat = 0, g_dbg_nflt = 0;
+static float g_dbg_sp_err = 0.0f;
+static char  g_dbg_pick_sp[80]  = {0};
+static char  g_dbg_pick_mat[80] = {0};
+static float g_mat16[16];
+static bool  g_mat_ok = false;
+static void* g_gvm_obj = nullptr;
+static void* g_gvm_inst[24]; static int g_gvm_inst_n = 0;
+static void* g_gvm_zoom_v2[8]; static int g_gvm_zoom_v2_n = 0;
+static float g_k_gvmzoom = 0.0f;
 
+static const char* FTypeName(void* f) {
+    if (!f || !il2::f_field_get_type || !il2::f_type_get_name) return "";
+    const void* t = il2::f_field_get_type(f);
+    if (!t) return "";
+    const char* n = il2::f_type_get_name(t);
+    return n ? n : "";
+}
+
+static void WCandPush(WCand* arr, int* n, void* f, const char* tn) {
+    if (*n >= 256) return;
+    arr[*n].f = f;
+    snprintf(arr[*n].type, sizeof(arr[*n].type), "%s", tn ? tn : "");
+    (*n)++;
+}
+
+// Quet toan bo field STATIC cua Terraria.Main (+ class cha) va phan loai theo KIEU
+static void BuildCandidates() {
+    g_v2_n = g_mat_n = g_flt_n = 0;
+    g_cands_built = true;
+    if (!g_main_class || !il2::f_class_get_fields || !il2::f_field_get_name) return;
+    if (!il2::f_field_get_type || !il2::f_type_get_name || !il2::f_field_get_flags) return;
+    void* k = g_main_class;
+    int depth = 0;
+    while (k && depth < 4) {
+        void* iter = nullptr; void* f = nullptr;
+        while ((f = il2::f_class_get_fields(k, &iter)) != nullptr) {
+            int flags = il2::f_field_get_flags(f);
+            if (!(flags & 0x0010)) continue;            // FIELD_ATTRIBUTE_STATIC
+            const char* tn = FTypeName(f);
+            if (!tn || !tn[0]) continue;
+            if (strstr(tn, "Vector2"))              WCandPush(g_v2_cands,  &g_v2_n,  f, tn);
+            else if (strstr(tn, "Matrix"))          WCandPush(g_mat_cands, &g_mat_n, f, tn);
+            else if (!strcmp(tn, "System.Single"))  WCandPush(g_flt_cands, &g_flt_n, f, tn);
+            if (g_cand_dump_left > 0) {
+                g_cand_dump_left--;
+                LOGI("MAINFIELD: %s : %s", il2::f_field_get_name(f), tn);
+            }
+        }
+        k = il2::f_class_get_parent ? il2::f_class_get_parent(k) : nullptr;
+        depth++;
+    }
+    // --- luoi an toan: them field da biet chac chan ---
+    if (g_main_screenpos_field) WCandPush(g_v2_cands, &g_v2_n, g_main_screenpos_field, "UnityEngine.Vector2");
+    // --- GVM: cac field Matrix la INSTANCE, doc bang f_field_get_value ---
+    g_gvm_inst_n = 0; g_gvm_zoom_v2_n = 0;
+    if (g_main_gvm_field && il2::f_field_static_get) {
+        void* gvm = nullptr;
+        il2::f_field_static_get(g_main_gvm_field, &gvm);
+        if (gvm && ((uintptr_t)gvm & 0x7) == 0 && (uintptr_t)gvm > 0x10000) {
+            g_gvm_obj = gvm;
+            void* k2 = *(void**)gvm;
+            if (k2) {
+                void* it = nullptr; void* f2 = nullptr;
+                while ((f2 = il2::f_class_get_fields(k2, &it)) != nullptr) {
+                    const char* tn = FTypeName(f2);
+                    if (!tn || !strstr(tn, "Matrix")) continue;
+                    if (g_gvm_inst_n < 24) g_gvm_inst[g_gvm_inst_n++] = f2;
+                    const char* fn = il2::f_field_get_name(f2);
+                    if (fn && strstr(tn, "Vector2") && HasCI(fn, "zoom") && !HasCI(fn, "matrix")) {
+                        if (g_gvm_zoom_v2_n < 8) g_gvm_zoom_v2[g_gvm_zoom_v2_n++] = f2;
+                    }
+                    if (g_cand_dump_left > 0) {
+                        g_cand_dump_left--;
+                        LOGI("GVMFIELD: %s : %s", fn ? fn : "?", tn);
+                    }
+                }
+            }
+        }
+    }
+    LOGI("W2S: cands v2=%d mat=%d float=%d gvmMat=%d", g_v2_n, g_mat_n, g_flt_n, g_gvm_inst_n);
+}
+
+// Chon field Matrix co scale hop le (bo qua identity / rac)
 static bool ReadGvmMatrix(float* m11, float* m22, float* m41, float* m42) {
-    if (!g_main_gvm_field || !il2::f_field_static_get || !il2::f_field_get_value) return false;
-    void* gvm = nullptr;
-    il2::f_field_static_get(g_main_gvm_field, &gvm);
-    if (!gvm) return false;
-
-    if (!g_gvm_matrix_field) {
-        static int s_miss = 0;
-        if (g_gvm_pick_done && (s_miss++ % 300) != 0) return false;
-        g_gvm_pick_done = true;
-        if (!PickMatrixField(*(void**)gvm)) return false;
-    }
-    if (!g_gvm_zoom_field) {
-        void* img = il2::game_image();
-        void* svm = img ? il2::f_class_from_name(img, "Terraria.Graphics", "SpriteViewMatrix") : nullptr;
-        if (!svm) svm = il2::find_class_any_image("Terraria.Graphics", "SpriteViewMatrix");
-        if (svm) g_gvm_zoom_field = il2::find_field_fuzzy(svm, "zoom");
-    }
-
     memset(g_mat16, 0, sizeof(g_mat16));
-    il2::f_field_get_value(gvm, g_gvm_matrix_field, g_mat16);
-    g_mat_ok = true;
+    g_mat_ok = false;
+    g_dbg_nmat = g_mat_n;
+    for (int pass = 0; pass < 2 && !g_mat_ok; pass++) {
+        int n = (pass == 0) ? g_gvm_inst_n : g_mat_n;
+        for (int i = 0; i < n; i++) {
+            float m[16]; memset(m, 0, sizeof(m));
+            void* fld = (pass == 0) ? g_gvm_inst[i] : g_mat_cands[i].f;
+            if (pass == 0) {
+                if (!g_gvm_obj) continue;
+                il2::f_field_get_value(g_gvm_obj, fld, m);
+            } else {
+                il2::f_field_static_get(fld, m);
+            }
+            float ax = fabsf(m[0]), ay = fabsf(m[5]);
+            if (ax < 0.2f || ax > 12.0f || ay < 0.2f || ay > 12.0f) continue;
+            if (fabsf(ax - ay) > 0.02f * (ax + ay)) continue;
+            if (fabsf(m[1]) > 0.05f || fabsf(m[4]) > 0.05f) continue;
+            memcpy(g_mat16, m, sizeof(g_mat16));
+            g_mat_ok = true;
+            snprintf(g_dbg_pick_mat, sizeof(g_dbg_pick_mat), "%s%s",
+                     (pass == 0) ? "gvm." : "st.", il2::f_field_get_name(fld));
+            break;
+        }
+    }
+    if (!g_mat_ok) return false;
     if (m11) *m11 = g_mat16[0];
     if (m22) *m22 = g_mat16[5];
     if (m41) *m41 = g_mat16[12];
@@ -703,6 +741,37 @@ static bool ReadGvmMatrix(float* m11, float* m22, float* m41, float* m42) {
     return true;
 }
 
+// Tim screenPosition: field Vector2 static nao cho ty le (pc-sp) dung bang ty le man hinh
+static bool TryScreenPosition(float pcx, float pcy, float sw, float sh, V2* outSp, float* outK) {
+    g_dbg_nsp = g_v2_n;
+    g_dbg_sp_err = 0.0f;
+    if (g_v2_n <= 0) return false;
+    bool found = false;
+    float bestErr = 1e9f; V2 bestSp = {0, 0}; float bestK = 0.0f;
+    const char* bestName = "";
+    for (int i = 0; i < g_v2_n; i++) {
+        V2 v = {0.0f, 0.0f};
+        il2::f_field_static_get(g_v2_cands[i].f, &v);
+        if (!(v.x == v.x) || !(v.y == v.y)) continue;
+        if (fabsf(v.x) > 2.0e6f || fabsf(v.y) > 2.0e6f) continue;
+        float dx = pcx - v.x, dy = pcy - v.y;
+        if (dx <= 2.0f || dy <= 2.0f) continue;
+        if (dx > 2.0e5f || dy > 2.0e5f) continue;
+        float kx = sw / (2.0f * dx), ky = sh / (2.0f * dy);
+        if (kx < 0.2f || kx > 20.0f) continue;
+        if (ky < 0.2f || ky > 20.0f) continue;
+        const char* nm = il2::f_field_get_name(g_v2_cands[i].f);
+        float err = fabsf(kx / ky - 1.0f);
+        if (err > 0.35f) continue;
+        if (nm && HasCI(nm, "screen")) err *= 0.05f;      // uu tien ten co "screen"
+        if (err < bestErr) { bestErr = err; bestSp = v; bestK = (kx + ky) * 0.5f; bestName = nm; found = true; }
+    }
+    if (!found) return false;
+    *outSp = bestSp; *outK = bestK;
+    g_dbg_sp_err = bestErr;
+    snprintf(g_dbg_pick_sp, sizeof(g_dbg_pick_sp), "%s", bestName ? bestName : "?");
+    return true;
+}
 static bool IsInGameMenu() {
     if (!g_main_gamemenu_field || !il2::f_field_static_get) return false;
     uint8_t v = 0;
@@ -914,115 +983,102 @@ static bool GetPlayerPos(float* px, float* py) {
 // ================= W2S v4: screenPosition x he so px/world =================
 static float PlausibleK(float k) { return (k > 0.15f && k < 64.0f) ? k : 0.0f; }
 
+// ================= W2S v3.5 : tu dong do + kiem chung =================
 static void UpdateW2S(float sw, float sh) {
     g_w2s_ok = false; g_w2s_src = 0;
     if (sw <= 1.0f || sh <= 1.0f) return;
-
-    // ---------- 1. du lieu goc tu game ----------
-    V2 sp = {0.0f, 0.0f}; bool haveSp = false;
-    if (g_main_screenpos_field && il2::f_field_static_get) {
-        V2 v = {0.0f, 0.0f};
-        il2::f_field_static_get(g_main_screenpos_field, &v);
-        if (v.x == v.x && v.y == v.y && fabsf(v.x) < 5.0e6f && fabsf(v.y) < 5.0e6f) { sp = v; haveSp = true; }
+    if (g_main_class && (!g_cands_built || g_w2s_rescan)) {
+        g_w2s_rescan = false;
+        BuildCandidates();
+        g_w2s_logged = false;
     }
-    g_dbg_sp = sp;
+
+    // ---------- vi tri player (tam) ----------
+    float pwx = 0.0f, pwy = 0.0f; bool havePl = GetPlayerPos(&pwx, &pwy);
+    if (havePl) { pwx += 10.0f; pwy += 21.0f; }        // Player.Center (20x42)
+    g_dbg_pl.x = pwx; g_dbg_pl.y = pwy;
 
     g_dbg_gw = 0; g_dbg_gh = 0;
     if (g_main_screenwidth_field  && il2::f_field_static_get) il2::f_field_static_get(g_main_screenwidth_field,  &g_dbg_gw);
     if (g_main_screenheight_field && il2::f_field_static_get) il2::f_field_static_get(g_main_screenheight_field, &g_dbg_gh);
-    float ds = 1.0f;
-    if (g_dbg_gw > 100 && g_dbg_gh > 100) {
-        float dx = sw / (float)g_dbg_gw, dy = sh / (float)g_dbg_gh;
-        if (dx > 0.2f && dx < 8.0f && dy > 0.2f && dy < 8.0f) ds = (dx + dy) * 0.5f;
-    }
 
-    float pwx = 0.0f, pwy = 0.0f; bool havePl = GetPlayerPos(&pwx, &pwy);
-    if (havePl) { pwx += 10.0f; pwy += 21.0f; }   // player.Center (20x42)
-    g_dbg_pl.x = pwx; g_dbg_pl.y = pwy;
+    // ---------- 1. screenPosition ----------
+    V2 sp = {0.0f, 0.0f}; bool haveSp = false; float kSp = 0.0f;
+    if (havePl) haveSp = TryScreenPosition(pwx, pwy, sw, sh, &sp, &kSp);
+    g_dbg_sp = sp; g_k_pl = kSp;
 
-    // ---------- 2. zoom field -> px/world ----------
-    g_dbg_zoomf = 0.0f; g_k_zoom = 0.0f;
-    if (g_main_gvm_field && g_gvm_zoom_field && il2::f_field_static_get) {
-        void* gvm = nullptr;
-        il2::f_field_static_get(g_main_gvm_field, &gvm);
-        if (gvm) {
-            V2 zf = {0.0f, 0.0f};
-            if (ReadF2(gvm, g_gvm_zoom_field, &zf) && zf.x == zf.x) {
-                g_dbg_zoomf = zf.x;
-                g_k_zoom = PlausibleK(zf.x * ds);
-            }
-        }
-    }
-
-    // ---------- 3. ma tran: chi nhan khi that su la world->screen ----------
+    // ---------- 2. ma tran game ----------
     float m11 = 0, m22 = 0, m41 = 0, m42 = 0;
-    bool matOk = (g_w2s_mode != 1) && ReadGvmMatrix(&m11, &m22, &m41, &m42);
-    g_dbg_m[0] = g_mat16[0]; g_dbg_m[1] = g_mat16[5]; g_dbg_m[2] = g_mat16[12]; g_dbg_m[3] = g_mat16[13];
-    if (matOk) {
-        float ax = fabsf(g_mat16[0]), ay = fabsf(g_mat16[5]);
-        bool okScale = ax > 0.2f && ax < 12.0f && ay > 0.2f && ay < 12.0f
-                    && fabsf(ax - ay) < 0.08f * (ax + ay);
-        bool okSkew  = fabsf(g_mat16[1]) < 0.02f && fabsf(g_mat16[4]) < 0.02f;
-        bool okTrans = fabsf(g_mat16[12]) > 20.0f || fabsf(g_mat16[13]) > 20.0f;
-        bool okSp = true;
-        if (haveSp) {
-            float pc = -sp.x * g_mat16[0], pf = -sp.y * g_mat16[5];
-            float tc = fmaxf(12.0f, fabsf(pc) * 0.03f);
-            float tf = fmaxf(12.0f, fabsf(pf) * 0.03f);
-            if (fabsf(pc - g_mat16[12]) > tc || fabsf(pf - g_mat16[13]) > tf) okSp = false;
-        }
-        matOk = okScale && okSkew && okTrans && okSp;
-        static int s_rej = 0;
-        if (!matOk && s_rej++ < 5)
-            LOGE("W2S: bo ma tran (scale=%d skew=%d trans=%d sp=%d) m=[%.2f %.2f %.0f %.0f]",
-                 (int)okScale, (int)okSkew, (int)okTrans, (int)okSp,
-                 g_mat16[0], g_mat16[5], g_mat16[12], g_mat16[13]);
-    }
+    bool matOk = ReadGvmMatrix(&m11, &m22, &m41, &m42);
+    g_dbg_m[0] = g_mat16[0]; g_dbg_m[1] = g_mat16[5];
+    g_dbg_m[2] = g_mat16[12]; g_dbg_m[3] = g_mat16[13];
+    bool matReal = matOk && fabsf(m11 - 1.0f) > 0.02f;
 
-    if (matOk) {
-        g_w2s_a = g_mat16[0] * ds; g_w2s_b = g_mat16[4] * ds; g_w2s_c = g_mat16[12] * ds;
-        g_w2s_d = g_mat16[1] * ds; g_w2s_e = g_mat16[5] * ds; g_w2s_f = g_mat16[13] * ds;
-        g_w2s_zoom = fabsf(g_mat16[0]) * ds;
-        g_k_used = g_w2s_zoom;
-        g_w2s_src = 1; g_w2s_ok = true;
-    }
-
-    // ---------- 4. px/world: uu tien tu tam camera/player, roi den zoom ----------
-    if (!g_w2s_ok) {
-        g_k_pl = 0.0f;
-        if (haveSp && havePl) {
-            float hw = pwx - sp.x, hh = pwy - sp.y;
-            if (hw > 8.0f && hh > 8.0f) {
-                float kx = sw / (2.0f * hw), ky = sh / (2.0f * hh);
-                if (PlausibleK(kx) > 0.0f && PlausibleK(ky) > 0.0f) g_k_pl = (kx + ky) * 0.5f;
-            }
-        }
-        float k = 0.0f; int src = 0;
-        if (g_k_manual > 0.05f) { k = g_k_manual; src = 5; }
-        else if (g_k_zoom > 0.0f && (g_k_pl <= 0.0f || fabsf(g_k_zoom / g_k_pl - 1.0f) < 0.25f)) { k = g_k_zoom; src = 2; }
-        else if (g_k_pl > 0.0f) { k = g_k_pl; src = 3; }
-        else if (g_k_zoom > 0.0f) { k = g_k_zoom; src = 2; }
-        else if (PlausibleK(g_k_used) > 0.0f) { k = g_k_used; src = 6; }
-
-        if (k > 0.0f) {
-            if (haveSp) {
-                g_w2s_a = k; g_w2s_b = 0.0f; g_w2s_c = -sp.x * k;
-                g_w2s_d = 0.0f; g_w2s_e = k; g_w2s_f = -sp.y * k;
-                g_w2s_src = src;
-            } else if (havePl) {
-                g_w2s_a = k; g_w2s_b = 0.0f; g_w2s_c = sw * 0.5f - pwx * k;
-                g_w2s_d = 0.0f; g_w2s_e = k; g_w2s_f = sh * 0.5f - pwy * k;
-                g_w2s_src = 4;
-            }
-            if (g_w2s_src) { g_w2s_zoom = k; g_k_used = k; g_w2s_ok = true; }
+    // ---------- 3. zoom field (float static) ----------
+    g_dbg_zoomf = 0.0f; g_k_zoom = 0.0f; g_dbg_nflt = g_flt_n;
+    if (g_flt_n > 0 && g_gvm_zoom_field) {
+        const char* zn = il2::f_field_get_name(g_gvm_zoom_field);
+        for (int i = 0; i < g_flt_n; i++) {
+            if (strcmp(il2::f_field_get_name(g_flt_cands[i].f), zn) != 0) continue;
+            float fv = 0.0f;
+            il2::f_field_static_get(g_flt_cands[i].f, &fv);
+            if (fv == fv && fv > 0.2f && fv < 12.0f) { g_dbg_zoomf = fv; g_k_zoom = fv; }
+            break;
         }
     }
 
-    if (g_w2s_ok && !g_w2s_logged) {
+    // ---------- 3b. K tu GVM.Zoom (instance Vector2) ----------
+    g_k_gvmzoom = 0.0f;
+    float ds = 1.0f;
+    if (g_dbg_gw > 100) { float d0 = sw / (float)g_dbg_gw; if (d0 > 0.2f && d0 < 8.0f) ds = d0; }
+    if (g_gvm_obj && g_gvm_zoom_v2_n > 0) {
+        for (int i = 0; i < g_gvm_zoom_v2_n; i++) {
+            V2 zf = {0.0f, 0.0f};
+            if (!ReadF2(g_gvm_obj, g_gvm_zoom_v2[i], &zf)) continue;
+            if (!(zf.x == zf.x) || zf.x < 0.2f || zf.x > 12.0f) continue;
+            g_k_gvmzoom = zf.x * ds;
+            break;
+        }
+    }
+
+    // ---------- 4. chon nguon ----------
+    float k = 0.0f; int src = 0;
+    if (g_k_manual > 0.05f)                     { k = g_k_manual;     src = 5; }
+    else if (haveSp && kSp > 0)                 { k = kSp;            src = 3; }
+    else if (PlausibleK(g_k_gvmzoom) > 0.0f)    { k = g_k_gvmzoom;    src = 2; }
+    else if (matReal)                           { k = fabsf(m11);     src = 1; }
+    else if (PlausibleK(g_k_used) > 0.0f)       { k = g_k_used;       src = 6; }
+    else                                        { k = 1.0f;           src = 0; }
+
+    if (haveSp && !g_anchor_player) {
+        g_w2s_a = k; g_w2s_b = 0.0f; g_w2s_c = -sp.x * k + g_off_x;
+        g_w2s_d = 0.0f; g_w2s_e = k; g_w2s_f = -sp.y * k + g_off_y;
+    } else if (havePl) {
+        g_w2s_a = k; g_w2s_b = 0.0f; g_w2s_c = sw * 0.5f - pwx * k + g_off_x;
+        g_w2s_d = 0.0f; g_w2s_e = k; g_w2s_f = sh * 0.5f - pwy * k + g_off_y;
+    } else {
+        return;
+    }
+    g_w2s_zoom = k; g_k_used = k; g_w2s_src = src; g_w2s_ok = true;
+
+    if (!g_w2s_logged) {
         g_w2s_logged = true;
-        LOGI("W2S v4: src=%d k=%.3f sp=%.1f,%.1f pl=%.1f,%.1f gw=%d ds=%.3f zoomF=%.3f m=[%.2f %.2f %.0f %.0f]",
-             g_w2s_src, g_k_used, sp.x, sp.y, pwx, pwy, g_dbg_gw, ds, g_dbg_zoomf,
-             g_mat16[0], g_mat16[5], g_mat16[12], g_mat16[13]);
+        LOGI("W2S v3.5: src=%d K=%.3f sp=%.1f,%.1f pl=%.1f,%.1f gw=%d gh=%d ds=%.3f kSp=%.3f kGvmZoom=%.3f | spPick=%s err=%.3f (n=%d) | matPick=%s m=%.2f,%.2f,%.0f,%.0f (n=%d) | fltN=%d",
+             src, k, sp.x, sp.y, pwx, pwy, (int)g_dbg_gw, (int)g_dbg_gh, ds, kSp, g_k_gvmzoom,
+             g_dbg_pick_sp[0] ? g_dbg_pick_sp : "-", g_dbg_sp_err, g_dbg_nsp,
+             g_dbg_pick_mat[0] ? g_dbg_pick_mat : "-",
+             g_mat16[0], g_mat16[5], g_mat16[12], g_mat16[13], g_dbg_nmat, g_dbg_nflt);
+        // dump toan bo float static de biet zoom that nam o dau
+        for (int i = 0; i < g_flt_n && i < 60; i++) {
+            float fv = 0.0f;
+            il2::f_field_static_get(g_flt_cands[i].f, &fv);
+            LOGI("MAINFLOAT: %s = %.4f", il2::f_field_get_name(g_flt_cands[i].f), fv);
+        }
+        for (int i = 0; i < g_v2_n && i < 60; i++) {
+            V2 vv = {0.0f, 0.0f};
+            il2::f_field_static_get(g_v2_cands[i].f, &vv);
+            LOGI("MAINV2: %s = %.2f,%.2f", il2::f_field_get_name(g_v2_cands[i].f), vv.x, vv.y);
+        }
     }
 }
 
@@ -1031,7 +1087,6 @@ static inline void WorldToScreen(float wx, float wy, float* sx, float* sy) {
     *sx = g_w2s_a * wx + g_w2s_b * wy + g_w2s_c;
     *sy = g_w2s_d * wx + g_w2s_e * wy + g_w2s_f;
 }
-
 static bool NameMatchesToggled(const char* nm) {
     if (!nm || !nm[0]) return false;
     for (int i = 0; i < npc_count; i++) {
@@ -1285,27 +1340,29 @@ static void RunESP() {
     }
 
     if (g_dbg_hud) {
-        char b[700];
+        char b[900];
         snprintf(b, sizeof(b),
-            "ESP v3.4  rt=%d flags=%d stage=%d\n"
-            "src=%d ok=%d K=%.3f\n"
+            "ESP v3.5  rt=%d flags=%d stage=%d\n"
+            "src=%d ok=%d  K=%.3f  off=%.0f,%.0f\n"
             "sp=%.0f,%.0f  pl=%.0f,%.0f\n"
-            "gw=%d gh=%d zoomF=%.3f\n"
-            "M= %.2f %.2f %.0f %.0f\n"
-            "kZoom=%.2f kPl=%.2f kUse=%.2f\n"
+            "spPick=%s  err=%.3f  nV2=%d\n"
+            "matPick=%s  nMat=%d\n"
+            "M=%.3f %.3f %.1f %.1f\n"
+            "gw=%d gh=%d zoomF=%.3f nFlt=%d\n"
             "npc len=%d alive=%d pass=%d tgt=%d\n"
             "fault=%d en=%d boss=%d fr=%d",
             (int)g_rt_ok, (int)g_dbg_rt_flags, (int)g_scan_stage,
-            g_w2s_src, (int)g_w2s_ok, g_k_used,
+            g_w2s_src, (int)g_w2s_ok, g_k_used, g_off_x, g_off_y,
             g_dbg_sp.x, g_dbg_sp.y, g_dbg_pl.x, g_dbg_pl.y,
-            (int)g_dbg_gw, (int)g_dbg_gh, g_dbg_zoomf,
+            g_dbg_pick_sp[0] ? g_dbg_pick_sp : "-", g_dbg_sp_err, g_dbg_nsp,
+            g_dbg_pick_mat[0] ? g_dbg_pick_mat : "-", g_dbg_nmat,
             g_dbg_m[0], g_dbg_m[1], g_dbg_m[2], g_dbg_m[3],
-            g_k_zoom, g_k_pl, g_k_used,
+            (int)g_dbg_gw, (int)g_dbg_gh, g_dbg_zoomf, g_dbg_nflt,
             (int)g_npc_len, (int)g_npc_alive, (int)g_dbg_pass_filters, (int)g_dbg_targets,
             (int)g_esp_fault_count, (int)esp_enemies, (int)esp_boss,
             (int)(g_f_friendly != nullptr));
-        dl->AddRectFilled(ImVec2(8, 8), ImVec2(610, 258), IM_COL32(0, 0, 0, 135), 4.0f);
-        dl->AddText(font, 20.0f, ImVec2(16, 14), IM_COL32(120, 255, 160, 255), b);
+        dl->AddRectFilled(ImVec2(8, 8), ImVec2(660, 340), IM_COL32(0, 0, 0, 150), 4.0f);
+        dl->AddText(font, 19.0f, ImVec2(16, 14), IM_COL32(120, 255, 160, 255), b);
     }
 
     if (g_w2s_dbg && g_w2s_ok) {
@@ -1602,17 +1659,18 @@ static void DrawMenu() {
         DrawSparks(ImGui::GetWindowPos(), ImGui::GetWindowSize(), 48); ImGui::Indent(12); ImGui::Dummy(ImVec2(0, 4));
         if (current_tab == 0) {
             CustomCheckbox("ESP Enabled", &esp_enabled); ImGui::Dummy(ImVec2(0, 4));
-            {
-                const char* cam_modes[] = { "Matrix (game)", "ScreenPos" };
-                CustomComboBox("##CamMode", &g_w2s_mode, cam_modes, 2, 190.0f);
-                ImGui::SameLine(); ImGui::AlignTextToFramePadding(); ImGui::Text("Cam Mode");
-            }
             CustomCheckbox("Calibrate (W2S debug)", &g_w2s_dbg);
             CustomCheckbox("Debug HUD", &g_dbg_hud);
+            CustomCheckbox("Anchor = Player (bo screenPos)", &g_anchor_player);
             ImGui::PushItemWidth(210.0f);
-            ImGui::SliderFloat("##kscale", &g_k_manual, 0.0f, 40.0f, "K = %.2f px/u");
-            ImGui::PopItemWidth();
+            ImGui::SliderFloat("##kscale", &g_k_manual, 0.0f, 6.0f, "K manual = %.3f");
             if (ImGui::IsItemDeactivatedAfterEdit()) g_w2s_logged = false;
+            ImGui::SliderFloat("##offx", &g_off_x, -1000.0f, 1000.0f, "Offset X = %.0f");
+            ImGui::SliderFloat("##offy", &g_off_y, -1000.0f, 1000.0f, "Offset Y = %.0f");
+            ImGui::PopItemWidth();
+            if (ImGui::Button("Auto  (K=0, off=0)")) { g_k_manual = 0.0f; g_off_x = 0.0f; g_off_y = 0.0f; g_w2s_logged = false; }
+            ImGui::SameLine();
+            if (ImGui::Button("Rescan fields")) { g_w2s_rescan = true; g_cand_dump_left = 400; g_w2s_logged = false; }
             ImGui::Dummy(ImVec2(0, 4)); ImGui::Separator();
             ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "ESP Settings");
             CustomCheckbox("Line", &esp_settings[0]); ImGui::SameLine(180); CustomCheckbox("Box", &esp_settings[1]);
