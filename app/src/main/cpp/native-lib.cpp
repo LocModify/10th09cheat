@@ -86,7 +86,7 @@ static const ImU32 COL_ACCENT     = IM_COL32(74, 118, 224, 255);
 static const ImU32 COL_TAB_IDLE   = IM_COL32(20, 24, 38, 255);
 static const ImU32 COL_TAB_HOVER  = IM_COL32(34, 42, 64, 255);
 static const ImU32 COL_TEXT_WHITE = IM_COL32(255, 255, 255, 255);
-static const char* MENU_TITLE     = "Terraria Mod Menu v3.3";
+static const char* MENU_TITLE     = "Terraria Mod Menu v3.4";
 static const float TAB_FONT_SIZE  = 22.0f;
 
 static ImU32 LerpCol(ImU32 a, ImU32 b, float f) {
@@ -375,6 +375,7 @@ static void* g_f_type = nullptr;
 static void* g_f_netid = nullptr;
 static void* g_f_boss = nullptr;
 static void* g_f_townnpc = nullptr;
+static void* g_f_friendly = nullptr;
 static void* g_f_pos = nullptr;
 static void* g_f_width = nullptr;
 static void* g_f_height = nullptr;
@@ -393,6 +394,10 @@ static void* g_gvm_matrix_field = nullptr;
 static volatile int  g_scan_stage = 0;
 static volatile int  g_npc_len = -1;
 static volatile int  g_npc_alive = -1;
+static volatile int  g_dbg_pass_filters = 0;   // NPC lot qua filter
+static volatile int  g_dbg_last_skip = 0;      // ly do skip cuoi cung
+static volatile int  g_dbg_targets = 0;        // so target ve ra
+static volatile int  g_dbg_rt_flags = 0;       // bitmask field nao thieu
 
 static bool g_rt_ok = false;
 static bool g_thread_attached = false;
@@ -653,9 +658,21 @@ static float g_w2s_a = 1.0f, g_w2s_b = 0.0f, g_w2s_c = 0.0f;
 static float g_w2s_d = 0.0f, g_w2s_e = 1.0f, g_w2s_f = 0.0f;
 static float g_w2s_zoom = 1.0f;
 static bool  g_w2s_ok = false;
-static int   g_w2s_mode = 0;      // 0 = ma tran game, 1 = screenPosition + screenWidth
+static int   g_w2s_mode = 0;      // 0 = auto (ma tran -> screenpos), 1 = ep screenPosition
+static int   g_w2s_src = 0;       // nguon dang dung: 0 none 1 matrix 2 sp+zoom 3 sp+player 4 player 6 last
 static bool  g_w2s_dbg = true;    // ve vong tron xanh de can chinh
+static bool  g_dbg_hud = true;    // bang so lieu goc tren man hinh
 static bool  g_w2s_logged = false;
+
+static float g_k_manual = 0.0f;   // > 0: nguoi dung tu chinh px/world
+static float g_k_zoom   = 0.0f;   // px/world suy ra tu zoom field
+static float g_k_pl     = 0.0f;   // px/world suy ra tu player-center
+static float g_k_used   = 0.0f;
+static V2    g_dbg_sp   = {0, 0};
+static V2    g_dbg_pl   = {0, 0};
+static int32_t g_dbg_gw = 0, g_dbg_gh = 0;
+static float g_dbg_zoomf = 0.0f;
+static float g_dbg_m[4] = {0, 0, 0, 0};   // m0, m5, m12, m13
 
 static bool ReadGvmMatrix(float* m11, float* m22, float* m41, float* m42) {
     if (!g_main_gvm_field || !il2::f_field_static_get || !il2::f_field_get_value) return false;
@@ -824,6 +841,7 @@ if (!g_main_screenheight_field) g_main_screenheight_field = Field(g_main_class, 
         if (!g_f_netid)     g_f_netid     = Field(g_npc_class, "netID");
         if (!g_f_boss)      g_f_boss      = Field(g_npc_class, "boss");
         if (!g_f_townnpc)   g_f_townnpc   = Field(g_npc_class, "townNPC");
+        if (!g_f_friendly)  g_f_friendly  = Field(g_npc_class, "friendly");
         if (!g_f_pos)       g_f_pos       = Field(g_npc_class, "position");
         if (!g_f_pos)       g_f_pos       = il2::find_field_fuzzy(g_npc_class, "position");
         if (!g_f_width)     g_f_width     = Field(g_npc_class, "width");
@@ -839,9 +857,15 @@ if (!g_main_screenheight_field) g_main_screenheight_field = Field(g_main_class, 
         if (!g_set_projnpc)  g_set_projnpc  = Field(g_sets_class, "ProjectileNPC");
     }
 
-    bool haveScreen = (g_main_screenpos_field != nullptr) || (g_m_get_screenpos != nullptr);
-    g_rt_ok = g_main_npc_field && g_npc_class
-        && g_f_active && g_f_life && g_f_pos && haveScreen;
+    g_dbg_rt_flags = 0;
+    if (!g_main_npc_field)      g_dbg_rt_flags |= 1;
+    if (!g_npc_class)           g_dbg_rt_flags |= 2;
+    if (!g_f_active)            g_dbg_rt_flags |= 4;
+    if (!g_f_life)              g_dbg_rt_flags |= 8;
+    if (!g_f_pos)               g_dbg_rt_flags |= 16;
+    if (!g_main_screenpos_field)g_dbg_rt_flags |= 32;
+    // khong bat buoc screenPosition nua: thieu thi W2S tu neo vao player
+    g_rt_ok = g_main_npc_field && g_npc_class && g_f_active && g_f_life && g_f_pos;
     if (g_rt_ok) {
         LOGI("ESP: Runtime ready! | langClass=%d npcNameField=%d locText=%d locVal=%d gameMenu=%d gvm=%d mat=%d zoom=%d",
              g_lang_class != nullptr, g_lang_npcname_field != nullptr,
@@ -887,54 +911,118 @@ static bool GetPlayerPos(float* px, float* py) {
     return true;
 }
 
-// ================= W2S v3: chieu thang bang ma tran game =================
+// ================= W2S v4: screenPosition x he so px/world =================
+static float PlausibleK(float k) { return (k > 0.15f && k < 64.0f) ? k : 0.0f; }
+
 static void UpdateW2S(float sw, float sh) {
-    g_w2s_ok = false;
+    g_w2s_ok = false; g_w2s_src = 0;
     if (sw <= 1.0f || sh <= 1.0f) return;
 
-    float m11 = 0, m22 = 0, m41 = 0, m42 = 0;
-    bool matOk = ReadGvmMatrix(&m11, &m22, &m41, &m42);
-    float zm = 1.0f;
-    if (matOk) {
-        float ax = fabsf(m11), ay = fabsf(m22);
-        if (ax > 0.02f && ax < 20.0f && ay > 0.02f && ay < 20.0f
-            && fabsf(g_mat16[1]) < 0.5f && fabsf(g_mat16[4]) < 0.5f
-            && fabsf(g_mat16[12]) < 1.0e6f && fabsf(g_mat16[13]) < 1.0e6f) {
-            zm = ax;
-        } else {
-            matOk = false;
+    // ---------- 1. du lieu goc tu game ----------
+    V2 sp = {0.0f, 0.0f}; bool haveSp = false;
+    if (g_main_screenpos_field && il2::f_field_static_get) {
+        V2 v = {0.0f, 0.0f};
+        il2::f_field_static_get(g_main_screenpos_field, &v);
+        if (v.x == v.x && v.y == v.y && fabsf(v.x) < 5.0e6f && fabsf(v.y) < 5.0e6f) { sp = v; haveSp = true; }
+    }
+    g_dbg_sp = sp;
+
+    g_dbg_gw = 0; g_dbg_gh = 0;
+    if (g_main_screenwidth_field  && il2::f_field_static_get) il2::f_field_static_get(g_main_screenwidth_field,  &g_dbg_gw);
+    if (g_main_screenheight_field && il2::f_field_static_get) il2::f_field_static_get(g_main_screenheight_field, &g_dbg_gh);
+    float ds = 1.0f;
+    if (g_dbg_gw > 100 && g_dbg_gh > 100) {
+        float dx = sw / (float)g_dbg_gw, dy = sh / (float)g_dbg_gh;
+        if (dx > 0.2f && dx < 8.0f && dy > 0.2f && dy < 8.0f) ds = (dx + dy) * 0.5f;
+    }
+
+    float pwx = 0.0f, pwy = 0.0f; bool havePl = GetPlayerPos(&pwx, &pwy);
+    if (havePl) { pwx += 10.0f; pwy += 21.0f; }   // player.Center (20x42)
+    g_dbg_pl.x = pwx; g_dbg_pl.y = pwy;
+
+    // ---------- 2. zoom field -> px/world ----------
+    g_dbg_zoomf = 0.0f; g_k_zoom = 0.0f;
+    if (g_main_gvm_field && g_gvm_zoom_field && il2::f_field_static_get) {
+        void* gvm = nullptr;
+        il2::f_field_static_get(g_main_gvm_field, &gvm);
+        if (gvm) {
+            V2 zf = {0.0f, 0.0f};
+            if (ReadF2(gvm, g_gvm_zoom_field, &zf) && zf.x == zf.x) {
+                g_dbg_zoomf = zf.x;
+                g_k_zoom = PlausibleK(zf.x * ds);
+            }
         }
     }
 
-    int mode = g_w2s_mode;
-    if (mode == 0 && !matOk) mode = 1;
-    if (mode == 1 && !g_main_screenpos_field) mode = 0;
-
-    if (mode == 0 && matOk) {
-        g_w2s_a = g_mat16[0]; g_w2s_b = g_mat16[4]; g_w2s_c = g_mat16[12];
-        g_w2s_d = g_mat16[1]; g_w2s_e = g_mat16[5]; g_w2s_f = g_mat16[13];
-        g_w2s_zoom = zm;
-        g_w2s_ok = true;
-    } else if (g_main_screenpos_field && il2::f_field_static_get) {
-        V2 sp = {0.0f, 0.0f};
-        il2::f_field_static_get(g_main_screenpos_field, &sp);
-        int32_t gw = 0, gh = 0;
-        if (g_main_screenwidth_field)  il2::f_field_static_get(g_main_screenwidth_field, &gw);
-        if (g_main_screenheight_field) il2::f_field_static_get(g_main_screenheight_field, &gh);
-        float kx = 1.0f, ky = 1.0f;
-        if (gw > 100 && gh > 100) { kx = sw / (float)gw; ky = sh / (float)gh; }
-        if (!(kx > 0.02f && kx < 20.0f && ky > 0.02f && ky < 20.0f)) { kx = 1.0f; ky = 1.0f; }
-        g_w2s_a = kx; g_w2s_b = 0.0f; g_w2s_c = -sp.x * kx;
-        g_w2s_d = 0.0f; g_w2s_e = ky; g_w2s_f = -sp.y * ky;
-        g_w2s_zoom = kx;
-        g_w2s_ok = true;
+    // ---------- 3. ma tran: chi nhan khi that su la world->screen ----------
+    float m11 = 0, m22 = 0, m41 = 0, m42 = 0;
+    bool matOk = (g_w2s_mode != 1) && ReadGvmMatrix(&m11, &m22, &m41, &m42);
+    g_dbg_m[0] = g_mat16[0]; g_dbg_m[1] = g_mat16[5]; g_dbg_m[2] = g_mat16[12]; g_dbg_m[3] = g_mat16[13];
+    if (matOk) {
+        float ax = fabsf(g_mat16[0]), ay = fabsf(g_mat16[5]);
+        bool okScale = ax > 0.2f && ax < 12.0f && ay > 0.2f && ay < 12.0f
+                    && fabsf(ax - ay) < 0.08f * (ax + ay);
+        bool okSkew  = fabsf(g_mat16[1]) < 0.02f && fabsf(g_mat16[4]) < 0.02f;
+        bool okTrans = fabsf(g_mat16[12]) > 20.0f || fabsf(g_mat16[13]) > 20.0f;
+        bool okSp = true;
+        if (haveSp) {
+            float pc = -sp.x * g_mat16[0], pf = -sp.y * g_mat16[5];
+            float tc = fmaxf(12.0f, fabsf(pc) * 0.03f);
+            float tf = fmaxf(12.0f, fabsf(pf) * 0.03f);
+            if (fabsf(pc - g_mat16[12]) > tc || fabsf(pf - g_mat16[13]) > tf) okSp = false;
+        }
+        matOk = okScale && okSkew && okTrans && okSp;
+        static int s_rej = 0;
+        if (!matOk && s_rej++ < 5)
+            LOGE("W2S: bo ma tran (scale=%d skew=%d trans=%d sp=%d) m=[%.2f %.2f %.0f %.0f]",
+                 (int)okScale, (int)okSkew, (int)okTrans, (int)okSp,
+                 g_mat16[0], g_mat16[5], g_mat16[12], g_mat16[13]);
     }
-    if (!g_w2s_ok) return;
 
-    if (!g_w2s_logged) {
+    if (matOk) {
+        g_w2s_a = g_mat16[0] * ds; g_w2s_b = g_mat16[4] * ds; g_w2s_c = g_mat16[12] * ds;
+        g_w2s_d = g_mat16[1] * ds; g_w2s_e = g_mat16[5] * ds; g_w2s_f = g_mat16[13] * ds;
+        g_w2s_zoom = fabsf(g_mat16[0]) * ds;
+        g_k_used = g_w2s_zoom;
+        g_w2s_src = 1; g_w2s_ok = true;
+    }
+
+    // ---------- 4. px/world: uu tien tu tam camera/player, roi den zoom ----------
+    if (!g_w2s_ok) {
+        g_k_pl = 0.0f;
+        if (haveSp && havePl) {
+            float hw = pwx - sp.x, hh = pwy - sp.y;
+            if (hw > 8.0f && hh > 8.0f) {
+                float kx = sw / (2.0f * hw), ky = sh / (2.0f * hh);
+                if (PlausibleK(kx) > 0.0f && PlausibleK(ky) > 0.0f) g_k_pl = (kx + ky) * 0.5f;
+            }
+        }
+        float k = 0.0f; int src = 0;
+        if (g_k_manual > 0.05f) { k = g_k_manual; src = 5; }
+        else if (g_k_zoom > 0.0f && (g_k_pl <= 0.0f || fabsf(g_k_zoom / g_k_pl - 1.0f) < 0.25f)) { k = g_k_zoom; src = 2; }
+        else if (g_k_pl > 0.0f) { k = g_k_pl; src = 3; }
+        else if (g_k_zoom > 0.0f) { k = g_k_zoom; src = 2; }
+        else if (PlausibleK(g_k_used) > 0.0f) { k = g_k_used; src = 6; }
+
+        if (k > 0.0f) {
+            if (haveSp) {
+                g_w2s_a = k; g_w2s_b = 0.0f; g_w2s_c = -sp.x * k;
+                g_w2s_d = 0.0f; g_w2s_e = k; g_w2s_f = -sp.y * k;
+                g_w2s_src = src;
+            } else if (havePl) {
+                g_w2s_a = k; g_w2s_b = 0.0f; g_w2s_c = sw * 0.5f - pwx * k;
+                g_w2s_d = 0.0f; g_w2s_e = k; g_w2s_f = sh * 0.5f - pwy * k;
+                g_w2s_src = 4;
+            }
+            if (g_w2s_src) { g_w2s_zoom = k; g_k_used = k; g_w2s_ok = true; }
+        }
+    }
+
+    if (g_w2s_ok && !g_w2s_logged) {
         g_w2s_logged = true;
-        LOGI("W2S: mode=%d zoom=%.3f a=%.4f b=%.4f c=%.1f e=%.4f f=%.1f mat11=%.4f mat41=%.1f",
-             mode, g_w2s_zoom, g_w2s_a, g_w2s_b, g_w2s_c, g_w2s_e, g_w2s_f, m11, m41);
+        LOGI("W2S v4: src=%d k=%.3f sp=%.1f,%.1f pl=%.1f,%.1f gw=%d ds=%.3f zoomF=%.3f m=[%.2f %.2f %.0f %.0f]",
+             g_w2s_src, g_k_used, sp.x, sp.y, pwx, pwy, g_dbg_gw, ds, g_dbg_zoomf,
+             g_mat16[0], g_mat16[5], g_mat16[12], g_mat16[13]);
     }
 }
 
@@ -1001,6 +1089,7 @@ static void ScanESPInner(float sw, float sh) {
     if (!ReadArrayHeader(arr, g_npc_arr_class, &npcData, &npcLen)) return;
     g_npc_alive = 0;
     g_npc_len = npcLen;
+    g_dbg_pass_filters = 0;
     g_scan_stage = 2;
 
     static bool s_dbg_v32 = false;
@@ -1055,6 +1144,8 @@ if (!s_dbg_v32) {
 
         uint8_t town = 0;
         ReadU8(npc, g_f_townnpc, &town);
+        uint8_t friendly = 0;
+        if (g_f_friendly) ReadU8(npc, g_f_friendly, &friendly);
 
         int32_t type = 0, netID = 0;
         ReadI32(npc, g_f_type, &type);
@@ -1073,7 +1164,7 @@ if (!s_dbg_v32) {
         char nm[64]; nm[0] = 0;
         bool got_name = ReadNpcName(npc, netID, nm, sizeof(nm));
 
-        if (town) {
+        if (town || friendly) {
             if (!npcFilterOn || !got_name || !NameMatchesToggled(nm)) continue;
         } else {
             if (isCritter || isProjNpc) continue;
@@ -1109,7 +1200,7 @@ if (!s_dbg_v32) {
 
         bool offscreen = (cx + bw * 0.5f < 0.0f || cx - bw * 0.5f > sw ||
                           cy + bh * 0.5f < 0.0f || cy - bh * 0.5f > sh);
-        if (offscreen && !isBoss && !town) {
+        if (offscreen && !isBoss && !(town || friendly)) {
             if (dist_tiles > 150.0f) continue;
         }
 
@@ -1129,6 +1220,7 @@ if (!s_dbg_v32) {
         if (got_name) snprintf(t.name, sizeof(t.name), "%s", nm);
         else snprintf(t.name, sizeof(t.name), "#%d", netID);
         g_esp_targets.push_back(t);
+        g_dbg_pass_filters++;
         if (g_esp_targets.size() >= 200) break;
     }
 }
@@ -1192,9 +1284,33 @@ static void RunESP() {
         dl->AddText(font, ts, t_pos, IM_COL32(255, 60, 60, 255), count_str);
     }
 
-    if (g_w2s_dbg) {
+    if (g_dbg_hud) {
+        char b[700];
+        snprintf(b, sizeof(b),
+            "ESP v3.4  rt=%d flags=%d stage=%d\n"
+            "src=%d ok=%d K=%.3f\n"
+            "sp=%.0f,%.0f  pl=%.0f,%.0f\n"
+            "gw=%d gh=%d zoomF=%.3f\n"
+            "M= %.2f %.2f %.0f %.0f\n"
+            "kZoom=%.2f kPl=%.2f kUse=%.2f\n"
+            "npc len=%d alive=%d pass=%d tgt=%d\n"
+            "fault=%d en=%d boss=%d fr=%d",
+            (int)g_rt_ok, (int)g_dbg_rt_flags, (int)g_scan_stage,
+            g_w2s_src, (int)g_w2s_ok, g_k_used,
+            g_dbg_sp.x, g_dbg_sp.y, g_dbg_pl.x, g_dbg_pl.y,
+            (int)g_dbg_gw, (int)g_dbg_gh, g_dbg_zoomf,
+            g_dbg_m[0], g_dbg_m[1], g_dbg_m[2], g_dbg_m[3],
+            g_k_zoom, g_k_pl, g_k_used,
+            (int)g_npc_len, (int)g_npc_alive, (int)g_dbg_pass_filters, (int)g_dbg_targets,
+            (int)g_esp_fault_count, (int)esp_enemies, (int)esp_boss,
+            (int)(g_f_friendly != nullptr));
+        dl->AddRectFilled(ImVec2(8, 8), ImVec2(610, 258), IM_COL32(0, 0, 0, 135), 4.0f);
+        dl->AddText(font, 20.0f, ImVec2(16, 14), IM_COL32(120, 255, 160, 255), b);
+    }
+
+    if (g_w2s_dbg && g_w2s_ok) {
         float pcx = 0, pcy = 0;
-        if (GetPlayerPos(&pcx, &pcy) && g_w2s_ok) {
+        if (GetPlayerPos(&pcx, &pcy)) {
             float px0 = 0, py0 = 0;
             WorldToScreen(pcx + 10.0f, pcy + 21.0f, &px0, &py0);
             dl->AddCircle(ImVec2(px0, py0), 22.0f, IM_COL32(0, 255, 80, 230), 40, 2.5f);
@@ -1203,15 +1319,14 @@ static void RunESP() {
             WorldToScreen(0.0f, 0.0f, &tx0, &ty0);
             WorldToScreen(16.0f, 16.0f, &tx1, &ty1);
             float tile = fabsf(tx1 - tx0);
-            if (tile > 4.0f && tile < 400.0f)
-                dl->AddRect(ImVec2(200.0f, 300.0f), ImVec2(200.0f + tile, 300.0f + tile), IM_COL32(0, 255, 80, 230), 0, 0, 2.0f);
+            if (tile > 4.0f && tile < 600.0f)
+                dl->AddRect(ImVec2(630.0f, 330.0f), ImVec2(630.0f + tile, 330.0f + tile), IM_COL32(0, 255, 80, 230), 0, 0, 2.0f);
             char dbg[192];
-            snprintf(dbg, sizeof(dbg), "W2S m%d ok%d zoom %.2f  a %.3f c %.0f  tile %.1f",
-                     g_w2s_mode, (int)g_w2s_ok, g_w2s_zoom, g_w2s_a, g_w2s_c, tile);
-            dl->AddText(font, 22.0f, ImVec2(200.0f, 272.0f), IM_COL32(0, 0, 0, 255), dbg);
-            dl->AddText(font, 22.0f, ImVec2(199.0f, 271.0f), IM_COL32(0, 255, 80, 255), dbg);
+            snprintf(dbg, sizeof(dbg), "tile16 = %.1f px   K = %.2f", tile, g_k_used);
+            dl->AddText(font, 22.0f, ImVec2(630.0f, 300.0f), IM_COL32(0, 255, 80, 255), dbg);
         }
     }
+    g_dbg_targets = (int)g_esp_targets.size();
     g_esp_targets.clear();
 }
 
@@ -1493,6 +1608,11 @@ static void DrawMenu() {
                 ImGui::SameLine(); ImGui::AlignTextToFramePadding(); ImGui::Text("Cam Mode");
             }
             CustomCheckbox("Calibrate (W2S debug)", &g_w2s_dbg);
+            CustomCheckbox("Debug HUD", &g_dbg_hud);
+            ImGui::PushItemWidth(210.0f);
+            ImGui::SliderFloat("##kscale", &g_k_manual, 0.0f, 40.0f, "K = %.2f px/u");
+            ImGui::PopItemWidth();
+            if (ImGui::IsItemDeactivatedAfterEdit()) g_w2s_logged = false;
             ImGui::Dummy(ImVec2(0, 4)); ImGui::Separator();
             ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "ESP Settings");
             CustomCheckbox("Line", &esp_settings[0]); ImGui::SameLine(180); CustomCheckbox("Box", &esp_settings[1]);
@@ -1603,7 +1723,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v3.3 w2s-fullmatrix (2026-12-16) ===");
+    LOGI("=== native-lib v3.4 w2s-screenpos-k (2026-12-16) ===");
     return JNI_VERSION_1_6;
 }
 
