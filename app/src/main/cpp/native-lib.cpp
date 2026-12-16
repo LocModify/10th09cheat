@@ -80,14 +80,13 @@ static const char* npc_names[] = {
 static const int npc_count = sizeof(npc_names) / sizeof(npc_names[0]);
 static bool npc_toggles[7] = {false};
 
-// ==================== THEME ====================
 static const ImU32 COL_HDR_TOP    = IM_COL32(28, 40, 78, 255);
 static const ImU32 COL_HDR_BOT    = IM_COL32(9, 13, 28, 255);
 static const ImU32 COL_ACCENT     = IM_COL32(74, 118, 224, 255);
 static const ImU32 COL_TAB_IDLE   = IM_COL32(20, 24, 38, 255);
 static const ImU32 COL_TAB_HOVER  = IM_COL32(34, 42, 64, 255);
 static const ImU32 COL_TEXT_WHITE = IM_COL32(255, 255, 255, 255);
-static const char* MENU_TITLE     = "Terraria Mod Menu v3.0";
+static const char* MENU_TITLE     = "Terraria Mod Menu v3.2";
 static const float TAB_FONT_SIZE  = 22.0f;
 
 static ImU32 LerpCol(ImU32 a, ImU32 b, float f) {
@@ -97,7 +96,6 @@ static ImU32 LerpCol(ImU32 a, ImU32 b, float f) {
                     ab + (int)((bb - ab) * f), aa + (int)((ba - aa) * f));
 }
 
-// ==================== ESP ENGINE ====================
 struct EspTarget {
     float cx, cy; float w, h; float hp, maxhp; float dist_tiles; char name[64]; bool is_boss; ImU32 color;
 };
@@ -125,25 +123,20 @@ static void EspDrawCornerBox(ImDrawList* dl, float x, float y, float w, float h,
     corner(ImVec2(x + w, y + h), ImVec2(x + w - lw, y + h), ImVec2(x + w, y + h - lh));
 }
 
-// HP bar sáng đậm rõ ràng
 static void EspDrawHPBar(ImDrawList* dl, float x, float y, float h, float hp, float maxhp) {
     float pct = (maxhp > 0.0f) ? hp / maxhp : 0.0f;
     if (pct < 0.0f) pct = 0.0f; if (pct > 1.0f) pct = 1.0f;
     float bw = h * 0.12f;
     if (bw < 4.0f) bw = 4.0f;
     if (bw > 12.0f) bw = 12.0f;
-    // Viền đen ngoài cùng
     dl->AddRectFilled(ImVec2(x - 1, y - 1), ImVec2(x + bw + 1, y + h + 1), IM_COL32(0, 0, 0, 250));
-    // Nền xám đen
     dl->AddRectFilled(ImVec2(x, y), ImVec2(x + bw, y + h), IM_COL32(25, 25, 30, 250));
-    // Màu fill rực
     ImU32 fill = (pct > 0.6f) ? IM_COL32(90, 255, 130, 255)
                : (pct > 0.3f) ? IM_COL32(255, 230, 80, 255)
                : IM_COL32(255, 80, 80, 255);
     float fh = h * pct;
     if (fh > 1.0f) {
         dl->AddRectFilled(ImVec2(x + 1, y + h - fh), ImVec2(x + bw - 1, y + h - 1), fill);
-        // Viền trắng sáng trên fill
         dl->AddRect(ImVec2(x + 1, y + h - fh), ImVec2(x + bw - 1, y + h - 1), IM_COL32(255, 255, 255, 230), 0.0f, 0, 1.0f);
     }
 }
@@ -168,7 +161,6 @@ static void DrawOffscreenArrow(ImDrawList* dl, float sw, float sh, float bx, flo
         ImVec2 p2(ap.x + cosf(angle + 2.5f) * size, ap.y + sinf(angle + 2.5f) * size);
         ImVec2 p3(ap.x + cosf(angle - 2.5f) * size, ap.y + sinf(angle - 2.5f) * size);
         dl->AddTriangleFilled(p1, p2, p3, color);
-        // Viền đen
         dl->AddTriangle(p1, p2, p3, IM_COL32(0, 0, 0, 200), 1.5f);
     }
 }
@@ -233,13 +225,27 @@ static bool init() {
     f_class_get_parent    = (void* (*)(void*))dlsym(h, "il2cpp_class_get_parent");
     if (!(f_domain_get && f_field_from_name && f_class_from_name && f_method_from_name
         && f_field_static_get && f_field_get_value)) {
-        if (!logged_fail) {
-            logged_fail = true;
-            LOGE("ESP: thieu symbol il2cpp");
-        }
+        if (!logged_fail) { logged_fail = true; LOGE("ESP: thieu symbol il2cpp"); }
         return false;
     }
     return true;
+}
+
+static bool ContainsCI(const char* haystack, const char* needle) {
+    if (!haystack || !needle) return false;
+    size_t nlen = strlen(needle);
+    if (nlen == 0) return true;
+    for (const char* p = haystack; *p; p++) {
+        size_t i = 0;
+        while (i < nlen && p[i]) {
+            char a = p[i]; if (a >= 'A' && a <= 'Z') a += 32;
+            char b = needle[i]; if (b >= 'A' && b <= 'Z') b += 32;
+            if (a != b) break;
+            i++;
+        }
+        if (i == nlen) return true;
+    }
+    return false;
 }
 
 static void* find_class_by_scan(void* img, const char* cls_name, const char* ns_hint, const char* must_field) {
@@ -323,7 +329,7 @@ static void* find_field_fuzzy(void* klass, const char* keyword) {
             const char* n = f_field_get_name(f);
             if (!n) continue;
             if (strcmp(n, keyword) == 0) { exact = f; break; }
-            if (!partial && strstr(n, keyword)) partial = f;
+            if (!partial && ContainsCI(n, keyword)) partial = f;
         }
         if (exact) return exact;
         if (partial) return partial;
@@ -336,12 +342,12 @@ static void* find_field_fuzzy(void* klass, const char* keyword) {
 
 struct V2 { float x, y; };
 
-// ===== Globals =====
 static void* g_main_class = nullptr;
 static void* g_npc_class = nullptr;
 static void* g_player_class = nullptr;
 static void* g_sets_class = nullptr;
 static void* g_lang_class = nullptr;
+static void* g_localizedtext_class = nullptr;
 static void* g_string_class = nullptr;
 static void* g_bool_class = nullptr;
 static void* g_npc_arr_class = nullptr;
@@ -355,6 +361,7 @@ static void* g_main_screenpos_field = nullptr;
 static void* g_main_gamemenu_field = nullptr;
 
 static void* g_lang_npcname_field = nullptr;
+static void* g_localizedtext_value_field = nullptr;
 
 static void* g_m_get_myplayer = nullptr;
 static void* g_m_get_screenpos = nullptr;
@@ -505,9 +512,16 @@ static bool ReadNpcNameFromLang(int32_t netID, char* out, int cap) {
 #endif
     int len = *(int*)((char*)arr + kLenOff);
     if (len <= 0 || netID >= len) return false;
-    void* strObj = ((void**)((char*)arr + kDataOff))[netID];
-    if (!strObj) return false;
-    return SafeCopyString(strObj, out, cap);
+    void* elem = ((void**)((char*)arr + kDataOff))[netID];
+    if (!elem) return false;
+    if (SafeCopyString(elem, out, cap)) return true;
+    if (g_localizedtext_value_field) {
+        void* s = nullptr;
+        if (ReadRef(elem, g_localizedtext_value_field, &s)) {
+            return SafeCopyString(s, out, cap);
+        }
+    }
+    return false;
 }
 
 static bool ReadNpcName(void* npc, int32_t netID, char* out, int cap) {
@@ -520,7 +534,6 @@ static bool ReadNpcName(void* npc, int32_t netID, char* out, int cap) {
             }
         }
     }
-    // Lang.npcName
     if (netID > 0 && ReadNpcNameFromLang(netID, out, cap)) {
         if (g_name_cache_count < 256) {
             NpcNameEntry& e = g_name_cache[g_name_cache_count++];
@@ -529,7 +542,6 @@ static bool ReadNpcName(void* npc, int32_t netID, char* out, int cap) {
         }
         return true;
     }
-    // Fallback field
     void* nameObj = nullptr;
     if (g_f_name && ReadRef(npc, g_f_name, &nameObj)) {
         if (SafeCopyString(nameObj, out, cap)) return true;
@@ -541,11 +553,29 @@ static bool ReadNpcName(void* npc, int32_t netID, char* out, int cap) {
 }
 
 static bool ReadGvmMatrix(float* m11, float* m22, float* m41, float* m42) {
-    if (!g_main_gvm_field || !g_gvm_matrix_field) return false;
-    if (!il2::f_field_static_get || !il2::f_field_get_value) return false;
+    if (!g_main_gvm_field || !il2::f_field_static_get) return false;
     void* gvm = nullptr;
     il2::f_field_static_get(g_main_gvm_field, &gvm);
     if (!gvm) return false;
+
+    if (!g_gvm_matrix_field || !g_gvm_zoom_field) {
+        void* gvm_class = *(void**)gvm;
+        if (gvm_class) {
+            if (!g_gvm_matrix_field) g_gvm_matrix_field = il2::find_field_fuzzy(gvm_class, "matrix");
+            if (!g_gvm_zoom_field)   g_gvm_zoom_field   = il2::find_field_fuzzy(gvm_class, "zoom");
+        }
+        if (!g_gvm_matrix_field || !g_gvm_zoom_field) {
+            void* img = il2::game_image();
+            void* svm = img ? il2::f_class_from_name(img, "Terraria.Graphics", "SpriteViewMatrix") : nullptr;
+            if (!svm) svm = il2::find_class_any_image("Terraria.Graphics", "SpriteViewMatrix");
+            if (svm) {
+                if (!g_gvm_matrix_field) g_gvm_matrix_field = il2::find_field_fuzzy(svm, "matrix");
+                if (!g_gvm_zoom_field)   g_gvm_zoom_field   = il2::find_field_fuzzy(svm, "zoom");
+            }
+        }
+    }
+
+    if (!g_gvm_matrix_field || !il2::f_field_get_value) return false;
     float mat[16];
     memset(mat, 0, sizeof(mat));
     il2::f_field_get_value(gvm, g_gvm_matrix_field, mat);
@@ -636,6 +666,15 @@ static bool EspInitRuntime() {
     if (g_lang_class && !g_lang_npcname_field) g_lang_npcname_field = Field(g_lang_class, "npcName");
     if (g_lang_class && !g_lang_npcname_field) g_lang_npcname_field = il2::find_field_fuzzy(g_lang_class, "npcName");
 
+    if (!g_localizedtext_class) {
+        g_localizedtext_class = il2::f_class_from_name(img, "Terraria.Localization", "LocalizedText");
+        if (!g_localizedtext_class) g_localizedtext_class = il2::find_class_any_image("Terraria.Localization", "LocalizedText");
+        if (g_localizedtext_class && !g_localizedtext_value_field) {
+            g_localizedtext_value_field = Field(g_localizedtext_class, "Value");
+            if (!g_localizedtext_value_field) g_localizedtext_value_field = il2::find_field_fuzzy(g_localizedtext_class, "Value");
+        }
+    }
+
     if (!g_sets_class) {
         void* npcid_class = il2::f_class_from_name(img, "Terraria.ID", "NPCID");
         if (!npcid_class) npcid_class = il2::find_class_any_image("Terraria.ID", "NPCID");
@@ -663,32 +702,11 @@ static bool EspInitRuntime() {
     if (!g_main_screenpos_field) g_main_screenpos_field = il2::find_field_fuzzy(g_main_class, "screenPosition");
     if (!g_main_gamemenu_field) g_main_gamemenu_field = Field(g_main_class, "gameMenu");
     if (!g_main_gamemenu_field) g_main_gamemenu_field = il2::find_field_fuzzy(g_main_class, "gameMenu");
+    if (!g_main_gamemenu_field) g_main_gamemenu_field = il2::find_field_fuzzy(g_main_class, "GameMenu");
 
     if (!g_main_gvm_field) g_main_gvm_field = Field(g_main_class, "GameViewMatrix");
-    if (g_main_gvm_field && !g_gvm_matrix_field) {
-    void* gvm = nullptr;
-    il2::f_field_static_get(g_main_gvm_field, &gvm);
-    if (gvm) {
-        void* gvm_class = *(void**)gvm;
-        if (gvm_class) {
-            g_gvm_matrix_field = Field(gvm_class, "_matrix");
-            if (!g_gvm_matrix_field) g_gvm_matrix_field = il2::find_field_fuzzy(gvm_class, "matrix");
-            if (!g_gvm_zoom_field) g_gvm_zoom_field = Field(gvm_class, "_zoom");
-            if (!g_gvm_zoom_field) g_gvm_zoom_field = il2::find_field_fuzzy(gvm_class, "Zoom");
-        }
-    }
-}
-// Fallback: class lookup by name
-if (!g_gvm_matrix_field || !g_gvm_zoom_field) {
-    void* svm = il2::f_class_from_name(img, "Terraria.Graphics", "SpriteViewMatrix");
-    if (!svm) svm = il2::find_class_any_image("Terraria.Graphics", "SpriteViewMatrix");
-    if (svm) {
-        if (!g_gvm_matrix_field) g_gvm_matrix_field = Field(svm, "_matrix");
-        if (!g_gvm_matrix_field) g_gvm_matrix_field = il2::find_field_fuzzy(svm, "matrix");
-        if (!g_gvm_zoom_field) g_gvm_zoom_field = Field(svm, "_zoom");
-        if (!g_gvm_zoom_field) g_gvm_zoom_field = il2::find_field_fuzzy(svm, "Zoom");
-    }
-}
+    if (!g_main_gvm_field) g_main_gvm_field = il2::find_field_fuzzy(g_main_class, "GameViewMatrix");
+    if (!g_main_gvm_field) g_main_gvm_field = il2::find_field_fuzzy(g_main_class, "ViewMatrix");
 
     if (!g_m_get_myplayer)  g_m_get_myplayer  = il2::f_method_from_name(g_main_class, "get_myPlayer", 0);
     if (!g_m_get_screenpos) g_m_get_screenpos = il2::f_method_from_name(g_main_class, "get_screenPosition", 0);
@@ -722,8 +740,11 @@ if (!g_gvm_matrix_field || !g_gvm_zoom_field) {
     g_rt_ok = g_main_npc_field && g_npc_class
         && g_f_active && g_f_life && g_f_pos && haveScreen;
     if (g_rt_ok) {
-        LOGI("ESP: Runtime ready! | matrixField=%d langNameField=%d gameMenuField=%d",
-             g_gvm_matrix_field != nullptr, g_lang_npcname_field != nullptr, g_main_gamemenu_field != nullptr);
+        LOGI("ESP: Runtime ready! | langClass=%d npcNameField=%d locText=%d locVal=%d gameMenu=%d gvm=%d mat=%d zoom=%d",
+             g_lang_class != nullptr, g_lang_npcname_field != nullptr,
+             g_localizedtext_class != nullptr, g_localizedtext_value_field != nullptr,
+             g_main_gamemenu_field != nullptr, g_main_gvm_field != nullptr,
+             g_gvm_matrix_field != nullptr, g_gvm_zoom_field != nullptr);
     }
     return g_rt_ok;
 }
@@ -732,6 +753,11 @@ static V2 GetZoom();
 static bool GetPlayerPos(float* px, float* py);
 
 static V2 GetZoom() {
+    float m11, m22, m41, m42;
+    if (ReadGvmMatrix(&m11, &m22, &m41, &m42)) {
+        float ax = fabsf(m11), ay = fabsf(m22);
+        if (ax > 0.05f && ax < 8.0f && ay > 0.05f && ay < 8.0f) return {ax, ay};
+    }
     if (g_main_gvm_field && g_gvm_zoom_field) {
         void* gvm = nullptr;
         il2::f_field_static_get(g_main_gvm_field, &gvm);
@@ -742,11 +768,6 @@ static V2 GetZoom() {
                 if (ax > 0.05f && ax < 8.0f && ay > 0.05f && ay < 8.0f) return {ax, ay};
             }
         }
-    }
-    float m11, m22, m41, m42;
-    if (ReadGvmMatrix(&m11, &m22, &m41, &m42)) {
-        float ax = fabsf(m11), ay = fabsf(m22);
-        if (ax > 0.05f && ax < 8.0f && ay > 0.05f && ay < 8.0f) return {ax, ay};
     }
     return {1.0f, 1.0f};
 }
@@ -854,22 +875,27 @@ static void ScanESPInner(float sw, float sh) {
     g_npc_alive = 0;
     g_npc_len = npcLen;
     g_scan_stage = 2;
-static bool s_dbg_v32 = false;
-if (!s_dbg_v32) {
-    s_dbg_v32 = true;
-    ImVec2 disp = ImGui::GetIO().DisplaySize;
-    float dpx = 0, dpy = 0; GetPlayerPos(&dpx, &dpy);
-    float dm11=0, dm22=0, dm41=0, dm42=0;
-    bool hasM = ReadGvmMatrix(&dm11, &dm22, &dm41, &dm42);
-    V2 cam = GetCam(); V2 zoom = GetZoom();
-    float zfx=0, zfy=0;
-    if (g_main_gvm_field && g_gvm_zoom_field) {
-        void* gvm = nullptr; il2::f_field_static_get(g_main_gvm_field, &gvm);
-        if (gvm) { V2 zf={0,0}; if (ReadF2(gvm, g_gvm_zoom_field, &zf)) { zfx=zf.x; zfy=zf.y; } }
+
+    static bool s_dbg_v32 = false;
+    if (!s_dbg_v32) {
+        s_dbg_v32 = true;
+        ImVec2 disp = ImGui::GetIO().DisplaySize;
+        float dpx = 0, dpy = 0; GetPlayerPos(&dpx, &dpy);
+        float dm11=0, dm22=0, dm41=0, dm42=0;
+        bool hasM = ReadGvmMatrix(&dm11, &dm22, &dm41, &dm42);
+        V2 cam = GetCam(); V2 zoom = GetZoom();
+        float zfx=0, zfy=0;
+        if (g_main_gvm_field && g_gvm_zoom_field) {
+            void* gvm = nullptr; il2::f_field_static_get(g_main_gvm_field, &gvm);
+            if (gvm) { V2 zf={0,0}; if (ReadF2(gvm, g_gvm_zoom_field, &zf)) { zfx=zf.x; zfy=zf.y; } }
+        }
+        LOGI("ESP: DBG matField=%d zoomField=%d gameMenuField=%d | mat=%d[%.3f,%.3f,%.1f,%.1f] | cam=%.1f,%.1f | zoom=%.3f,%.3f | _zoom=%.3f,%.3f | ply=%.1f,%.1f | disp=%.0fx%.0f",
+             g_gvm_matrix_field != nullptr, g_gvm_zoom_field != nullptr, g_main_gamemenu_field != nullptr,
+             hasM ? 1 : 0, dm11, dm22, dm41, dm42,
+             cam.x, cam.y, zoom.x, zoom.y, zfx, zfy,
+             dpx, dpy, disp.x, disp.y);
     }
-    LOGI("ESP: DBG disp=%.0fx%.0f cam=%.1f,%.1f zoom=%.3f,%.3f _zoom=%.3f,%.3f mat=%d[%.3f,%.3f,%.1f,%.1f] ply=%.1f,%.1f",
-         disp.x, disp.y, cam.x, cam.y, zoom.x, zoom.y, zfx, zfy, hasM?1:0, dm11, dm22, dm41, dm42, dpx, dpy);
-}
+
     V2 cam = GetCam();
     V2 zoom = GetZoom();
     g_scan_stage = 3;
@@ -947,8 +973,7 @@ if (!s_dbg_v32) {
         bool offscreen = (cx + bw * 0.5f < 0.0f || cx - bw * 0.5f > sw ||
                           cy + bh * 0.5f < 0.0f || cy - bh * 0.5f > sh);
         if (offscreen && !isBoss && !town) {
-            // Phạm vi: chỉ hiện arrow khi trong 80 tile
-            if (dist_tiles > 80.0f) continue;
+            if (dist_tiles > 150.0f) continue;
         }
 
         int32_t lifeMax = 0;
@@ -996,7 +1021,6 @@ static void RunESP() {
         bool offscr = (e.cx + e.w * 0.5f < 0.0f || e.cx - e.w * 0.5f > sw ||
                        e.cy + e.h * 0.5f < 0.0f || e.cy - e.h * 0.5f > sh);
         if (offscr) {
-            // Vẽ arrow chỉ hướng cho enemy ngoài màn hình
             DrawOffscreenArrow(dl, sw, sh, e.cx, e.cy, e.color);
             continue;
         }
@@ -1017,7 +1041,6 @@ static void RunESP() {
         }
     }
 
-    // Chỉ hiện Enemies counter khi trong game, không hiện khi ở menu
     if (esp_enemy_count && !IsInGameMenu()) {
         char count_str[64];
         snprintf(count_str, sizeof(count_str), "Enemies: %d", (int)g_esp_targets.size());
@@ -1118,7 +1141,8 @@ static void init_imgui() {
 static bool CustomCheckbox(const char* label, bool* v) {
     ImGuiWindow* window = ImGui::GetCurrentWindow();
     if (window->SkipItems) return false;
-    ImGuiContext& g = *GImGui; const ImGuiStyle& style = g.Style; const ImGuiID id = window->GetID(label);
+    ImGuiContext& g = *GImGui; const ImGuiStyle& style = g.Style;
+    const ImGuiID id = window->GetID(label);
     const ImVec2 label_size = ImGui::CalcTextSize(label, NULL, true);
     const float square_sz = ImGui::GetFrameHeight();
     const ImVec2 pos = window->DC.CursorPos;
@@ -1413,7 +1437,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v3.0 matrix+lang+menu (2026-12-15) ===");
+    LOGI("=== native-lib v3.2 matrix-ci-locval (2026-12-16) ===");
     return JNI_VERSION_1_6;
 }
 
