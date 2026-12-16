@@ -514,6 +514,18 @@ static bool ReadNpcNameFromLang(int32_t netID, char* out, int cap) {
     if (len <= 0 || netID >= len) return false;
     void* elem = ((void**)((char*)arr + kDataOff))[netID];
     if (!elem) return false;
+    if (!elem) return false;
+// DEBUG: xem elem là class gì
+if (netID == 37) {
+    static bool logged_nm37 = false;
+    if (!logged_nm37) {
+        logged_nm37 = true;
+        void* k = *(void**)elem;
+        const char* kn = (k && il2::f_class_get_name) ? il2::f_class_get_name(k) : "?";
+        const char* kns = (k && il2::f_class_namespace) ? il2::f_class_namespace(k) : "?";
+        LOGI("ESP: nm[37] elem=%p klass=%s.%s", elem, kns ? kns : "?", kn ? kn : "?");
+    }
+}
     if (SafeCopyString(elem, out, cap)) return true;
     if (g_localizedtext_value_field) {
         void* s = nullptr;
@@ -703,6 +715,9 @@ static bool EspInitRuntime() {
     if (!g_main_gamemenu_field) g_main_gamemenu_field = Field(g_main_class, "gameMenu");
     if (!g_main_gamemenu_field) g_main_gamemenu_field = il2::find_field_fuzzy(g_main_class, "gameMenu");
     if (!g_main_gamemenu_field) g_main_gamemenu_field = il2::find_field_fuzzy(g_main_class, "GameMenu");
+    if (!g_main_screenwidth_field)  g_main_screenwidth_field  = Field(g_main_class, "screenWidth");
+if (!g_main_screenwidth_field)  g_main_screenwidth_field  = il2::find_field_fuzzy(g_main_class, "screenWidth");
+if (!g_main_screenheight_field) g_main_screenheight_field = Field(g_main_class, "screenHeight");
 
     if (!g_main_gvm_field) g_main_gvm_field = Field(g_main_class, "GameViewMatrix");
     if (!g_main_gvm_field) g_main_gvm_field = il2::find_field_fuzzy(g_main_class, "GameViewMatrix");
@@ -752,6 +767,9 @@ static bool EspInitRuntime() {
 static V2 GetZoom();
 static bool GetPlayerPos(float* px, float* py);
 
+static void* g_main_screenwidth_field = nullptr;
+static void* g_main_screenheight_field = nullptr;
+
 static V2 GetZoom() {
     float m11, m22, m41, m42;
     if (ReadGvmMatrix(&m11, &m22, &m41, &m42)) {
@@ -765,8 +783,18 @@ static V2 GetZoom() {
             V2 z = {1.0f, 1.0f};
             if (ReadF2(gvm, g_gvm_zoom_field, &z)) {
                 float ax = fabsf(z.x), ay = fabsf(z.y);
-                if (ax > 0.05f && ax < 8.0f && ay > 0.05f && ay < 8.0f) return {ax, ay};
+                if (ax > 0.05f && ax < 8.0f && ay > 0.05f && ay < 8.0f && (ax != 1.0f || ay != 1.0f)) return {ax, ay};
             }
+        }
+    }
+    // Heuristic: zoom = display_width / logical_screenWidth
+    if (g_main_screenwidth_field && il2::f_field_static_get) {
+        int32_t sw = 0;
+        il2::f_field_static_get(g_main_screenwidth_field, &sw);
+        ImVec2 disp = ImGui::GetIO().DisplaySize;
+        if (sw > 100 && sw < 8000 && disp.x > 100.0f) {
+            float z = disp.x / (float)sw;
+            if (z > 0.3f && z < 3.0f) return {z, z};
         }
     }
     return {1.0f, 1.0f};
@@ -780,7 +808,7 @@ static V2 GetCam() {
             V2 cam;
             cam.x = -m41 / m11;
             cam.y = -m42 / m22;
-            if (cam.x == cam.x && cam.y == cam.y) return cam;
+            if (cam.x == cam.x && cam.y == cam.y && (cam.x != 0.0f || cam.y != 0.0f)) return cam;
         }
     }
     if (g_main_screenpos_field && il2::f_field_static_get) {
@@ -877,25 +905,28 @@ static void ScanESPInner(float sw, float sh) {
     g_scan_stage = 2;
 
     static bool s_dbg_v32 = false;
-    if (!s_dbg_v32) {
-        s_dbg_v32 = true;
-        ImVec2 disp = ImGui::GetIO().DisplaySize;
-        float dpx = 0, dpy = 0; GetPlayerPos(&dpx, &dpy);
-        float dm11=0, dm22=0, dm41=0, dm42=0;
-        bool hasM = ReadGvmMatrix(&dm11, &dm22, &dm41, &dm42);
-        V2 cam = GetCam(); V2 zoom = GetZoom();
-        float zfx=0, zfy=0;
-        if (g_main_gvm_field && g_gvm_zoom_field) {
-            void* gvm = nullptr; il2::f_field_static_get(g_main_gvm_field, &gvm);
-            if (gvm) { V2 zf={0,0}; if (ReadF2(gvm, g_gvm_zoom_field, &zf)) { zfx=zf.x; zfy=zf.y; } }
-        }
-        LOGI("ESP: DBG matField=%d zoomField=%d gameMenuField=%d | mat=%d[%.3f,%.3f,%.1f,%.1f] | cam=%.1f,%.1f | zoom=%.3f,%.3f | _zoom=%.3f,%.3f | ply=%.1f,%.1f | disp=%.0fx%.0f",
-             g_gvm_matrix_field != nullptr, g_gvm_zoom_field != nullptr, g_main_gamemenu_field != nullptr,
-             hasM ? 1 : 0, dm11, dm22, dm41, dm42,
-             cam.x, cam.y, zoom.x, zoom.y, zfx, zfy,
-             dpx, dpy, disp.x, disp.y);
+if (!s_dbg_v32) {
+    s_dbg_v32 = true;
+    ImVec2 disp = ImGui::GetIO().DisplaySize;
+    float dpx = 0, dpy = 0; GetPlayerPos(&dpx, &dpy);
+    float dm11=0, dm22=0, dm41=0, dm42=0;
+    bool hasM = ReadGvmMatrix(&dm11, &dm22, &dm41, &dm42);
+    V2 cam = GetCam(); V2 zoom = GetZoom();
+    float zfx=0, zfy=0;
+    if (g_main_gvm_field && g_gvm_zoom_field) {
+        void* gvm = nullptr; il2::f_field_static_get(g_main_gvm_field, &gvm);
+        if (gvm) { V2 zf={0,0}; if (ReadF2(gvm, g_gvm_zoom_field, &zf)) { zfx=zf.x; zfy=zf.y; } }
     }
-
+    int32_t sw_log = 0, sh_log = 0;
+    if (g_main_screenwidth_field && il2::f_field_static_get) il2::f_field_static_get(g_main_screenwidth_field, &sw_log);
+    if (g_main_screenheight_field && il2::f_field_static_get) il2::f_field_static_get(g_main_screenheight_field, &sh_log);
+    LOGI("ESP: DBG matField=%d zoomField=%d gameMenuField=%d swField=%d | mat=%d[%.3f,%.3f,%.1f,%.1f] | cam=%.1f,%.1f | zoom=%.3f,%.3f | _zoom=%.3f,%.3f | ply=%.1f,%.1f | disp=%.0fx%.0f | screenW=%d screenH=%d",
+         g_gvm_matrix_field != nullptr, g_gvm_zoom_field != nullptr, g_main_gamemenu_field != nullptr,
+         g_main_screenwidth_field != nullptr,
+         hasM ? 1 : 0, dm11, dm22, dm41, dm42,
+         cam.x, cam.y, zoom.x, zoom.y, zfx, zfy,
+         dpx, dpy, disp.x, disp.y, sw_log, sh_log);
+}
     V2 cam = GetCam();
     V2 zoom = GetZoom();
     g_scan_stage = 3;
