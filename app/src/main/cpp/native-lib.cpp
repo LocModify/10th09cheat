@@ -61,7 +61,7 @@ static bool esp_enabled = false;
 static bool esp_enemies = false;
 static bool esp_enemy_count = false;
 static bool esp_boss = false;
-static bool esp_settings[8] = {false};
+static bool esp_settings[8] = {false,true,false,true,true,true,true,false}; // Line,Box,_,HPBar,HPText,Names,Dist,BossInd - Box/ten/HP bat san de cai moi thay APK khong bi mat het toggle
 
 static bool item_toggles[6] = {false};
 static const char* item_names[] = {
@@ -86,7 +86,7 @@ static const ImU32 COL_ACCENT     = IM_COL32(74, 118, 224, 255);
 static const ImU32 COL_TAB_IDLE   = IM_COL32(20, 24, 38, 255);
 static const ImU32 COL_TAB_HOVER  = IM_COL32(34, 42, 64, 255);
 static const ImU32 COL_TEXT_WHITE = IM_COL32(255, 255, 255, 255);
-static const char* MENU_TITLE     = "Terraria Mod Menu v3.3";
+static const char* MENU_TITLE     = "Terraria Mod Menu v3.5";
 static const float TAB_FONT_SIZE  = 22.0f;
 
 static ImU32 LerpCol(ImU32 a, ImU32 b, float f) {
@@ -368,6 +368,7 @@ static void* g_localizedtext_value_field = nullptr;
 static void* g_m_get_myplayer = nullptr;
 static void* g_m_get_screenpos = nullptr;
 static void* g_m_npc_typename = nullptr;      // method NPC.get_TypeName() -> ten hien thi
+static void* g_m_lang_getnpcnamevalue = nullptr; // static string Lang.GetNPCNameValue(int netID)
 static char  g_diag[32] = "-";                // co resolve hien tren HUD khi st0
 
 static void* g_f_active = nullptr;
@@ -405,9 +406,14 @@ static volatile int g_esp_fault_count = 0;
 static struct sigaction g_old_segv, g_old_bus, g_old_ill, g_old_fpe, g_old_abrt, g_old_trap;
 static bool g_esp_guard_installed = false;
 
-struct NpcNameEntry { int32_t netID; char name[48]; bool valid; };
-static NpcNameEntry g_name_cache[256];
-static int g_name_cache_count = 0;
+// Cache ten quai tra theo netID (O(1), khong goi lai il2cpp moi frame).
+// Ket qua rong cung duoc cache -> netID loi khong bi thu lai vo han.
+#define NPC_ID_MAX 720
+#define NPC_NEG_MAX 128
+static char          g_npc_name_pos[NPC_ID_MAX][48];
+static unsigned char g_npc_name_have[NPC_ID_MAX];
+static char          g_npc_name_neg[NPC_NEG_MAX][48];
+static unsigned char g_npc_name_neg_have[NPC_NEG_MAX];
 
 static const int kBossIds[] = {
     4, 13, 14, 15, 35, 50, 68, 113, 114, 125, 126, 127, 128, 129, 130, 131,
@@ -518,18 +524,6 @@ static bool ReadNpcNameFromLang(int32_t netID, char* out, int cap) {
     if (len <= 0 || netID >= len) return false;
     void* elem = ((void**)((char*)arr + kDataOff))[netID];
     if (!elem) return false;
-    if (!elem) return false;
-// DEBUG: xem elem là class gì
-if (netID == 37) {
-    static bool logged_nm37 = false;
-    if (!logged_nm37) {
-        logged_nm37 = true;
-        void* k = *(void**)elem;
-        const char* kn = (k && il2::f_class_get_name) ? il2::f_class_get_name(k) : "?";
-        const char* kns = (k && il2::f_class_namespace) ? il2::f_class_namespace(k) : "?";
-        LOGI("ESP: nm[37] elem=%p klass=%s.%s", elem, kns ? kns : "?", kn ? kn : "?");
-    }
-}
     if (SafeCopyString(elem, out, cap)) return true;
     if (g_localizedtext_value_field) {
         void* s = nullptr;
@@ -542,39 +536,53 @@ if (netID == 37) {
 
 static bool ReadNpcName(void* npc, int32_t netID, char* out, int cap) {
     out[0] = 0;
-    if (netID > 0) {
-        for (int i = 0; i < g_name_cache_count; i++) {
-            if (g_name_cache[i].netID == netID && g_name_cache[i].valid && g_name_cache[i].name[0]) {
-                snprintf(out, cap, "%s", g_name_cache[i].name);
-                return true;
-            }
+    // 1) cache O(1) theo netID — ca ket qua rong deu duoc cache de khong thu lai
+    char* slot = nullptr;
+    unsigned char* have = nullptr;
+    if (netID >= 0 && netID < NPC_ID_MAX)       { slot = g_npc_name_pos[netID]; have = &g_npc_name_have[netID]; }
+    else if (netID < 0 && -netID < NPC_NEG_MAX) { slot = g_npc_name_neg[-netID]; have = &g_npc_name_neg_have[-netID]; }
+    if (have && *have) { snprintf(out, cap, "%s", slot); return slot[0] != 0; }
+
+    char buf[48]; buf[0] = 0;
+    bool got = false;
+
+    // 2) API chuan cua game: Lang.GetNPCNameValue(netID) -> string. Day la ham
+    //    game tu dung (lazy-fill du cache + dung ngon ngu hien tai) nen cho
+    //    dung ten cho MOI quai (Face Monster #181, Gnome #334...)
+    if (!got && g_m_lang_getnpcnamevalue) {
+        void* fp = *(void**)g_m_lang_getnpcnamevalue;
+        if (fp) {
+            void* s = ((void* (*)(int32_t, void*))fp)(netID, g_m_lang_getnpcnamevalue);
+            if (SafeCopyString(s, buf, sizeof(buf))) got = true;
         }
     }
-    if (netID > 0 && ReadNpcNameFromLang(netID, out, cap)) {
-        if (g_name_cache_count < 256) {
-            NpcNameEntry& e = g_name_cache[g_name_cache_count++];
-            e.netID = netID; e.valid = true;
-            snprintf(e.name, sizeof(e.name), "%s", out);
-        }
-        return true;
+    // 3) Lang._npcNameCache[netID] (LocalizedText) -> truong <Value>k__BackingField
+    if (!got && ReadNpcNameFromLang(netID, buf, sizeof(buf))) got = true;
+    // 4) truong name / _givenName tren object NPC
+    if (!got && g_f_name) {
+        void* so = nullptr;
+        if (ReadRef(npc, g_f_name, &so) && SafeCopyString(so, buf, sizeof(buf))) got = true;
     }
-    void* nameObj = nullptr;
-    if (g_f_name && ReadRef(npc, g_f_name, &nameObj)) {
-        if (SafeCopyString(nameObj, out, cap)) return true;
+    if (!got && g_f_givenname) {
+        void* so = nullptr;
+        if (ReadRef(npc, g_f_givenname, &so) && SafeCopyString(so, buf, sizeof(buf))) got = true;
     }
-    if (g_f_givenname && ReadRef(npc, g_f_givenname, &nameObj)) {
-        if (SafeCopyString(nameObj, out, cap)) return true;
-    }
-    // Cuoi cung: goi ham get_TypeName() cua NPC (ten hien thi chuan cua game,
-    // giong die kien chat chuot tren PC)
-    if (g_m_npc_typename) {
+    // 5) NPC.get_TypeName() — phai truyen dung thu tu (this, methodInfo)!
+    //    Ban cu truyen NGUOC (methodInfo, this) -> SIGSEGV -> 5 loi -> ESP tu tat.
+    if (!got && g_m_npc_typename) {
         void* fp = *(void**)g_m_npc_typename;
         if (fp) {
-            void* s = ((void* (*)(void*, void*))fp)(g_m_npc_typename, npc);
-            if (SafeCopyString(s, out, cap)) return true;
+            void* s = ((void* (*)(void*, void*))fp)(npc, g_m_npc_typename);
+            if (SafeCopyString(s, buf, sizeof(buf))) got = true;
         }
     }
-    return false;
+
+    if (have) {
+        *have = 1;
+        snprintf(slot, 48, "%s", buf);
+    }
+    snprintf(out, cap, "%s", buf);
+    return got;
 }
 
 static bool ReadGvmMatrix(float* m11, float* m22, float* m41, float* m42) {
@@ -691,6 +699,8 @@ static bool EspInitRuntime() {
     if (!g_lang_class) g_lang_class = il2::find_class_any_image("Terraria", "Lang");
     if (g_lang_class && !g_lang_npcname_field) g_lang_npcname_field = Field(g_lang_class, "npcName");
     if (g_lang_class && !g_lang_npcname_field) g_lang_npcname_field = il2::find_field_fuzzy(g_lang_class, "npcName");
+    if (g_lang_class && !g_m_lang_getnpcnamevalue)
+        g_m_lang_getnpcnamevalue = il2::f_method_from_name(g_lang_class, "GetNPCNameValue", 1);
 
     if (!g_localizedtext_class) {
         g_localizedtext_class = il2::f_class_from_name(img, "Terraria.Localization", "LocalizedText");
@@ -801,59 +811,35 @@ if (!g_main_screenheight_field) g_main_screenheight_field = Field(g_main_class, 
     return g_rt_ok;
 }
 
-static V2 GetZoom();
+static V2 GetCam();
 static bool GetPlayerPos(float* px, float* py);
 
-// Do phan giai hien thi / do phan giai logic cua game (Main.screenWidth)
-static float GetBaseScale() {
-    if (g_main_screenwidth_field && il2::f_field_static_get) {
-        int32_t sw = 0;
-        il2::f_field_static_get(g_main_screenwidth_field, &sw);
-        ImVec2 disp = ImGui::GetIO().DisplaySize;
-        if (sw > 100 && sw < 8000 && disp.x > 100.0f) {
-            float k = disp.x / (float)sw;
-            if (k > 0.2f && k < 4.0f) return k;
-        }
-    }
-    return 0.0f;
+// ================= ZOOM AUTO (player-anchor) =================
+// Player LUON nam giua man hinh -> dung vi tri player lam "neo" de tu do
+// mo hinh toa do dung, khong can biet game pinch-zoom bang co che nao:
+//   model 0: khong zoom        screen = world - screenPosition
+//   model 1: pixel zoom        screen = (world - screenPosition) * k     (k = disp / Main.screenWidth)
+//   model 2: zoom quanh tam    screen = (world - screenPosition - tam) * z + tam  (z = SpriteViewMatrix._zoom)
+//   model 3: zoom truc tiep    screen = (world - screenPosition) * z
+static int   g_zoom_model = 0;
+static float g_zoom_mx = 1.0f, g_zoom_my = 1.0f; // he so scale vi tri + kich thuoc box
+static float g_dbg_k = 1.0f, g_dbg_z = 1.0f;     // gia tri tho cua k va _zoom de debug/log
+
+static V2 ZoomMapRel(int model, V2 rel, V2 c, float mx, float my) {
+    if (model == 1) return { rel.x * mx, rel.y * my };
+    if (model == 2) return { (rel.x - c.x) * mx + c.x, (rel.y - c.y) * my + c.y };
+    if (model == 3) return { rel.x * mx, rel.y * my };
+    return rel;
 }
 
-// Zoom TONG = gia tri co so (calib 1 lan khi vao game) * (k/k0) * (_zoom/z0).
-// Co che pinch zoom cua mobile co the la doi _zoom HOAC doi do phan giai
-// logic (screenWidth) — nhan ca 2 he so thi dung trong moi truong hop,
-// va khong nhan doi o trang thai mac dinh (he so = 1 khi chua pinch).
-static struct { bool ok; float k0, z0, total0; } g_zoom_cal = {false, 1.0f, 1.0f, 1.0f};
-
-static V2 GetZoom() {
-    V2 zz = {1.0f, 1.0f};
-    bool have_zz = false;
-    if (g_main_gvm_field && g_gvm_zoom_field && il2::f_field_static_get) {
-        void* gvm = nullptr;
-        il2::f_field_static_get(g_main_gvm_field, &gvm);
-        if (gvm) {
-            V2 zf = {0.0f, 0.0f};
-            if (ReadF2(gvm, g_gvm_zoom_field, &zf)) {
-                float ax = fabsf(zf.x), ay = fabsf(zf.y);
-                if (ax > 0.05f && ax < 8.0f && ay > 0.05f && ay < 8.0f) { zz = zf; have_zz = true; }
-            }
-        }
-    }
-    float k = GetBaseScale();
-    if (!g_zoom_cal.ok) {
-        if (!have_zz && k <= 0.0f) return {1.0f, 1.0f};
-        g_zoom_cal.k0 = (k > 0.0f) ? k : 1.0f;
-        if (have_zz) { g_zoom_cal.z0 = zz.x; g_zoom_cal.total0 = zz.x; }
-        else         { g_zoom_cal.z0 = 1.0f; g_zoom_cal.total0 = k; }
-        g_zoom_cal.ok = true;
-        LOGI("ESP: calib zoom lan dau | k0=%.3f z0=%.3f total0=%.3f",
-             g_zoom_cal.k0, g_zoom_cal.z0, g_zoom_cal.total0);
-    }
-    float fk = (k > 0.0f) ? (k / g_zoom_cal.k0) : 1.0f;
-    float fz = have_zz ? (zz.x / g_zoom_cal.z0) : 1.0f;
-    float total = g_zoom_cal.total0 * fk * fz;
-    if (!(total > 0.05f && total < 64.0f)) total = g_zoom_cal.total0;
-    return {total, total};
+// world -> toa do man hinh (goc trai-tren cua vat the)
+static V2 W2S(V2 world, V2 cam, float sw, float sh) {
+    V2 rel = { world.x - cam.x, world.y - cam.y };
+    V2 c = { sw * 0.5f, sh * 0.5f };
+    return ZoomMapRel(g_zoom_model, rel, c, g_zoom_mx, g_zoom_my);
 }
+
+static V2 GetZoom() { return { g_zoom_mx, g_zoom_my }; }
 
 static V2 GetCam() {
     // screenPosition = toa do world cua goc tren-trai man hinh, game tu cap nhat
@@ -897,6 +883,67 @@ static bool GetPlayerPos(float* px, float* py) {
     if (!ReadF2(p, g_player_pos_field, &pos)) return false;
     *px = pos.x; *py = pos.y;
     return true;
+}
+
+// Chay 1 lan moi frame truoc khi quet: do k (pixel zoom) va z (_zoom),
+// chieu vi tri player qua tung mo hinh roi so voi tam man hinh — mo hinh
+// nao chieu player dung giua man hinh thi dung (co hysteresis de khong dao dong).
+static void ZoomUpdate(V2 cam, float pcx, float pcy, float sw, float sh) {
+    V2 c = { sw * 0.5f, sh * 0.5f };
+
+    // k = do phan giai display / do phan giai logic (Main.screenWidth/Height)
+    float kx = 1.0f, ky = 1.0f;
+    bool k_ok = false;
+    if (g_main_screenwidth_field && g_main_screenheight_field && il2::f_field_static_get) {
+        int32_t gw = 0, gh = 0;
+        il2::f_field_static_get(g_main_screenwidth_field, &gw);
+        il2::f_field_static_get(g_main_screenheight_field, &gh);
+        if (gw > 100 && gw < 8000 && gh > 100 && gh < 8000 && sw > 100.0f && sh > 100.0f) {
+            float ax = sw / (float)gw, ay = sh / (float)gh;
+            if (ax > 0.2f && ax < 8.0f && ay > 0.2f && ay < 8.0f) { kx = ax; ky = ay; k_ok = true; }
+        }
+    }
+
+    // z = SpriteViewMatrix._zoom (zoom ma tran cua game)
+    float zx = 1.0f, zy = 1.0f;
+    bool z_ok = false;
+    if (g_main_gvm_field && g_gvm_zoom_field && il2::f_field_static_get) {
+        void* gvm = nullptr;
+        il2::f_field_static_get(g_main_gvm_field, &gvm);
+        if (gvm) {
+            V2 zf = {0.0f, 0.0f};
+            if (ReadF2(gvm, g_gvm_zoom_field, &zf)) {
+                float ax = fabsf(zf.x), ay = fabsf(zf.y);
+                if (ax > 0.05f && ax < 8.0f && ay > 0.05f && ay < 8.0f) { zx = zf.x; zy = zf.y; z_ok = true; }
+            }
+        }
+    }
+    g_dbg_k = kx; g_dbg_z = zx;
+
+    V2 rel = { pcx - cam.x, pcy - cam.y };
+    const int NC = 4;
+    bool  ok[NC] = { true, k_ok, z_ok, z_ok };
+    float fx[NC] = { 1.0f, kx, zx, zx };
+    float fy[NC] = { 1.0f, ky, zy, zy };
+    float err[NC];
+    for (int i = 0; i < NC; i++) err[i] = 1e9f;
+    for (int i = 0; i < NC; i++) {
+        if (!ok[i]) continue;
+        V2 s = ZoomMapRel(i, rel, c, fx[i], fy[i]);
+        float dx = s.x - c.x, dy = s.y - c.y;
+        err[i] = sqrtf(dx * dx + dy * dy);
+    }
+    float cur_err = (g_zoom_model >= 0 && g_zoom_model < NC && ok[g_zoom_model]) ? err[g_zoom_model] : 1e9f;
+    int best = -1; float best_err = 1e9f;
+    for (int i = 0; i < NC; i++) if (ok[i] && err[i] < best_err) { best_err = err[i]; best = i; }
+    // chi doi model khi model hien tai lech >120px va co model khac tot hon hon 40px
+    if (best >= 0 && cur_err > 120.0f && best_err < cur_err - 40.0f) {
+        LOGI("ESP: zoom model %d -> %d (lech %.0fpx -> %.0fpx) k=%.2f z=%.2f",
+             g_zoom_model, best, cur_err, best_err, kx, zx);
+        g_zoom_model = best;
+    }
+    g_zoom_mx = fx[g_zoom_model];
+    g_zoom_my = fy[g_zoom_model];
 }
 
 static bool NameMatchesToggled(const char* nm) {
@@ -961,34 +1008,25 @@ static void ScanESPInner(float sw, float sh) {
     static double s_dbg_last = -999.0;
 if (ImGui::GetTime() - s_dbg_last > 10.0) {
     s_dbg_last = ImGui::GetTime();
-    ImVec2 disp = ImGui::GetIO().DisplaySize;
     float dpx = 0, dpy = 0; GetPlayerPos(&dpx, &dpy);
-    float dm11=0, dm22=0, dm41=0, dm42=0;
-    bool hasM = ReadGvmMatrix(&dm11, &dm22, &dm41, &dm42);
-    V2 cam = GetCam(); V2 zoom = GetZoom();
-    float zfx=0, zfy=0;
-    if (g_main_gvm_field && g_gvm_zoom_field) {
-        void* gvm = nullptr; il2::f_field_static_get(g_main_gvm_field, &gvm);
-        if (gvm) { V2 zf={0,0}; if (ReadF2(gvm, g_gvm_zoom_field, &zf)) { zfx=zf.x; zfy=zf.y; } }
-    }
+    V2 cam = GetCam();
     int32_t sw_log = 0, sh_log = 0;
     if (g_main_screenwidth_field && il2::f_field_static_get) il2::f_field_static_get(g_main_screenwidth_field, &sw_log);
     if (g_main_screenheight_field && il2::f_field_static_get) il2::f_field_static_get(g_main_screenheight_field, &sh_log);
-    LOGI("ESP: DBG matField=%d zoomField=%d gameMenuField=%d swField=%d | mat=%d[%.3f,%.3f,%.1f,%.1f] | cam=%.1f,%.1f | zoom=%.3f,%.3f | _zoom=%.3f,%.3f | ply=%.1f,%.1f | disp=%.0fx%.0f | screenW=%d screenH=%d",
-         g_gvm_matrix_field != nullptr, g_gvm_zoom_field != nullptr, g_main_gamemenu_field != nullptr,
-         g_main_screenwidth_field != nullptr,
-         hasM ? 1 : 0, dm11, dm22, dm41, dm42,
-         cam.x, cam.y, zoom.x, zoom.y, zfx, zfy,
-         dpx, dpy, disp.x, disp.y, sw_log, sh_log);
-    LOGI("ESP: DBG2 k=%.3f zoomTotal=%.3f cal=%d cam2=%.1f,%.1f",
-         GetBaseScale(), GetZoom().x, g_zoom_cal.ok ? 1 : 0, cam.x, cam.y);
+    LOGI("ESP: DBG model=%d k=%.3f z=%.3f mx=%.3f,%.3f | mat=%d zoomF=%d | cam=%.1f,%.1f | ply=%.1f,%.1f | disp=%.0fx%.0f | screenW=%d screenH=%d | len=%d song=%d",
+         g_zoom_model, g_dbg_k, g_dbg_z, g_zoom_mx, g_zoom_my,
+         g_gvm_matrix_field != nullptr, g_gvm_zoom_field != nullptr,
+         cam.x, cam.y, dpx, dpy, sw, sh, sw_log, sh_log,
+         g_npc_len, g_npc_alive);
 }
     V2 cam = GetCam();
-    V2 zoom = GetZoom();
     g_scan_stage = 3;
 
     float px = 0.0f, py = 0.0f;
     GetPlayerPos(&px, &py);
+
+    // tu do mo hinh zoom dung theo vi tri player (player luon o giua man hinh)
+    ZoomUpdate(cam, px + 10.0f, py + 21.0f, sw, sh);
 
     bool npcFilterOn = AnyNpcToggled();
 
@@ -1049,9 +1087,12 @@ if (ImGui::GetTime() - s_dbg_last > 10.0) {
         ReadI32(npc, g_f_height, &h);
         if (w <= 0 || h <= 0 || w > 8192 || h > 8192) continue;
 
-        float bw = w * zoom.x, bh = h * zoom.y;
-        float cx = (pos.x - cam.x) * zoom.x + bw * 0.5f;
-        float cy = (pos.y - cam.y) * zoom.y + bh * 0.5f;
+        // chieu goc trai-tren NPC qua mo hinh zoom da chot; kich thuoc box cung
+        // nhan theo he so zoom de box bao dung co the quai khi pinch
+        float bw = (float)w * g_zoom_mx, bh = (float)h * g_zoom_my;
+        V2 scr = W2S({pos.x, pos.y}, cam, sw, sh);
+        float cx = scr.x + bw * 0.5f;
+        float cy = scr.y + bh * 0.5f;
 
         float dcx = pos.x + w * 0.5f - px;
         float dcy = pos.y + h * 0.5f - py;
@@ -1088,6 +1129,16 @@ static void RunESP() {
     if (esp_enabled && !esp_was_on) {
         LOGI("ESP: bat dau quet");
         g_esp_fault_count = 0;
+        // Dam bao luon co it nhat 1 thu duoc ve: Box/HPBar/HPText/Names/Dist
+        bool any_draw = false;
+        for (int i = 0; i < 8; i++) {
+            if (i == 2 || i == 7) continue;
+            if (esp_settings[i]) { any_draw = true; break; }
+        }
+        if (!any_draw) {
+            esp_settings[1] = true;
+            LOGI("ESP: khong toggle ve nao bat -> bat Box tu dong");
+        }
     }
     if (!esp_enabled && esp_was_on) LOGI("ESP: da tat");
     esp_was_on = esp_enabled;
@@ -1133,9 +1184,13 @@ static void RunESP() {
         if (g_scan_stage == 0)
             snprintf(count_str, sizeof(count_str), "Enemies: %d [st0 %s]",
                      (int)g_esp_targets.size(), g_diag);
-        else
-            snprintf(count_str, sizeof(count_str), "Enemies: %d [st%d len%d song%d z%.2f]",
-                     (int)g_esp_targets.size(), g_scan_stage, g_npc_len, g_npc_alive, GetZoom().x);
+        else {
+            V2 cam_sfx = GetCam();
+            snprintf(count_str, sizeof(count_str),
+                     "Enemies: %d [st%d len%d song%d z%.2f c%.0f,%.0f]",
+                     (int)g_esp_targets.size(), g_scan_stage, g_npc_len, g_npc_alive,
+                     GetZoom().x, cam_sfx.x, cam_sfx.y);
+        }
         float ts = 26.0f;
         ImVec2 t_size = font->CalcTextSizeA(ts, 100000.0f, 0.0f, count_str);
         ImVec2 t_pos(sw * 0.5f - t_size.x * 0.5f, 50.0f);
@@ -1529,7 +1584,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v3.3-espzoom-name (2026-12-16) ===");
+    LOGI("=== native-lib v3.5-espdefaults (2026-12-16) ===");
     return JNI_VERSION_1_6;
 }
 
