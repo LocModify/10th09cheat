@@ -358,6 +358,8 @@ static void* g_main_npc_field = nullptr;
 static void* g_main_player_field = nullptr;
 static void* g_main_myplayer_field = nullptr;
 static void* g_main_screenpos_field = nullptr;
+static void* g_main_screenwidth_field = nullptr;
+static void* g_main_screenheight_field = nullptr;
 static void* g_main_gamemenu_field = nullptr;
 
 static void* g_lang_npcname_field = nullptr;
@@ -766,9 +768,6 @@ if (!g_main_screenheight_field) g_main_screenheight_field = Field(g_main_class, 
 
 static V2 GetZoom();
 static bool GetPlayerPos(float* px, float* py);
-
-static void* g_main_screenwidth_field = nullptr;
-static void* g_main_screenheight_field = nullptr;
 
 static V2 GetZoom() {
     float m11, m22, m41, m42;
