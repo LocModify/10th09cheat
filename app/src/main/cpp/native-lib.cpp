@@ -86,7 +86,7 @@ static const ImU32 COL_ACCENT     = IM_COL32(74, 118, 224, 255);
 static const ImU32 COL_TAB_IDLE   = IM_COL32(20, 24, 38, 255);
 static const ImU32 COL_TAB_HOVER  = IM_COL32(34, 42, 64, 255);
 static const ImU32 COL_TEXT_WHITE = IM_COL32(255, 255, 255, 255);
-static const char* MENU_TITLE     = "Terraria Mod Menu v3.4";
+static const char* MENU_TITLE     = "Terraria Mod Menu v3.5";
 static const float TAB_FONT_SIZE  = 22.0f;
 
 static ImU32 LerpCol(ImU32 a, ImU32 b, float f) {
@@ -367,6 +367,9 @@ static void* g_localizedtext_value_field = nullptr;
 
 static void* g_m_get_myplayer = nullptr;
 static void* g_m_get_screenpos = nullptr;
+// v3.5: screenWidth/screenHeight la PROPERTY (mobile 1.4.4), phai goi qua method
+static void* g_m_get_screenwidth = nullptr;
+static void* g_m_get_screenheight = nullptr;
 
 static void* g_f_active = nullptr;
 static void* g_f_life = nullptr;
@@ -587,6 +590,9 @@ static bool ReadGvmMatrix(float* m11, float* m22, float* m41, float* m42) {
     if (!g_gvm_matrix_field || !g_gvm_zoom_field) {
         void* gvm_class = *(void**)gvm;
         if (gvm_class) {
+            // v3.5: ten field chinh xac tu dump (SpriteViewMatrix) — fuzzy "matrix" bam nham _zoomMatrix
+            if (!g_gvm_matrix_field) g_gvm_matrix_field = Field(gvm_class, "_transformationMatrix");
+            if (!g_gvm_zoom_field)   g_gvm_zoom_field   = Field(gvm_class, "_zoom");
             if (!g_gvm_matrix_field) g_gvm_matrix_field = il2::find_field_fuzzy(gvm_class, "matrix");
             if (!g_gvm_zoom_field)   g_gvm_zoom_field   = il2::find_field_fuzzy(gvm_class, "zoom");
         }
@@ -595,6 +601,8 @@ static bool ReadGvmMatrix(float* m11, float* m22, float* m41, float* m42) {
             void* svm = img ? il2::f_class_from_name(img, "Terraria.Graphics", "SpriteViewMatrix") : nullptr;
             if (!svm) svm = il2::find_class_any_image("Terraria.Graphics", "SpriteViewMatrix");
             if (svm) {
+                if (!g_gvm_matrix_field) g_gvm_matrix_field = Field(svm, "_transformationMatrix");
+                if (!g_gvm_zoom_field)   g_gvm_zoom_field   = Field(svm, "_zoom");
                 if (!g_gvm_matrix_field) g_gvm_matrix_field = il2::find_field_fuzzy(svm, "matrix");
                 if (!g_gvm_zoom_field)   g_gvm_zoom_field   = il2::find_field_fuzzy(svm, "zoom");
             }
@@ -750,6 +758,9 @@ static bool EspInitRuntime() {
 
     if (!g_m_get_myplayer)  g_m_get_myplayer  = il2::f_method_from_name(g_main_class, "get_myPlayer", 0);
     if (!g_m_get_screenpos) g_m_get_screenpos = il2::f_method_from_name(g_main_class, "get_screenPosition", 0);
+    // v3.5: screenWidth/screenHeight la property trong ban mobile 1.4.4
+    if (!g_m_get_screenwidth)  g_m_get_screenwidth  = il2::f_method_from_name(g_main_class, "get_screenWidth", 0);
+    if (!g_m_get_screenheight) g_m_get_screenheight = il2::f_method_from_name(g_main_class, "get_screenHeight", 0);
 
     if (g_npc_class) {
         if (!g_f_active)    g_f_active    = Field(g_npc_class, "active");
@@ -780,12 +791,13 @@ static bool EspInitRuntime() {
     g_rt_ok = g_main_npc_field && g_npc_class
         && g_f_active && g_f_life && g_f_pos && haveScreen;
     if (g_rt_ok) {
-        LOGI("ESP: Runtime ready! | langClass=%d npcNameField=%d locText=%d locVal=%d gameMenu=%d gvm=%d mat=%d zoom=%d sw=%d gz=%d gzt=%d pw=%d ph=%d",
+        LOGI("ESP: Runtime ready! | langClass=%d npcNameField=%d locText=%d locVal=%d gameMenu=%d gvm=%d mat=%d zoom=%d sw=%d swM=%d shM=%d gz=%d gzt=%d pw=%d ph=%d",
              g_lang_class != nullptr, g_lang_npcname_field != nullptr,
              g_localizedtext_class != nullptr, g_localizedtext_value_field != nullptr,
              g_main_gamemenu_field != nullptr, g_main_gvm_field != nullptr,
              g_gvm_matrix_field != nullptr, g_gvm_zoom_field != nullptr,
              g_main_screenwidth_field != nullptr,
+             g_m_get_screenwidth != nullptr, g_m_get_screenheight != nullptr,
              g_main_gamezoom_field != nullptr, g_main_gamezoomtarget_field != nullptr,
              g_player_width_field != nullptr, g_player_height_field != nullptr);
     }
@@ -794,39 +806,96 @@ static bool EspInitRuntime() {
 
 static V2 GetZoom();
 static bool GetPlayerPos(float* px, float* py);
+static float GetGameZoom();
+static bool ReadScreenSize(int32_t* outW, int32_t* outH);
 
-static V2 GetZoom() {
-    float m11, m22, m41, m42;
-    if (ReadGvmMatrix(&m11, &m22, &m41, &m42)) {
-        float ax = fabsf(m11), ay = fabsf(m22);
-        if (ax > 0.05f && ax < 8.0f && ay > 0.05f && ay < 8.0f &&
-            (ax != 1.0f || ay != 1.0f)) return {ax, ay};
+// v3.5: doc screenWidth/screenHeight — ban mobile 1.4.4 la PROPERTY (get_screenWidth/get_screenHeight)
+static bool ReadScreenSize(int32_t* outW, int32_t* outH) {
+    bool okw = false, okh = false;
+    int32_t w = 0, h = 0;
+    if (g_m_get_screenwidth) {
+        void* fp = *(void**)g_m_get_screenwidth;
+        if (fp) {
+            int r = ((int (*)(void*))fp)(g_m_get_screenwidth);
+            if (r > 0 && r <= 10000) { w = (int32_t)r; okw = true; }
+        }
     }
+    if (!okw && g_main_screenwidth_field && il2::f_field_static_get) {
+        int32_t v = 0; il2::f_field_static_get(g_main_screenwidth_field, &v);
+        if (v > 0 && v <= 10000) { w = v; okw = true; }
+    }
+    if (g_m_get_screenheight) {
+        void* fp = *(void**)g_m_get_screenheight;
+        if (fp) {
+            int r = ((int (*)(void*))fp)(g_m_get_screenheight);
+            if (r > 0 && r <= 10000) { h = (int32_t)r; okh = true; }
+        }
+    }
+    if (!okh && g_main_screenheight_field && il2::f_field_static_get) {
+        int32_t v = 0; il2::f_field_static_get(g_main_screenheight_field, &v);
+        if (v > 0 && v <= 10000) { h = v; okh = true; }
+    }
+    if (!okh && okw) h = w;
+    *outW = okw ? w : 0;
+    *outH = okh ? h : 0;
+    return okw;
+}
+
+// v3.5: he so world -> pixel man hinh.
+// Terraria 1.4.4: vung nhin thay = [screenPosition, screenPosition + (screenWidth, screenHeight)] (don vi world),
+// nen he so nhan = surfacePx / screenWidth  ==  GameViewMatrix.Zoom (tu cap nhat theo zoom tung frame)
+static V2 GetZoom() {
+    ImVec2 disp = ImGui::GetIO().DisplaySize;
+    // 1) ty le surface / screenWidth (chinh xac nhat)
+    int32_t tw = 0, th = 0;
+    if (ReadScreenSize(&tw, &th) && tw > 100 && disp.x > 100.0f) {
+        float zx = disp.x / (float)tw;
+        float zy = (th > 100 && disp.y > 100.0f) ? disp.y / (float)th : zx;
+        if (zx > 0.05f && zx < 8.0f && zy > 0.05f && zy < 8.0f) return {zx, zy};
+    }
+    // 2) SpriteViewMatrix._zoom (field chinh xac tu dump)
     if (g_main_gvm_field && g_gvm_zoom_field) {
         void* gvm = nullptr;
         il2::f_field_static_get(g_main_gvm_field, &gvm);
         if (gvm) {
-            V2 z = {1.0f, 1.0f};
+            V2 z = {0.0f, 0.0f};
             if (ReadF2(gvm, g_gvm_zoom_field, &z)) {
                 float ax = fabsf(z.x), ay = fabsf(z.y);
-                if (ax > 0.05f && ax < 8.0f && ay > 0.05f && ay < 8.0f &&
-                    (ax != 1.0f || ay != 1.0f)) return {ax, ay};
+                if (ax > 0.05f && ax < 8.0f && ay > 0.05f && ay < 8.0f) return {ax, ay};
             }
         }
     }
-    if (g_main_screenwidth_field && il2::f_field_static_get) {
-        int32_t sw = 0;
-        il2::f_field_static_get(g_main_screenwidth_field, &sw);
-        ImVec2 disp = ImGui::GetIO().DisplaySize;
-        if (sw > 100 && sw < 8000 && disp.x > 100.0f) {
-            float z = disp.x / (float)sw;
-            if (z > 0.3f && z < 3.0f) return {z, z};
-        }
+    // 3) thanh phan scale trong transformation matrix
+    float m11 = 0.0f, m22 = 0.0f, m41 = 0.0f, m42 = 0.0f;
+    if (ReadGvmMatrix(&m11, &m22, &m41, &m42)) {
+        float ax = fabsf(m11), ay = fabsf(m22);
+        if (ax > 0.05f && ax < 8.0f && ay > 0.05f && ay < 8.0f) return {ax, ay};
     }
+    // 4) GameZoomTarget (gia tri pinch dich den)
+    float gz = GetGameZoom();
+    if (gz > 0.05f && gz < 8.0f) return {gz, gz};
     return {1.0f, 1.0f};
 }
 
+// v3.5: camera THAT = Main.screenPosition (goc tren-trai cua vung nhin, da tinh zoom)
 static V2 GetCam() {
+    // 1) property get_screenPosition — chuan ban mobile 1.4.4
+    if (g_m_get_screenpos) {
+        void* fp = *(void**)g_m_get_screenpos;
+        if (fp) {
+            V2 z = ((V2 (*)(void*))fp)(g_m_get_screenpos);
+            if (z.x == z.x && z.y == z.y &&
+                fabsf(z.x) < 1e7f && fabsf(z.y) < 1e7f) return z;
+        }
+    }
+    // 2) field tinh screenPosition (ban cu neu co)
+    if (g_main_screenpos_field && il2::f_field_static_get) {
+        V2 v = {0.0f, 0.0f};
+        il2::f_field_static_get(g_main_screenpos_field, &v);
+        if (v.x == v.x && v.y == v.y &&
+            fabsf(v.x) < 1e7f && fabsf(v.y) < 1e7f) return v;
+    }
+    // 3) translation trong transformation matrix
     float m11, m22, m41, m42;
     if (ReadGvmMatrix(&m11, &m22, &m41, &m42)) {
         float ax = fabsf(m11), ay = fabsf(m22);
@@ -839,6 +908,7 @@ static V2 GetCam() {
                 fabsf(cam.x) < 1e6f && fabsf(cam.y) < 1e6f) return cam;
         }
     }
+    // 4) uoc luong tu player (sai khi camera lag / zoom)
     float px = 0.0f, py = 0.0f;
     if (GetPlayerPos(&px, &py)) {
         ImVec2 disp = ImGui::GetIO().DisplaySize;
@@ -977,26 +1047,29 @@ static void ScanESPInner(float sw, float sh) {
         pcx = px0 + 10.0f; pcy = py0 + 21.0f;
     }
 
-    // GameZoom thật (pinch)
-    float zoomG = GetGameZoom();
-    float gzRaw = -1.0f, gztRaw = -1.0f;
-    if (g_main_gamezoom_field && il2::f_field_static_get) il2::f_field_static_get(g_main_gamezoom_field, &gzRaw);
-    if (g_main_gamezoomtarget_field && il2::f_field_static_get) il2::f_field_static_get(g_main_gamezoomtarget_field, &gztRaw);
+    // v3.5: camera THAT (screenPosition) + he so zoom THAT, doc moi frame
+    V2 cam = GetCam();
+    V2 zoomV = GetZoom();
+    float zx = zoomV.x > 0.01f ? zoomV.x : 1.0f;
+    float zy = zoomV.y > 0.01f ? zoomV.y : 1.0f;
 
-    // Internal render res vs surface
-    int32_t screenW = 1920, screenH = 1080;
-    if (g_main_screenwidth_field && il2::f_field_static_get)  il2::f_field_static_get(g_main_screenwidth_field,  &screenW);
-    if (g_main_screenheight_field && il2::f_field_static_get) il2::f_field_static_get(g_main_screenheight_field, &screenH);
-    if (screenW <= 0 || screenW > 8000) screenW = 1920;
-    if (screenH <= 0 || screenH > 8000) screenH = 1080;
-    float scaleX = sw / (float)screenW;
-    float scaleY = sh / (float)screenH;
-
-    static bool s_dbg_v34 = false;
-    if (!s_dbg_v34) {
-        s_dbg_v34 = true;
-        LOGI("ESP: DBG v3.4 | pc=%.1f,%.1f | GZ=%.3f GZT=%.3f | screenW=%d screenH=%d | disp=%.0fx%.0f | scale=%.3f,%.3f",
-             pcx, pcy, gzRaw, gztRaw, screenW, screenH, sw, sh, scaleX, scaleY);
+    static bool s_dbg_zoom = false;
+    static float s_last_zx = -1.0f;
+    static double s_last_log_t = -10.0;
+    double now_t = ImGui::GetTime();
+    if ((!s_dbg_zoom || fabsf(zx - s_last_zx) > 0.02f) && now_t - s_last_log_t > 3.0) {
+        s_dbg_zoom = true;
+        s_last_zx = zx;
+        s_last_log_t = now_t;
+        float gx = 0.0f, gy = 0.0f;
+        if (g_main_gvm_field && g_gvm_zoom_field) {
+            void* gvm = nullptr;
+            il2::f_field_static_get(g_main_gvm_field, &gvm);
+            V2 z2 = {0.0f, 0.0f};
+            if (gvm && ReadF2(gvm, g_gvm_zoom_field, &z2)) { gx = z2.x; gy = z2.y; }
+        }
+        LOGI("ESP: cam=%.1f,%.1f | zoom=%.4f | gvm=%.3f,%.3f | disp=%.0fx%.0f | pc=%.1f,%.1f",
+             cam.x, cam.y, zx, gx, gy, sw, sh, pcx, pcy);
     }
 
     g_scan_stage = 3;
@@ -1067,14 +1140,15 @@ static void ScanESPInner(float sw, float sh) {
         ReadI32(npc, g_f_height, &h);
         if (w <= 0 || h <= 0 || w > 8192 || h > 8192) continue;
 
-        // v3.4 projection — công thức chuẩn Terraria mobile:
-        // pixel = (world - playerCenter) * (surface/screen) * GameZoom + surface/2
-        float bw = (float)w * scaleX * zoomG;
-        float bh = (float)h * scaleY * zoomG;
+        // v3.5 projection — dung chuan Terraria 1.4.4:
+        // pixel = (world - screenPosition) * zoom   (zoom = surfacePx / screenWidth)
+        // screenPosition la goc tren-trai cua vung nhin (da tinh zoom) -> box bam chinh xac khi zoom
+        float bw = (float)w * zx;
+        float bh = (float)h * zy;
         float wx = pos.x + w * 0.5f;
         float wy = pos.y + h * 0.5f;
-        float cx = (wx - pcx) * scaleX * zoomG + sw * 0.5f;
-        float cy = (wy - pcy) * scaleY * zoomG + sh * 0.5f;
+        float cx = (wx - cam.x) * zx;
+        float cy = (wy - cam.y) * zy;
 
         float dcx = pos.x + w * 0.5f - px;
         float dcy = pos.y + h * 0.5f - py;
@@ -1547,7 +1621,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v3.4 gz-scale-nameidx (2026-12-17) ===");
+    LOGI("=== native-lib v3.5 zoomfix (2026-12-17) ===");
     return JNI_VERSION_1_6;
 }
 
