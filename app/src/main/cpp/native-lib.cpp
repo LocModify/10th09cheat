@@ -86,7 +86,7 @@ static const ImU32 COL_ACCENT     = IM_COL32(74, 118, 224, 255);
 static const ImU32 COL_TAB_IDLE   = IM_COL32(20, 24, 38, 255);
 static const ImU32 COL_TAB_HOVER  = IM_COL32(34, 42, 64, 255);
 static const ImU32 COL_TEXT_WHITE = IM_COL32(255, 255, 255, 255);
-static const char* MENU_TITLE     = "Terraria Mod Menu v3.3";
+static const char* MENU_TITLE     = "Terraria Mod Menu v3.4";
 static const float TAB_FONT_SIZE  = 22.0f;
 
 static ImU32 LerpCol(ImU32 a, ImU32 b, float f) {
@@ -389,6 +389,12 @@ static void* g_set_projnpc = nullptr;
 static void* g_main_gvm_field = nullptr;
 static void* g_gvm_zoom_field = nullptr;
 static void* g_gvm_matrix_field = nullptr;
+
+// v3.4
+static void* g_main_gamezoom_field = nullptr;
+static void* g_main_gamezoomtarget_field = nullptr;
+static void* g_player_width_field = nullptr;
+static void* g_player_height_field = nullptr;
 
 static volatile int  g_scan_stage = 0;
 static volatile int  g_npc_len = -1;
@@ -731,6 +737,17 @@ static bool EspInitRuntime() {
     if (!g_main_gvm_field) g_main_gvm_field = il2::find_field_fuzzy(g_main_class, "GameViewMatrix");
     if (!g_main_gvm_field) g_main_gvm_field = il2::find_field_fuzzy(g_main_class, "ViewMatrix");
 
+    // v3.4 — GameZoom (pinch zoom thật)
+    if (!g_main_gamezoom_field) g_main_gamezoom_field = Field(g_main_class, "GameZoom");
+    if (!g_main_gamezoom_field) g_main_gamezoom_field = il2::find_field_fuzzy(g_main_class, "GameZoom");
+    if (!g_main_gamezoomtarget_field) g_main_gamezoomtarget_field = Field(g_main_class, "GameZoomTarget");
+    if (!g_main_gamezoomtarget_field) g_main_gamezoomtarget_field = il2::find_field_fuzzy(g_main_class, "GameZoomTarget");
+
+    if (g_player_class) {
+        if (!g_player_width_field)  g_player_width_field  = Field(g_player_class, "width");
+        if (!g_player_height_field) g_player_height_field = Field(g_player_class, "height");
+    }
+
     if (!g_m_get_myplayer)  g_m_get_myplayer  = il2::f_method_from_name(g_main_class, "get_myPlayer", 0);
     if (!g_m_get_screenpos) g_m_get_screenpos = il2::f_method_from_name(g_main_class, "get_screenPosition", 0);
 
@@ -763,12 +780,14 @@ static bool EspInitRuntime() {
     g_rt_ok = g_main_npc_field && g_npc_class
         && g_f_active && g_f_life && g_f_pos && haveScreen;
     if (g_rt_ok) {
-        LOGI("ESP: Runtime ready! | langClass=%d npcNameField=%d locText=%d locVal=%d gameMenu=%d gvm=%d mat=%d zoom=%d sw=%d",
+        LOGI("ESP: Runtime ready! | langClass=%d npcNameField=%d locText=%d locVal=%d gameMenu=%d gvm=%d mat=%d zoom=%d sw=%d gz=%d gzt=%d pw=%d ph=%d",
              g_lang_class != nullptr, g_lang_npcname_field != nullptr,
              g_localizedtext_class != nullptr, g_localizedtext_value_field != nullptr,
              g_main_gamemenu_field != nullptr, g_main_gvm_field != nullptr,
              g_gvm_matrix_field != nullptr, g_gvm_zoom_field != nullptr,
-             g_main_screenwidth_field != nullptr);
+             g_main_screenwidth_field != nullptr,
+             g_main_gamezoom_field != nullptr, g_main_gamezoomtarget_field != nullptr,
+             g_player_width_field != nullptr, g_player_height_field != nullptr);
     }
     return g_rt_ok;
 }
@@ -852,6 +871,45 @@ static bool GetPlayerPos(float* px, float* py) {
     return true;
 }
 
+// v3.4
+static float GetGameZoom() {
+    if (g_main_gamezoom_field && il2::f_field_static_get) {
+        float z = 1.0f;
+        il2::f_field_static_get(g_main_gamezoom_field, &z);
+        if (z > 0.05f && z < 8.0f) return z;
+    }
+    if (g_main_gamezoomtarget_field && il2::f_field_static_get) {
+        float z = 1.0f;
+        il2::f_field_static_get(g_main_gamezoomtarget_field, &z);
+        if (z > 0.05f && z < 8.0f) return z;
+    }
+    return 1.0f;
+}
+
+static bool GetPlayerCenter(float* pcx, float* pcy) {
+    if (!g_main_player_field || !g_player_arr_class || !g_player_pos_field || !il2::f_field_static_get) return false;
+    void* arr = nullptr;
+    il2::f_field_static_get(g_main_player_field, &arr);
+    void* data = nullptr; int len = 0;
+    if (!ReadArrayHeader(arr, g_player_arr_class, &data, &len)) return false;
+    int my = -1;
+    if (g_main_myplayer_field) il2::f_field_static_get(g_main_myplayer_field, &my);
+    if (my < 0) my = 0;
+    if (my >= len) return false;
+    void* p = ((void**)data)[my];
+    if (!p) return false;
+    V2 pos = {0.0f, 0.0f};
+    if (!ReadF2(p, g_player_pos_field, &pos)) return false;
+    int32_t pw = 20, ph = 42;
+    if (g_player_width_field)  ReadI32(p, g_player_width_field,  &pw);
+    if (g_player_height_field) ReadI32(p, g_player_height_field, &ph);
+    if (pw <= 0 || pw > 1000) pw = 20;
+    if (ph <= 0 || ph > 1000) ph = 42;
+    *pcx = pos.x + pw * 0.5f;
+    *pcy = pos.y + ph * 0.5f;
+    return true;
+}
+
 static bool NameMatchesToggled(const char* nm) {
     if (!nm || !nm[0]) return false;
     for (int i = 0; i < npc_count; i++) {
@@ -911,27 +969,40 @@ static void ScanESPInner(float sw, float sh) {
     g_npc_len = npcLen;
     g_scan_stage = 2;
 
-    static bool s_dbg_v33 = false;
-    if (!s_dbg_v33) {
-        s_dbg_v33 = true;
-        ImVec2 disp = ImGui::GetIO().DisplaySize;
-        float dpx = 0, dpy = 0; GetPlayerPos(&dpx, &dpy);
-        V2 cam = GetCam();
-        V2 zoom = GetZoom();
-        int32_t sw_log = 0;
-        if (g_main_screenwidth_field && il2::f_field_static_get) il2::f_field_static_get(g_main_screenwidth_field, &sw_log);
-        LOGI("ESP: DBG v3.3 | cam=%.1f,%.1f | zoom=%.3f,%.3f | ply=%.1f,%.1f | disp=%.0fx%.0f | screenW=%d",
-             cam.x, cam.y, zoom.x, zoom.y, dpx, dpy, disp.x, disp.y, sw_log);
+    // Player center — camera anchor
+    float pcx = 0.0f, pcy = 0.0f;
+    if (!GetPlayerCenter(&pcx, &pcy)) {
+        float px0 = 0.0f, py0 = 0.0f;
+        if (!GetPlayerPos(&px0, &py0)) return;
+        pcx = px0 + 10.0f; pcy = py0 + 21.0f;
     }
 
-    V2 cam = GetCam();
-    V2 zoom = GetZoom();
+    // GameZoom thật (pinch)
+    float zoomG = GetGameZoom();
+    float gzRaw = -1.0f, gztRaw = -1.0f;
+    if (g_main_gamezoom_field && il2::f_field_static_get) il2::f_field_static_get(g_main_gamezoom_field, &gzRaw);
+    if (g_main_gamezoomtarget_field && il2::f_field_static_get) il2::f_field_static_get(g_main_gamezoomtarget_field, &gztRaw);
+
+    // Internal render res vs surface
+    int32_t screenW = 1920, screenH = 1080;
+    if (g_main_screenwidth_field && il2::f_field_static_get)  il2::f_field_static_get(g_main_screenwidth_field,  &screenW);
+    if (g_main_screenheight_field && il2::f_field_static_get) il2::f_field_static_get(g_main_screenheight_field, &screenH);
+    if (screenW <= 0 || screenW > 8000) screenW = 1920;
+    if (screenH <= 0 || screenH > 8000) screenH = 1080;
+    float scaleX = sw / (float)screenW;
+    float scaleY = sh / (float)screenH;
+
+    static bool s_dbg_v34 = false;
+    if (!s_dbg_v34) {
+        s_dbg_v34 = true;
+        LOGI("ESP: DBG v3.4 | pc=%.1f,%.1f | GZ=%.3f GZT=%.3f | screenW=%d screenH=%d | disp=%.0fx%.0f | scale=%.3f,%.3f",
+             pcx, pcy, gzRaw, gztRaw, screenW, screenH, sw, sh, scaleX, scaleY);
+    }
+
     g_scan_stage = 3;
-
-    float px = 0.0f, py = 0.0f;
-    GetPlayerPos(&px, &py);
-
+    float px = pcx, py = pcy;
     bool npcFilterOn = AnyNpcToggled();
+    static bool s_dbg_name = false;
 
     for (int i = 0; i < npcLen; i++) {
         void* npc = ((void**)npcData)[i];
@@ -968,8 +1039,14 @@ static void ScanESPInner(float sw, float sh) {
             || InIdList(kCritterIds, sizeof(kCritterIds) / sizeof(int), netID);
         bool isProjNpc = GetSetBool(g_set_projnpc, netID);
 
+        // v3.4: Lang.npcName index theo TYPE, không phải netID
         char nm[64]; nm[0] = 0;
-        bool got_name = ReadNpcName(npc, netID, nm, sizeof(nm));
+        int nameIdx = (type > 0) ? type : netID;
+        bool got_name = ReadNpcName(npc, nameIdx, nm, sizeof(nm));
+        if (!s_dbg_name && netID > 0) {
+            s_dbg_name = true;
+            LOGI("ESP: name test | type=%d netID=%d idx=%d got=%d nm='%s'", type, netID, nameIdx, got_name, nm);
+        }
 
         if (town) {
             if (!npcFilterOn || !got_name || !NameMatchesToggled(nm)) continue;
@@ -990,9 +1067,14 @@ static void ScanESPInner(float sw, float sh) {
         ReadI32(npc, g_f_height, &h);
         if (w <= 0 || h <= 0 || w > 8192 || h > 8192) continue;
 
-        float bw = w * zoom.x, bh = h * zoom.y;
-        float cx = (pos.x - cam.x) * zoom.x + bw * 0.5f;
-        float cy = (pos.y - cam.y) * zoom.y + bh * 0.5f;
+        // v3.4 projection — công thức chuẩn Terraria mobile:
+        // pixel = (world - playerCenter) * (surface/screen) * GameZoom + surface/2
+        float bw = (float)w * scaleX * zoomG;
+        float bh = (float)h * scaleY * zoomG;
+        float wx = pos.x + w * 0.5f;
+        float wy = pos.y + h * 0.5f;
+        float cx = (wx - pcx) * scaleX * zoomG + sw * 0.5f;
+        float cy = (wy - pcy) * scaleY * zoomG + sh * 0.5f;
 
         float dcx = pos.x + w * 0.5f - px;
         float dcy = pos.y + h * 0.5f - py;
@@ -1465,7 +1547,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v3.3 cam-player-zoom-sw (2026-12-16) ===");
+    LOGI("=== native-lib v3.4 gz-scale-nameidx (2026-12-17) ===");
     return JNI_VERSION_1_6;
 }
 
