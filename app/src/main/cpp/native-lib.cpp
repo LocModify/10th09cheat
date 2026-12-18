@@ -94,7 +94,7 @@ static const ImU32 COL_ACCENT     = IM_COL32(74, 118, 224, 255);
 static const ImU32 COL_TAB_IDLE   = IM_COL32(20, 24, 38, 255);
 static const ImU32 COL_TAB_HOVER  = IM_COL32(34, 42, 64, 255);
 static const ImU32 COL_TEXT_WHITE = IM_COL32(255, 255, 255, 255);
-static const char* MENU_TITLE     = "Terraria Mod Menu v3.15";
+static const char* MENU_TITLE     = "Terraria Mod Menu v3.16";
 static const float TAB_FONT_SIZE  = 22.0f;
 
 static const ImU32 COL_LINE        = IM_COL32(255, 255, 255, 110);
@@ -422,6 +422,8 @@ static void* g_main_screenpos_field = nullptr;
 static void* g_main_screenwidth_field = nullptr;
 static void* g_main_screenheight_field = nullptr;
 static void* g_main_gamemenu_field = nullptr;
+static void* g_main_maxtilesx_field = nullptr;
+static void* g_main_maxtilesy_field = nullptr;
 
 static void* g_lang_npcname_field = nullptr;
 static void* g_localizedtext_value_field = nullptr;
@@ -813,6 +815,8 @@ static bool EspInitRuntime() {
     if (!g_main_screenheight_field) g_main_screenheight_field = Field(g_main_class, "screenHeight");
     if (!g_main_gamemenu_field) g_main_gamemenu_field = Field(g_main_class, "gameMenu");
     if (!g_main_gamemenu_field) g_main_gamemenu_field = il2::find_field_fuzzy(g_main_class, "gameMenu");
+    if (!g_main_maxtilesx_field) g_main_maxtilesx_field = Field(g_main_class, "maxTilesX");
+    if (!g_main_maxtilesy_field) g_main_maxtilesy_field = Field(g_main_class, "maxTilesY");
 
     if (!g_main_gvm_field) g_main_gvm_field = Field(g_main_class, "GameViewMatrix");
     if (!g_main_gvm_field) g_main_gvm_field = il2::find_field_fuzzy(g_main_class, "GameViewMatrix");
@@ -881,7 +885,7 @@ static bool EspInitRuntime() {
     g_rt_ok = g_main_npc_field && g_npc_class
         && g_f_active && g_f_life && g_f_pos && haveCam;
     if (g_rt_ok) {
-        LOGI("ESP: Runtime ready! v3.15 | luCls=%d lugSP=%d gvm=%d sw=%d sh=%d dir=%d",
+        LOGI("ESP: Runtime ready! v3.16 | luCls=%d lugSP=%d gvm=%d sw=%d sh=%d dir=%d",
              g_localuser_class != nullptr, g_lugs_screenpos_field != nullptr,
              g_main_gvm_field != nullptr, g_main_screenwidth_field != nullptr,
              g_main_screenheight_field != nullptr, g_player_direction_field != nullptr);
@@ -1176,7 +1180,7 @@ static void ScanESPInner(float sw, float sh) {
         s_dbg_zoom = true;
         s_last_zx = zx;
         s_last_log_t = now_t;
-        LOGI("ESP v3.15: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
+        LOGI("ESP v3.16: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
              cam.x, cam.y, zx, sw, sh, pcx, pcy);
     }
 
@@ -1291,11 +1295,18 @@ struct SummonEntry { const char* name; int32_t id; };
 static void* g_m_npc_newnpc = nullptr;
 static bool g_summon_init_tried = false;
 static int s_spawn_stagger = 0;
-// v3.15: field de an NPC town vao cho spawn (chong teleport ra mep map)
+// v3.16: field de an NPC town vao cho spawn (chong teleport ra mep map)
 static void* g_npc_homeless_field = nullptr;
 static void* g_npc_homedespawn_field = nullptr;
 static void* g_npc_hometilex_field = nullptr;
 static void* g_npc_hometiley_field = nullptr;
+// v3.16: dung de tim vi tri spawn HOP LE + source chuan
+static void* g_worldgen_class = nullptr;
+static void* g_m_solidtile = nullptr;    // WorldGen.SolidTile(int i, int j, bool noDoors)
+static void* g_m_src_town = nullptr;     // NPC.GetSpawnSourceForTownSpawn()
+static void* g_m_src_natural = nullptr;  // NPC.GetSpawnSourceForNaturalSpawn()
+static void* g_m_src_boss = nullptr;     // NPC.GetBossSpawnSource(int targetPlayerIndex)
+static int32_t ReadStaticI32Field(void* field, int32_t def);  // khai bao truoc (dinh nghia duoi)
 
 // v3.14: ID chuan theo bang NPCID cua ban game 1.4.6 (trich tu dump.cs) —
 // rat nhieu ID da doi so voi wiki PC cu nen truoc day spawn nham quai
@@ -1360,10 +1371,26 @@ static bool EnsureSummonReady() {
     if (best) {
         g_m_npc_newnpc = best;
         LOGI("Summon: NewNPC method found, params=%d", bestParams);
-        return true;
+    } else {
+        LOGE("Summon: NPC.NewNPC NOT found");
+        return false;
     }
-    LOGE("Summon: NPC.NewNPC NOT found");
-    return false;
+
+    // v3.16: WorldGen.SolidTile + cac factory IEntitySource chuan cua game
+    void* img = il2::game_image();
+    if (!g_worldgen_class && img) g_worldgen_class = il2::f_class_from_name(img, "Terraria", "WorldGen");
+    if (!g_worldgen_class) g_worldgen_class = il2::find_class_any_image("Terraria", "WorldGen");
+    if (g_worldgen_class && !g_m_solidtile)
+        g_m_solidtile = il2::f_method_from_name(g_worldgen_class, "SolidTile", 3);
+    if (!g_m_src_town)    g_m_src_town    = il2::f_method_from_name(g_npc_class, "GetSpawnSourceForTownSpawn", 0);
+    if (!g_m_src_natural) g_m_src_natural = il2::f_method_from_name(g_npc_class, "GetSpawnSourceForNaturalSpawn", 0);
+    if (!g_m_src_boss)    g_m_src_boss    = il2::f_method_from_name(g_npc_class, "GetBossSpawnSource", 1);
+    LOGI("Summon: helpers | solidTile=%d srcTown=%d srcNat=%d srcBoss=%d maxTiles=%d/%d",
+         g_m_solidtile != nullptr, g_m_src_town != nullptr, g_m_src_natural != nullptr,
+         g_m_src_boss != nullptr,
+         (int)ReadStaticI32Field(g_main_maxtilesx_field, 0),
+         (int)ReadStaticI32Field(g_main_maxtilesy_field, 0));
+    return true;
 }
 
 static bool StyledButton(const char* label, ImVec2 size, float fontSize = 20.0f) {
@@ -1397,6 +1424,44 @@ static bool StyledButton(const char* label, ImVec2 size, float fontSize = 20.0f)
     DrawCenterText(dl, bb.Min, size, fontSize, label, IM_COL32(255, 255, 255, 255));
 
     return pressed;
+}
+
+// v3.16: doc field static int (maxTilesX/maxTilesY/myPlayer...) an toan
+static int32_t ReadStaticI32Field(void* field, int32_t def) {
+    if (!field || !il2::f_field_static_get) return def;
+    int32_t v = def;
+    il2::f_field_static_get(field, &v);
+    return (v > 0 && v < 1000000) ? v : def;
+}
+
+// v3.16: goi WorldGen.SolidTile(i, j, false) qua runtime_invoke (3 tham so value type)
+static bool TileSolidAt(int32_t tx, int32_t ty) {
+    if (!g_m_solidtile || !il2::f_runtime_invoke) return false;
+    int32_t i = tx, j = ty;
+    uint8_t nod = 0;
+    void* args[3] = { &i, &j, &nod };
+    void* exc = nullptr;
+    void* ret = il2::f_runtime_invoke(g_m_solidtile, nullptr, args, &exc);
+    if (exc || !ret) return false;
+#ifdef __LP64__
+    return *(volatile uint8_t*)((char*)ret + 0x10) != 0;   // bool boxed sau header
+#else
+    return *(volatile uint8_t*)((char*)ret + 0x08) != 0;
+#endif
+}
+
+// v3.16: vung body (tu chan tro lên hUp o, rong 2*halfW+1 o) co trong khong?
+// NewNPC dat NPC theo BOTTOM-CENTER: X = tam ngang, Y = chan => chi can cac o
+// PHI TREN chan phai trong. O chan (fy) la dat hoac trong deu duoc (san nha).
+static bool SpawnBoxFree(int32_t centerX, int32_t feetY, int halfW, int hUp,
+                         int32_t mtx, int32_t mty) {
+    int32_t cx = centerX / 16;
+    int32_t fy = feetY / 16;
+    if (cx < halfW + 2 || fy < hUp + 2 || cx > mtx - halfW - 3 || fy > mty - 3) return false;
+    for (int j = fy - hUp; j <= fy - 1; j++)
+        for (int i = cx - halfW; i <= cx + halfW; i++)
+            if (TileSolidAt(i, j)) return false;
+    return true;
 }
 
 static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
@@ -1433,36 +1498,111 @@ static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
         if (ReadI32(player, g_player_direction_field, &d)) dir = (d >= 0) ? 1 : -1;
     }
 
-    // v3.14: vi tri spawn theo yeu cau
-    //  - Town NPC: xuat hien NGAY TRUOC MAT (luon phia truoc, cung do cao)
-    //  - Boss: xa an toan 480px+ va tren cao — khong roi len nguoi choi
-    //  - Enemy: xa an toan 320px+ va tren cao
-    // Lech dan cac lan spam theo HUONG NHIN, khong bao gio lui ve phia nguoi choi
-    // (trv3.13b: sy cong xuong den +128px -> NPC bi chon xuong dat, sx cong
-    //  duong bat ke huong -> spawn chen vao nguoi choi)
-    int32_t X, Y;
+    // v3.16 FIX SPAWN SAI CHO — 3 nguyen nhan da xac nhan:
+    //  1) NewNPC 1.4.4 dat NPC theo BOTTOM-CENTER: X = tam ngang, Y = CHAN NPC
+    //     (trc day truyen Y = tam nguoi choi -> NPC noi lu lung 1 o)
+    //  2) Khong kiem tra o dat -> spawn vao tuong/ dat -> game day NPC bay len
+    //     mat dat (video: NPC xuat hien tren noc) hoac ra ngoai the gioi khi
+    //     dung o mep bien/quay ra ngoai map -> "titan ngoai map"
+    //  3) Nha cua town NPC = tile (0,0) -> dem/mua NPC offscreen teleport ve goc map
+    // Cach fix: chan = tam nguoi choi + nua chieu cao; thu lan luot cac vi tri
+    // ung vien (truoc/ sau/ tren), kiem tra vung body trong bang WorldGen.SolidTile,
+    // gioi han trong pham vi the gioi -> chi nhan vi tri dau tien trong sach.
+    // (player/dir da lay o tren; day chi them chieu cao nguoi choi -> chan)
+    float phh = 21.0f;
+    if (player && g_player_height_field) {
+        int32_t ph = 42;
+        if (ReadI32(player, g_player_height_field, &ph) && ph > 0 && ph < 1000)
+            phh = ph * 0.5f;
+    }
+    float feetY = pcy + phh;
+
+    int32_t mtx = ReadStaticI32Field(g_main_maxtilesx_field, 8400);
+    int32_t mty = ReadStaticI32Field(g_main_maxtilesy_field, 2400);
+
+    int hw = is_town ? 1 : 2;                       // ban rong check: town 3 o, boss/enemy 5 o
+    int hu = is_town ? 3 : (is_boss ? 5 : 4);       // so o body phia tren chan
+
+    int32_t cand[9][2];
+    int32_t stag = (int32_t)(s_spawn_stagger % 5);
     if (is_town) {
-        X = (int32_t)(pcx + dir * (96 + (s_spawn_stagger % 3) * 40));
-        Y = (int32_t)(pcy);
+        int32_t d0 = 64 + (int32_t)(s_spawn_stagger % 3) * 32;
+        int32_t C[9][2] = {
+            { d0, 0}, { d0 + 48, 0}, { -d0, 0},
+            { d0, -48}, { d0 + 48, -48}, { -d0, -48},
+            { 0, -96}, { d0, -160}, { 0, -192}
+        };
+        memcpy(cand, C, sizeof(C));
     } else if (is_boss) {
-        X = (int32_t)(pcx + dir * (480 + (s_spawn_stagger % 5) * 80));
-        Y = (int32_t)(pcy - 192 - (s_spawn_stagger / 5) * 24);
+        int32_t d0 = 320 + stag * 64;
+        int32_t C[9][2] = {
+            { d0, -192}, { d0 + 128, -192}, { -d0, -160},
+            { d0, -320}, { 0, -320}, { d0, -96},
+            { -d0 - 128, -96}, { 0, -480}, { d0 + 256, -128}
+        };
+        memcpy(cand, C, sizeof(C));
     } else {
-        X = (int32_t)(pcx + dir * (320 + (s_spawn_stagger % 5) * 64));
-        Y = (int32_t)(pcy - 96 - (s_spawn_stagger / 5) * 24);
+        int32_t d0 = 192 + stag * 48;
+        int32_t C[9][2] = {
+            { d0, -96}, { d0 + 96, -96}, { -d0, -80},
+            { d0, -192}, { 0, -160}, { d0, -32},
+            { -d0 - 96, -32}, { 0, -288}, { d0 + 192, -128}
+        };
+        memcpy(cand, C, sizeof(C));
+    }
+
+    int32_t X = 0, Y = 0;
+    int used = -1;
+    for (int c = 0; c < 9; c++) {
+        int32_t cx = (int32_t)(pcx + dir * cand[c][0]);
+        int32_t fy = (int32_t)(feetY + cand[c][1]);
+        if (SpawnBoxFree(cx, fy, hw, hu, mtx, mty)) { X = cx; Y = fy; used = c; break; }
+    }
+    if (used < 0) {
+        // Fallback: chan truoc mat, keo vo trong the gioi (khong bao gio ra ngoai map)
+        int32_t cx = (int32_t)(pcx + dir * 64);
+        int32_t fy = (int32_t)(feetY);
+        int32_t tcx = cx / 16, tfy = fy / 16;
+        if (tcx < 2) tcx = 2;
+        if (tcx > mtx - 3) tcx = mtx - 3;
+        if (tfy < 3) tfy = 3;
+        if (tfy > mty - 3) tfy = mty - 3;
+        X = tcx * 16;
+        Y = tfy * 16;
+        LOGI("Summon: khong tim duoc cho trong -> fallback clamp (%d,%d)", X, Y);
     }
     s_spawn_stagger = (s_spawn_stagger + 1) % 25;
 
     int pc = il2::f_method_get_param_count ? il2::f_method_get_param_count(g_m_npc_newnpc) : 10;
     if (pc < 4 || pc > 16) { g_in_esp_scan = 0; return false; }
 
-    void* src = nullptr;
     int32_t startVal = 0;
     float aiVal = 0.0f;
     int32_t targetVal = 255;
 
+    // v3.16: IEntitySource lay bang factory cua game (dump.cs co san):
+    //  - town : NPC.GetSpawnSourceForTownSpawn()
+    //  - boss : NPC.GetBossSpawnSource(myPlayer) ; enemy : GetSpawnSourceForNaturalSpawn()
+    // Trc day truyen &src (dia chi stack lam object rac) — sai quy uoc il2cpp
+    // (tham so reference phai truyen con tro object TRUC TIEP).
+    void* src = nullptr;
+    void* sexc = nullptr;
+    if (is_town) {
+        if (g_m_src_town)
+            src = il2::f_runtime_invoke(g_m_src_town, nullptr, nullptr, &sexc);
+    } else {
+        int32_t myIdx = ReadStaticI32Field(g_main_myplayer_field, 0);
+        if (g_m_src_boss) {
+            void* sargs[1] = { &myIdx };
+            src = il2::f_runtime_invoke(g_m_src_boss, nullptr, sargs, &sexc);
+        }
+        if ((!src || sexc) && g_m_src_natural)
+            src = il2::f_runtime_invoke(g_m_src_natural, nullptr, nullptr, &sexc);
+    }
+    if (sexc || !src) LOGI("Summon: dung null IEntitySource (factory loi/ khong co)");
+
     void* args[16] = {nullptr};
-    args[0] = &src;
+    args[0] = src;          // reference param: truyen object truc tiep (NULL cung ok)
     args[1] = &X;
     args[2] = &Y;
     args[3] = &type;
@@ -1475,8 +1615,8 @@ static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
     for (int i = 10; i < pc; i++) args[i] = &aiVal;
 
     void* exc = nullptr;
-    LOGI("Summon: calling NewNPC type=%d X=%d Y=%d player=(%.0f,%.0f) pc=%d dir=%d",
-         type, X, Y, pcx, pcy, pc, dir);
+    LOGI("Summon: calling NewNPC type=%d X=%d Y=%d player=(%.0f,%.0f) feet=%.0f pc=%d dir=%d cand=%d src=%d",
+         type, X, Y, pcx, pcy, feetY, pc, dir, used, src != nullptr);
     void* retobj = il2::f_runtime_invoke(g_m_npc_newnpc, nullptr, args, &exc);
     g_in_esp_scan = 0;
 
@@ -1486,11 +1626,12 @@ static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
     }
     LOGI("Summon: OK type=%d at X=%d Y=%d", type, X, Y);
 
-    // v3.15: FIX NPC BI GAME KEO RA MEP MAP — town NPC moi spawn co
-    // homeTileX/Y = 0 ("nha" tai tile 0 = goc tren trai the gioi), AI town
-    // NPC thay no o xa nha se teleport no ra goc map. Ghi lai ngay sau khi
-    // spawn: nha = vi tri nguoi choi, homeless=true (chuan cua mod Terraria
-    // khi NewNPC town NPC), homelessDespawn=false de khong tu bien mat.
+    // v3.16: FIX NPC BI GAME KEO RA MEP MAP (hoan thien v3.15) — wiki: town NPC
+    // co nha (homeTileX/Y) khi offscreen dem/mua se TELEPORT VE NHA; NPC spawn
+    // bang mod co nha = tile (0,0) => ve goc tren trai the gioi = "titan map".
+    // Ngoai ra homeless=true chi duoc 1 NPC homeless trong the gioi + co the bi
+    // dua ra di. => home = dung o spawn (truoc mat), homeless = FALSE,
+    // homelessDespawn = false (khong tu bien mat).
     if (is_town && il2::f_field_set_value && il2::f_field_static_get) {
 #ifdef __LP64__
         const int kBoxedOff = 0x10;   // boxed int32 sau Il2CppObject header
@@ -1508,15 +1649,15 @@ static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
                 if (!g_npc_homedespawn_field) g_npc_homedespawn_field = Field(g_npc_class, "homelessDespawn");
                 if (!g_npc_hometilex_field)   g_npc_hometilex_field   = Field(g_npc_class, "homeTileX");
                 if (!g_npc_hometiley_field)   g_npc_hometiley_field   = Field(g_npc_class, "homeTileY");
-                uint8_t flag1 = 1, flag0 = 0;
-                int32_t tx = (int32_t)(pcx / 16.0f);
-                int32_t ty = (int32_t)(pcy / 16.0f);
+                uint8_t flag0 = 0;
+                int32_t tx = X / 16;
+                int32_t ty = Y / 16;
                 int fixed_cnt = 0;
                 if (g_npc_hometilex_field)   { il2::f_field_set_value(npcObj, g_npc_hometilex_field, &tx); fixed_cnt++; }
                 if (g_npc_hometiley_field)   { il2::f_field_set_value(npcObj, g_npc_hometiley_field, &ty); fixed_cnt++; }
-                if (g_npc_homeless_field)    { il2::f_field_set_value(npcObj, g_npc_homeless_field, &flag1); fixed_cnt++; }
+                if (g_npc_homeless_field)    { il2::f_field_set_value(npcObj, g_npc_homeless_field, &flag0); fixed_cnt++; }  // v3.16: KHONG homeless
                 if (g_npc_homedespawn_field) { il2::f_field_set_value(npcObj, g_npc_homedespawn_field, &flag0); fixed_cnt++; }
-                LOGI("Summon: town home -> tile (%d,%d), fixed %d/4 fields", tx, ty, fixed_cnt);
+                LOGI("Summon: town home -> spawn tile (%d,%d), homeless=0, fixed %d/4 fields", tx, ty, fixed_cnt);
             }
         } else {
             LOGE("Summon: town fix skip (idx=%d arr=%p len=%d)", idx, arr, nlen);
@@ -2033,7 +2174,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v3.15 town-home-fix (2026-12-18) ===");
+    LOGI("=== native-lib v3.16 spawn-fix (2026-12-18) ===");
     return JNI_VERSION_1_6;
 }
 
