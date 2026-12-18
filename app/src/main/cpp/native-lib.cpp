@@ -57,11 +57,15 @@ static int current_tab = 0;
 static bool is_hooked = false;
 static auto last_frame_time = std::chrono::high_resolution_clock::now();
 
+// v3.8: tat het mac dinh — vao game khong tu bat gi
 static bool esp_enabled = false;
 static bool esp_enemies = false;
 static bool esp_enemy_count = false;
 static bool esp_boss = false;
-static bool esp_settings[8] = {false,true,false,true,true,true,true,false}; // Line,Box,_,HPBar,HPText,Names,Dist,BossInd - Box/ten/HP bat san de cai moi thay APK khong bi trang
+static bool esp_settings[8] = {false, false, false, false, false, false, false, false};
+
+// v3.8: he so phong to box quanh NPC cho bao quat sprite
+static float ESP_BOX_SCALE = 1.35f;
 
 static bool item_toggles[6] = {false};
 static const char* item_names[] = {
@@ -86,8 +90,16 @@ static const ImU32 COL_ACCENT     = IM_COL32(74, 118, 224, 255);
 static const ImU32 COL_TAB_IDLE   = IM_COL32(20, 24, 38, 255);
 static const ImU32 COL_TAB_HOVER  = IM_COL32(34, 42, 64, 255);
 static const ImU32 COL_TEXT_WHITE = IM_COL32(255, 255, 255, 255);
-static const char* MENU_TITLE     = "Terraria Mod Menu v3.7";
+static const char* MENU_TITLE     = "Terraria Mod Menu v3.8";
 static const float TAB_FONT_SIZE  = 22.0f;
+
+// v3.8: mau line + distance moi — sang, dam, ro
+static const ImU32 COL_LINE_ENEMY   = IM_COL32(255, 90, 90, 220);   // do hong dam
+static const ImU32 COL_LINE_BOSS    = IM_COL32(220, 130, 255, 230); // tim
+static const ImU32 COL_LINE_TOWN    = IM_COL32(120, 255, 160, 220); // xanh la
+static const ImU32 COL_DIST_ENEMY   = IM_COL32(255, 210, 90, 255);  // vang
+static const ImU32 COL_DIST_BOSS    = IM_COL32(230, 160, 255, 255);
+static const ImU32 COL_DIST_TOWN    = IM_COL32(150, 255, 190, 255);
 
 static ImU32 LerpCol(ImU32 a, ImU32 b, float f) {
     int ar = a & 0xFF, ag = (a >> 8) & 0xFF, ab = (a >> 16) & 0xFF, aa = (a >> 24) & 0xFF;
@@ -97,7 +109,7 @@ static ImU32 LerpCol(ImU32 a, ImU32 b, float f) {
 }
 
 struct EspTarget {
-    float cx, cy; float w, h; float hp, maxhp; float dist_tiles; char name[64]; bool is_boss; ImU32 color;
+    float cx, cy; float w, h; float hp, maxhp; float dist_tiles; char name[64]; bool is_boss; ImU32 color; bool is_town;
 };
 
 static std::vector<EspTarget> g_esp_targets;
@@ -107,6 +119,13 @@ static void EspText(ImDrawList* dl, ImFont* font, float size, float y, float cen
     ImVec2 ts = font->CalcTextSizeA(size, 100000.0f, 0.0f, txt);
     ImVec2 p(center_x - ts.x * 0.5f, y);
     dl->AddText(font, size, ImVec2(p.x + 1.0f, p.y + 1.0f), IM_COL32(0, 0, 0, 200), txt);
+    dl->AddText(font, size, p, col, txt);
+}
+
+static void EspTextPlain(ImDrawList* dl, ImFont* font, float size, float y, float center_x, ImU32 col, const char* txt) {
+    if (!font) return;
+    ImVec2 ts = font->CalcTextSizeA(size, 100000.0f, 0.0f, txt);
+    ImVec2 p(center_x - ts.x * 0.5f, y);
     dl->AddText(font, size, p, col, txt);
 }
 
@@ -141,12 +160,14 @@ static void EspDrawHPBar(ImDrawList* dl, float x, float y, float h, float hp, fl
     }
 }
 
-static void DrawOffscreenArrow(ImDrawList* dl, float sw, float sh, float bx, float by, ImU32 color) {
+// v3.8: arrow cho quai off-screen + tra ve diem dat tren bien man hinh de ve line toi do
+static ImVec2 DrawOffscreenArrow(ImDrawList* dl, float sw, float sh, float bx, float by, ImU32 color) {
     float margin = 40.0f;
     bool on_screen = (bx > margin && bx < sw - margin && by > margin && by < sh - margin);
     if (on_screen) {
         float arrowY = by - 55.0f;
         dl->AddTriangleFilled(ImVec2(bx, arrowY + 12.0f), ImVec2(bx - 10.0f, arrowY), ImVec2(bx + 10.0f, arrowY), color);
+        return ImVec2(bx, by);
     } else {
         ImVec2 center(sw * 0.5f, sh * 0.5f);
         float dx = bx - center.x; float dy = by - center.y;
@@ -162,6 +183,7 @@ static void DrawOffscreenArrow(ImDrawList* dl, float sw, float sh, float bx, flo
         ImVec2 p3(ap.x + cosf(angle - 2.5f) * size, ap.y + sinf(angle - 2.5f) * size);
         dl->AddTriangleFilled(p1, p2, p3, color);
         dl->AddTriangle(p1, p2, p3, IM_COL32(0, 0, 0, 200), 1.5f);
+        return ap; // diem tren bien man hinh
     }
 }
 
@@ -365,15 +387,6 @@ static void* g_main_gamemenu_field = nullptr;
 static void* g_lang_npcname_field = nullptr;
 static void* g_localizedtext_value_field = nullptr;
 
-// v3.7: DA BO HOAN TOAN viec goi property (get_screenPosition/get_screenWidth/get_screenHeight).
-// Nguyen nhan crash: getter doc LocalUserGameState.Instance — bien [ThreadStatic] chi co gia tri
-// tren thread game chinh. Thread render (eglSwapBuffers) goi getter => Instance = null =>
-// NullReferenceException trong il2cpp => crash khong the phuc hoi.
-// v3.7 chi DOC DATA (field) qua chain moi cua 1.4.6 mobile (da xac nhan bang dump.cs):
-//   LocalUser.Active (static 0x0) -> GameState (instance 0xB8)
-//     -> screenPosition (0x3D0) / screenWidth (0x3E8) / screenHeight (0x3EC)
-//     -> myPlayer (0x474) / gameMenu (0x488)
-// + GameViewMatrix (static 0x9C8) -> SpriteViewMatrix._zoom (Vector2, 0x10)
 static void* g_localuser_class = nullptr;
 static void* g_localuser_active_field = nullptr;
 static void* g_localuser_gamestate_field = nullptr;
@@ -383,7 +396,6 @@ static void* g_lugs_screenwidth_field = nullptr;
 static void* g_lugs_screenheight_field = nullptr;
 static void* g_lugs_myplayer_field = nullptr;
 static void* g_lugs_gamemenu_field = nullptr;
-// zoom cache: RunESP o NGOAI vung guard => khong duoc cham du lieu il2cpp => dung gia tri da cache
 static volatile float g_zoom_cache = 1.0f;
 static volatile sig_atomic_t g_fault_sig = 0;
 
@@ -411,7 +423,6 @@ static void* g_main_gvm_field = nullptr;
 static void* g_gvm_zoom_field = nullptr;
 static void* g_gvm_matrix_field = nullptr;
 
-// v3.4
 static void* g_main_gamezoom_field = nullptr;
 static void* g_main_gamezoomtarget_field = nullptr;
 static void* g_player_width_field = nullptr;
@@ -608,7 +619,6 @@ static bool ReadGvmMatrix(float* m11, float* m22, float* m41, float* m42) {
     if (!g_gvm_matrix_field || !g_gvm_zoom_field) {
         void* gvm_class = *(void**)gvm;
         if (gvm_class) {
-            // v3.5: ten field chinh xac tu dump (SpriteViewMatrix) — fuzzy "matrix" bam nham _zoomMatrix
             if (!g_gvm_matrix_field) g_gvm_matrix_field = Field(gvm_class, "_transformationMatrix");
             if (!g_gvm_zoom_field)   g_gvm_zoom_field   = Field(gvm_class, "_zoom");
             if (!g_gvm_matrix_field) g_gvm_matrix_field = il2::find_field_fuzzy(gvm_class, "matrix");
@@ -663,8 +673,6 @@ static struct sigaction* OldHandlerFor(int sig) {
 static void EspFaultHandler(int sig, siginfo_t* info, void* uctx) {
     if (g_in_esp_scan) {
         g_in_esp_scan = 0;
-        // v3.7: KHONG log trong handler (fopen/fprintf khong an toan trong signal context,
-        // co the tu crash/deadlock neu loi xay ra trong libc). Chi dat co, log sau longjmp.
         g_fault_sig = sig;
         siglongjmp(g_esp_jmp, 1);
     }
@@ -770,7 +778,6 @@ static bool EspInitRuntime() {
     if (!g_main_gvm_field) g_main_gvm_field = il2::find_field_fuzzy(g_main_class, "GameViewMatrix");
     if (!g_main_gvm_field) g_main_gvm_field = il2::find_field_fuzzy(g_main_class, "ViewMatrix");
 
-    // v3.4 — GameZoom (pinch zoom thật)
     if (!g_main_gamezoom_field) g_main_gamezoom_field = Field(g_main_class, "GameZoom");
     if (!g_main_gamezoom_field) g_main_gamezoom_field = il2::find_field_fuzzy(g_main_class, "GameZoom");
     if (!g_main_gamezoomtarget_field) g_main_gamezoomtarget_field = Field(g_main_class, "GameZoomTarget");
@@ -781,8 +788,6 @@ static bool EspInitRuntime() {
         if (!g_player_height_field) g_player_height_field = Field(g_player_class, "height");
     }
 
-    // v3.7: KHONG resolve property getter nua (get_screenPosition... crash tren thread render).
-    // Thay bang chain data: LocalUser.Active -> GameState -> screenPosition/screenWidth/...
     if (!g_localuser_class) {
         g_localuser_class = il2::f_class_from_name(img, "", "LocalUser");
         if (!g_localuser_class) g_localuser_class = il2::find_class_any_image("", "LocalUser");
@@ -828,23 +833,16 @@ static bool EspInitRuntime() {
         if (!g_set_projnpc)  g_set_projnpc  = Field(g_sets_class, "ProjectileNPC");
     }
 
-    // v3.7: camera co 3 duong: LocalUserGameState.screenPosition / ma tran / uoc luong player
     bool haveCam = (g_localuser_active_field && g_localuser_gamestate_field && g_lugs_screenpos_field)
                 || g_main_gvm_field
                 || (g_main_player_field && g_player_pos_field);
     g_rt_ok = g_main_npc_field && g_npc_class
         && g_f_active && g_f_life && g_f_pos && haveCam;
     if (g_rt_ok) {
-        LOGI("ESP: Runtime ready! | luCls=%d luActive=%d luGS=%d lugCls=%d lugSP=%d lugSW=%d lugSH=%d lugMy=%d lugMenu=%d lang=%d npcName=%d gvm=%d mat=%d zoom=%d sw=%d sh=%d",
-             g_localuser_class != nullptr, g_localuser_active_field != nullptr,
-             g_localuser_gamestate_field != nullptr, g_lugs_class != nullptr,
-             g_lugs_screenpos_field != nullptr, g_lugs_screenwidth_field != nullptr,
-             g_lugs_screenheight_field != nullptr, g_lugs_myplayer_field != nullptr,
-             g_lugs_gamemenu_field != nullptr,
-             g_lang_class != nullptr, g_lang_npcname_field != nullptr,
-             g_main_gvm_field != nullptr,
-             g_gvm_matrix_field != nullptr, g_gvm_zoom_field != nullptr,
-             g_main_screenwidth_field != nullptr, g_main_screenheight_field != nullptr);
+        LOGI("ESP: Runtime ready! v3.8 | luCls=%d lugSP=%d gvm=%d sw=%d sh=%d",
+             g_localuser_class != nullptr, g_lugs_screenpos_field != nullptr,
+             g_main_gvm_field != nullptr, g_main_screenwidth_field != nullptr,
+             g_main_screenheight_field != nullptr);
     }
     return g_rt_ok;
 }
@@ -854,7 +852,6 @@ static bool GetPlayerPos(float* px, float* py);
 static float GetGameZoom();
 static bool ReadScreenSize(int32_t* outW, int32_t* outH);
 
-// v3.7: LocalUserGameState hien hanh = LocalUser.Active.GameState (doc field thuan, khong goi ham)
 static void* GetLugs() {
     if (!g_localuser_active_field || !g_localuser_gamestate_field || !il2::f_field_static_get) return nullptr;
     void* lu = nullptr;
@@ -867,8 +864,6 @@ static void* GetLugs() {
     return lug;
 }
 
-// v3.7: screenWidth/screenHeight doc tu LocalUserGameState (instance field dump 0x3E8/0x3EC)
-// — KHONG goi get_screenWidth/get_screenHeight nua (crash ThreadStatic tren thread render)
 static bool ReadScreenSize(int32_t* outW, int32_t* outH) {
     bool okw = false, okh = false;
     int32_t w = 0, h = 0;
@@ -897,12 +892,8 @@ static bool ReadScreenSize(int32_t* outW, int32_t* outH) {
     return okw;
 }
 
-// v3.7: he so world -> pixel = ZOOM pin (GameViewMatrix._zoom, Vector2) x ty le
-// surface/backbuffer (dispPx / screenWidth). screenWidth la do phan render px
-// (khong doi theo zoom pinch), zoom pinch nam trong GameViewMatrix._zoom (dump 0x10).
 static V2 GetZoom() {
     ImVec2 disp = ImGui::GetIO().DisplaySize;
-    // 1) GameViewMatrix._zoom x (disp / screenWidth)
     float zgx = 0.0f, zgy = 0.0f;
     if (g_main_gvm_field && g_gvm_zoom_field && il2::f_field_static_get) {
         void* gvm = nullptr;
@@ -924,27 +915,22 @@ static V2 GetZoom() {
         float zy = ((zgy > 0.05f && zgy < 8.0f) ? zgy : zgx) * rsy;
         if (zx > 0.02f && zx < 12.0f && zy > 0.02f && zy < 12.0f) return {zx, zy};
     }
-    // 2) chi ty le surface / screenWidth (khi chua doc duoc _zoom)
     if (haveSS && tw > 100 && disp.x > 100.0f) {
         float zx = disp.x / (float)tw;
         float zy = (th > 100 && disp.y > 100.0f) ? disp.y / (float)th : zx;
         if (zx > 0.05f && zx < 8.0f && zy > 0.05f && zy < 8.0f) return {zx, zy};
     }
-    // 3) thanh phan scale trong transformation matrix
     float m11 = 0.0f, m22 = 0.0f, m41 = 0.0f, m42 = 0.0f;
     if (ReadGvmMatrix(&m11, &m22, &m41, &m42)) {
         float ax = fabsf(m11), ay = fabsf(m22);
         if (ax > 0.05f && ax < 8.0f && ay > 0.05f && ay < 8.0f) return {ax, ay};
     }
-    // 4) GameZoomTarget (gia tri pinch dich den)
     float gz = GetGameZoom();
     if (gz > 0.05f && gz < 8.0f) return {gz, gz};
     return {1.0f, 1.0f};
 }
 
-// v3.7: camera THAT = LocalUser.Active.GameState.screenPosition (goc tren-trai vung nhin)
 static V2 GetCam() {
-    // 1) LocalUserGameState.screenPosition — data thuan qua chain LocalUser.Active (1.4.6 mobile)
     void* lug = GetLugs();
     if (lug && g_lugs_screenpos_field) {
         V2 v = {0.0f, 0.0f};
@@ -953,14 +939,12 @@ static V2 GetCam() {
             fabsf(v.x) < 1e7f && fabsf(v.y) < 1e7f &&
             (v.x != 0.0f || v.y != 0.0f)) return v;
     }
-    // 2) field tinh screenPosition (ban cu neu co)
     if (g_main_screenpos_field && il2::f_field_static_get) {
         V2 v = {0.0f, 0.0f};
         il2::f_field_static_get(g_main_screenpos_field, &v);
         if (v.x == v.x && v.y == v.y &&
             fabsf(v.x) < 1e7f && fabsf(v.y) < 1e7f) return v;
     }
-    // 3) translation trong transformation matrix
     float m11, m22, m41, m42;
     if (ReadGvmMatrix(&m11, &m22, &m41, &m42)) {
         float ax = fabsf(m11), ay = fabsf(m22);
@@ -973,7 +957,6 @@ static V2 GetCam() {
                 fabsf(cam.x) < 1e6f && fabsf(cam.y) < 1e6f) return cam;
         }
     }
-    // 4) uoc luong tu player (sai khi camera lag / zoom)
     float px = 0.0f, py = 0.0f;
     if (GetPlayerPos(&px, &py)) {
         ImVec2 disp = ImGui::GetIO().DisplaySize;
@@ -1008,7 +991,6 @@ static bool GetPlayerPos(float* px, float* py) {
     return true;
 }
 
-// v3.4
 static float GetGameZoom() {
     if (g_main_gamezoom_field && il2::f_field_static_get) {
         float z = 1.0f;
@@ -1080,7 +1062,6 @@ static void ScanESP(float sw, float sh) {
     g_npc_len = -1;
     g_scan_stage = 0;
     if (g_esp_fault_count >= 5) {
-        // v3.6: khong tu tat ESP — tu thu lai sau 5 giay
         if (ImGui::GetTime() - s_last_fault_t > 5.0) g_esp_fault_count = 0;
         else return;
     }
@@ -1090,7 +1071,7 @@ static void ScanESP(float sw, float sh) {
         g_esp_targets.clear();
         g_npc_alive = -1;
         s_last_fault_t = ImGui::GetTime();
-        LOGE("ESP: chan loi doc nho thu %d (stage %d, sig %d) — frame sau dung path fallback an toan",
+        LOGE("ESP: chan loi doc nho thu %d (stage %d, sig %d)",
              g_esp_fault_count, g_scan_stage, (int)g_fault_sig);
         g_fault_sig = 0;
         return;
@@ -1115,7 +1096,6 @@ static void ScanESPInner(float sw, float sh) {
     g_npc_len = npcLen;
     g_scan_stage = 2;
 
-    // Player center — camera anchor
     float pcx = 0.0f, pcy = 0.0f;
     if (!GetPlayerCenter(&pcx, &pcy)) {
         float px0 = 0.0f, py0 = 0.0f;
@@ -1123,14 +1103,13 @@ static void ScanESPInner(float sw, float sh) {
         pcx = px0 + 10.0f; pcy = py0 + 21.0f;
     }
 
-    // v3.5: camera THAT (screenPosition) + he so zoom THAT, doc moi frame
     g_scan_stage = 10;
     V2 cam = GetCam();
     g_scan_stage = 11;
     V2 zoomV = GetZoom();
     float zx = zoomV.x > 0.01f ? zoomV.x : 1.0f;
     float zy = zoomV.y > 0.01f ? zoomV.y : 1.0f;
-    g_zoom_cache = zx; // v3.7: cache — RunESP (ngoai vung guard) chi dung gia tri nay
+    g_zoom_cache = zx;
 
     static bool s_dbg_zoom = false;
     static float s_last_zx = -1.0f;
@@ -1140,15 +1119,8 @@ static void ScanESPInner(float sw, float sh) {
         s_dbg_zoom = true;
         s_last_zx = zx;
         s_last_log_t = now_t;
-        float gx = 0.0f, gy = 0.0f;
-        if (g_main_gvm_field && g_gvm_zoom_field) {
-            void* gvm = nullptr;
-            il2::f_field_static_get(g_main_gvm_field, &gvm);
-            V2 z2 = {0.0f, 0.0f};
-            if (gvm && ReadF2(gvm, g_gvm_zoom_field, &z2)) { gx = z2.x; gy = z2.y; }
-        }
-        LOGI("ESP: cam=%.1f,%.1f | zoom=%.4f | gvm=%.3f,%.3f | disp=%.0fx%.0f | pc=%.1f,%.1f",
-             cam.x, cam.y, zx, gx, gy, sw, sh, pcx, pcy);
+        LOGI("ESP v3.8: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
+             cam.x, cam.y, zx, sw, sh, pcx, pcy);
     }
 
     g_scan_stage = 20;
@@ -1191,7 +1163,6 @@ static void ScanESPInner(float sw, float sh) {
             || InIdList(kCritterIds, sizeof(kCritterIds) / sizeof(int), netID);
         bool isProjNpc = GetSetBool(g_set_projnpc, netID);
 
-        // v3.4: Lang.npcName index theo TYPE, không phải netID
         char nm[64]; nm[0] = 0;
         int nameIdx = (type > 0) ? type : netID;
         bool got_name = ReadNpcName(npc, nameIdx, nm, sizeof(nm));
@@ -1219,11 +1190,9 @@ static void ScanESPInner(float sw, float sh) {
         ReadI32(npc, g_f_height, &h);
         if (w <= 0 || h <= 0 || w > 8192 || h > 8192) continue;
 
-        // v3.5 projection — dung chuan Terraria 1.4.4:
-        // pixel = (world - screenPosition) * zoom   (zoom = surfacePx / screenWidth)
-        // screenPosition la goc tren-trai cua vung nhin (da tinh zoom) -> box bam chinh xac khi zoom
-        float bw = (float)w * zx;
-        float bh = (float)h * zy;
+        // v3.8: box phong to de bao quat sprite
+        float bw = (float)w * zx * ESP_BOX_SCALE;
+        float bh = (float)h * zy * ESP_BOX_SCALE;
         float wx = pos.x + w * 0.5f;
         float wy = pos.y + h * 0.5f;
         float cx = (wx - cam.x) * zx;
@@ -1233,10 +1202,11 @@ static void ScanESPInner(float sw, float sh) {
         float dcy = pos.y + h * 0.5f - py;
         float dist_tiles = sqrtf(dcx * dcx + dcy * dcy) / 16.0f;
 
+        // v3.8: khoang cach offscreen rong hon (300) de line ve khi quai con trong tam quet
         bool offscreen = (cx + bw * 0.5f < 0.0f || cx - bw * 0.5f > sw ||
                           cy + bh * 0.5f < 0.0f || cy - bh * 0.5f > sh);
         if (offscreen && !isBoss && !town) {
-            if (dist_tiles > 150.0f) continue;
+            if (dist_tiles > 200.0f) continue;
         }
 
         int32_t lifeMax = 0;
@@ -1249,6 +1219,7 @@ static void ScanESPInner(float sw, float sh) {
         t.hp = (float)life; t.maxhp = (float)lifeMax;
         t.dist_tiles = dist_tiles;
         t.is_boss = isBoss;
+        t.is_town = town != 0;
         t.color = isBoss ? IM_COL32(190, 90, 255, 255)
                 : town ? IM_COL32(80, 220, 120, 255)
                 : IM_COL32(255, 150, 40, 255);
@@ -1264,16 +1235,6 @@ static void RunESP() {
     if (esp_enabled && !esp_was_on) {
         LOGI("ESP: bat dau quet");
         g_esp_fault_count = 0;
-        // v3.6: dam bao luon co it nhat 1 thu duoc ve
-        bool any_draw = false;
-        for (int i = 0; i < 8; i++) {
-            if (i == 2 || i == 7) continue;
-            if (esp_settings[i]) { any_draw = true; break; }
-        }
-        if (!any_draw) {
-            esp_settings[1] = true;
-            LOGI("ESP: khong toggle ve nao bat -> bat Box tu dong");
-        }
     }
     if (!esp_enabled && esp_was_on) LOGI("ESP: da tat");
     esp_was_on = esp_enabled;
@@ -1293,12 +1254,18 @@ static void RunESP() {
         EspTarget& e = g_esp_targets[i];
         bool offscr = (e.cx + e.w * 0.5f < 0.0f || e.cx - e.w * 0.5f > sw ||
                        e.cy + e.h * 0.5f < 0.0f || e.cy - e.h * 0.5f > sh);
+
+        // v3.8: line luon ve — ke ca khi quai offscreen (keo dai toi diem tren bien)
+        ImU32 line_col = e.is_boss ? COL_LINE_BOSS : (e.is_town ? COL_LINE_TOWN : COL_LINE_ENEMY);
+
         if (offscr) {
-            DrawOffscreenArrow(dl, sw, sh, e.cx, e.cy, e.color);
+            ImVec2 anchor = DrawOffscreenArrow(dl, sw, sh, e.cx, e.cy, e.color);
+            if (esp_settings[0]) dl->AddLine(origin, anchor, line_col, 2.2f);
             continue;
         }
+
         float bx = e.cx - e.w * 0.5f; float by = e.cy - e.h * 0.5f;
-        if (esp_settings[0]) dl->AddLine(origin, ImVec2(e.cx, e.cy), IM_COL32(120, 160, 255, 140), 1.4f);
+        if (esp_settings[0]) dl->AddLine(origin, ImVec2(e.cx, e.cy), line_col, 2.2f);
         if (esp_settings[1]) EspDrawCornerBox(dl, bx, by, e.w, e.h, e.color);
         if (esp_settings[3]) EspDrawHPBar(dl, bx + e.w + 3.0f, by, e.h, e.hp, e.maxhp);
         float below_y = by + e.h + 4.0f;
@@ -1310,27 +1277,19 @@ static void RunESP() {
         }
         if (esp_settings[6]) {
             char dbuf[32]; snprintf(dbuf, sizeof(dbuf), "%.0fm", e.dist_tiles);
-            EspText(dl, font, 18.0f, below_y, e.cx, IM_COL32(170, 215, 255, 245), dbuf);
+            ImU32 dcol = e.is_boss ? COL_DIST_BOSS : (e.is_town ? COL_DIST_TOWN : COL_DIST_ENEMY);
+            EspText(dl, font, 19.0f, below_y, e.cx, dcol, dbuf);
         }
     }
 
-    if (esp_enemy_count) {
-        char count_str[112];
-        if (g_scan_stage == 0)
-            snprintf(count_str, sizeof(count_str), "Enemies: %d [st0 rt%d F%d]",
-                     (int)g_esp_targets.size(), (int)g_rt_ok, (int)g_esp_fault_count);
-        else
-            snprintf(count_str, sizeof(count_str), "Enemies: %d [st%d F%d len%d song%d z%.2f]",
-                     (int)g_esp_targets.size(), g_scan_stage, (int)g_esp_fault_count,
-                     (int)g_npc_len, (int)g_npc_alive, (double)g_zoom_cache);
-        float ts = 26.0f;
+    // v3.8: Enemies count — chi chu do, giua man hinh, khong vien den, khong debug
+    if (esp_enemy_count && esp_enabled) {
+        char count_str[64];
+        snprintf(count_str, sizeof(count_str), "Enemies: %d", (int)g_esp_targets.size());
+        float ts = 28.0f;
         ImVec2 t_size = font->CalcTextSizeA(ts, 100000.0f, 0.0f, count_str);
         ImVec2 t_pos(sw * 0.5f - t_size.x * 0.5f, 50.0f);
-        dl->AddText(font, ts, ImVec2(t_pos.x + 1, t_pos.y + 1), IM_COL32(0, 0, 0, 255), count_str);
-        dl->AddText(font, ts, ImVec2(t_pos.x - 1, t_pos.y + 1), IM_COL32(0, 0, 0, 255), count_str);
-        dl->AddText(font, ts, ImVec2(t_pos.x + 1, t_pos.y - 1), IM_COL32(0, 0, 0, 255), count_str);
-        dl->AddText(font, ts, ImVec2(t_pos.x - 1, t_pos.y - 1), IM_COL32(0, 0, 0, 255), count_str);
-        dl->AddText(font, ts, t_pos, IM_COL32(255, 60, 60, 255), count_str);
+        dl->AddText(font, ts, t_pos, IM_COL32(255, 40, 40, 255), count_str);
     }
     g_esp_targets.clear();
 }
@@ -1716,7 +1675,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v3.7 datachain-nogetters (2026-12-18) ===");
+    LOGI("=== native-lib v3.8 cleanbox-fancyline (2026-12-18) ===");
     return JNI_VERSION_1_6;
 }
 
