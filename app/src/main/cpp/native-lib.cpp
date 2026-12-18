@@ -86,7 +86,7 @@ static const ImU32 COL_ACCENT     = IM_COL32(74, 118, 224, 255);
 static const ImU32 COL_TAB_IDLE   = IM_COL32(20, 24, 38, 255);
 static const ImU32 COL_TAB_HOVER  = IM_COL32(34, 42, 64, 255);
 static const ImU32 COL_TEXT_WHITE = IM_COL32(255, 255, 255, 255);
-static const char* MENU_TITLE     = "Terraria Mod Menu v3.6";
+static const char* MENU_TITLE     = "Terraria Mod Menu v3.7";
 static const float TAB_FONT_SIZE  = 22.0f;
 
 static ImU32 LerpCol(ImU32 a, ImU32 b, float f) {
@@ -365,14 +365,29 @@ static void* g_main_gamemenu_field = nullptr;
 static void* g_lang_npcname_field = nullptr;
 static void* g_localizedtext_value_field = nullptr;
 
-static void* g_m_get_myplayer = nullptr;
-static void* g_m_get_screenpos = nullptr;
-// v3.5: screenWidth/screenHeight la PROPERTY (mobile 1.4.4), phai goi qua method
-static void* g_m_get_screenwidth = nullptr;
-static void* g_m_get_screenheight = nullptr;
-// v3.6: co an toan — fault qua property thi blacklist, quay ve field/estimate
-static bool g_use_screenpos_method = true;
-static bool g_use_screensize_method = true;
+// v3.7: DA BO HOAN TOAN viec goi property (get_screenPosition/get_screenWidth/get_screenHeight).
+// Nguyen nhan crash: getter doc LocalUserGameState.Instance — bien [ThreadStatic] chi co gia tri
+// tren thread game chinh. Thread render (eglSwapBuffers) goi getter => Instance = null =>
+// NullReferenceException trong il2cpp => crash khong the phuc hoi.
+// v3.7 chi DOC DATA (field) qua chain moi cua 1.4.6 mobile (da xac nhan bang dump.cs):
+//   LocalUser.Active (static 0x0) -> GameState (instance 0xB8)
+//     -> screenPosition (0x3D0) / screenWidth (0x3E8) / screenHeight (0x3EC)
+//     -> myPlayer (0x474) / gameMenu (0x488)
+// + GameViewMatrix (static 0x9C8) -> SpriteViewMatrix._zoom (Vector2, 0x10)
+static void* g_localuser_class = nullptr;
+static void* g_localuser_active_field = nullptr;
+static void* g_localuser_gamestate_field = nullptr;
+static void* g_lugs_class = nullptr;
+static void* g_lugs_screenpos_field = nullptr;
+static void* g_lugs_screenwidth_field = nullptr;
+static void* g_lugs_screenheight_field = nullptr;
+static void* g_lugs_myplayer_field = nullptr;
+static void* g_lugs_gamemenu_field = nullptr;
+// zoom cache: RunESP o NGOAI vung guard => khong duoc cham du lieu il2cpp => dung gia tri da cache
+static volatile float g_zoom_cache = 1.0f;
+static volatile sig_atomic_t g_fault_sig = 0;
+
+static void* GetLugs();
 
 static void* g_f_active = nullptr;
 static void* g_f_life = nullptr;
@@ -624,6 +639,11 @@ static bool ReadGvmMatrix(float* m11, float* m22, float* m41, float* m42) {
 }
 
 static bool IsInGameMenu() {
+    void* lug = GetLugs();
+    if (lug && g_lugs_gamemenu_field) {
+        uint8_t v = 0;
+        if (ReadU8(lug, g_lugs_gamemenu_field, &v)) return v != 0;
+    }
     if (!g_main_gamemenu_field || !il2::f_field_static_get) return false;
     uint8_t v = 0;
     il2::f_field_static_get(g_main_gamemenu_field, &v);
@@ -643,7 +663,9 @@ static struct sigaction* OldHandlerFor(int sig) {
 static void EspFaultHandler(int sig, siginfo_t* info, void* uctx) {
     if (g_in_esp_scan) {
         g_in_esp_scan = 0;
-        LOGE("ESP: bat signal %d trong luc quet -> longjmp", sig);
+        // v3.7: KHONG log trong handler (fopen/fprintf khong an toan trong signal context,
+        // co the tu crash/deadlock neu loi xay ra trong libc). Chi dat co, log sau longjmp.
+        g_fault_sig = sig;
         siglongjmp(g_esp_jmp, 1);
     }
     struct sigaction* old2 = OldHandlerFor(sig);
@@ -759,11 +781,27 @@ static bool EspInitRuntime() {
         if (!g_player_height_field) g_player_height_field = Field(g_player_class, "height");
     }
 
-    if (!g_m_get_myplayer)  g_m_get_myplayer  = il2::f_method_from_name(g_main_class, "get_myPlayer", 0);
-    if (!g_m_get_screenpos) g_m_get_screenpos = il2::f_method_from_name(g_main_class, "get_screenPosition", 0);
-    // v3.5: screenWidth/screenHeight la property trong ban mobile 1.4.4
-    if (!g_m_get_screenwidth)  g_m_get_screenwidth  = il2::f_method_from_name(g_main_class, "get_screenWidth", 0);
-    if (!g_m_get_screenheight) g_m_get_screenheight = il2::f_method_from_name(g_main_class, "get_screenHeight", 0);
+    // v3.7: KHONG resolve property getter nua (get_screenPosition... crash tren thread render).
+    // Thay bang chain data: LocalUser.Active -> GameState -> screenPosition/screenWidth/...
+    if (!g_localuser_class) {
+        g_localuser_class = il2::f_class_from_name(img, "", "LocalUser");
+        if (!g_localuser_class) g_localuser_class = il2::find_class_any_image("", "LocalUser");
+    }
+    if (g_localuser_class) {
+        if (!g_localuser_active_field)    g_localuser_active_field    = Field(g_localuser_class, "Active");
+        if (!g_localuser_gamestate_field) g_localuser_gamestate_field = Field(g_localuser_class, "GameState");
+    }
+    if (!g_lugs_class) {
+        g_lugs_class = il2::f_class_from_name(img, "", "LocalUserGameState");
+        if (!g_lugs_class) g_lugs_class = il2::find_class_any_image("", "LocalUserGameState");
+    }
+    if (g_lugs_class) {
+        if (!g_lugs_screenpos_field)    g_lugs_screenpos_field    = Field(g_lugs_class, "screenPosition");
+        if (!g_lugs_screenwidth_field)  g_lugs_screenwidth_field  = Field(g_lugs_class, "screenWidth");
+        if (!g_lugs_screenheight_field) g_lugs_screenheight_field = Field(g_lugs_class, "screenHeight");
+        if (!g_lugs_myplayer_field)     g_lugs_myplayer_field     = Field(g_lugs_class, "myPlayer");
+        if (!g_lugs_gamemenu_field)     g_lugs_gamemenu_field     = Field(g_lugs_class, "gameMenu");
+    }
 
     if (g_npc_class) {
         if (!g_f_active)    g_f_active    = Field(g_npc_class, "active");
@@ -790,19 +828,23 @@ static bool EspInitRuntime() {
         if (!g_set_projnpc)  g_set_projnpc  = Field(g_sets_class, "ProjectileNPC");
     }
 
-    bool haveScreen = (g_main_screenpos_field != nullptr) || (g_m_get_screenpos != nullptr);
+    // v3.7: camera co 3 duong: LocalUserGameState.screenPosition / ma tran / uoc luong player
+    bool haveCam = (g_localuser_active_field && g_localuser_gamestate_field && g_lugs_screenpos_field)
+                || g_main_gvm_field
+                || (g_main_player_field && g_player_pos_field);
     g_rt_ok = g_main_npc_field && g_npc_class
-        && g_f_active && g_f_life && g_f_pos && haveScreen;
+        && g_f_active && g_f_life && g_f_pos && haveCam;
     if (g_rt_ok) {
-        LOGI("ESP: Runtime ready! | langClass=%d npcNameField=%d locText=%d locVal=%d gameMenu=%d gvm=%d mat=%d zoom=%d sw=%d swM=%d shM=%d gz=%d gzt=%d pw=%d ph=%d",
+        LOGI("ESP: Runtime ready! | luCls=%d luActive=%d luGS=%d lugCls=%d lugSP=%d lugSW=%d lugSH=%d lugMy=%d lugMenu=%d lang=%d npcName=%d gvm=%d mat=%d zoom=%d sw=%d sh=%d",
+             g_localuser_class != nullptr, g_localuser_active_field != nullptr,
+             g_localuser_gamestate_field != nullptr, g_lugs_class != nullptr,
+             g_lugs_screenpos_field != nullptr, g_lugs_screenwidth_field != nullptr,
+             g_lugs_screenheight_field != nullptr, g_lugs_myplayer_field != nullptr,
+             g_lugs_gamemenu_field != nullptr,
              g_lang_class != nullptr, g_lang_npcname_field != nullptr,
-             g_localizedtext_class != nullptr, g_localizedtext_value_field != nullptr,
-             g_main_gamemenu_field != nullptr, g_main_gvm_field != nullptr,
+             g_main_gvm_field != nullptr,
              g_gvm_matrix_field != nullptr, g_gvm_zoom_field != nullptr,
-             g_main_screenwidth_field != nullptr,
-             g_m_get_screenwidth != nullptr, g_m_get_screenheight != nullptr,
-             g_main_gamezoom_field != nullptr, g_main_gamezoomtarget_field != nullptr,
-             g_player_width_field != nullptr, g_player_height_field != nullptr);
+             g_main_screenwidth_field != nullptr, g_main_screenheight_field != nullptr);
     }
     return g_rt_ok;
 }
@@ -812,31 +854,42 @@ static bool GetPlayerPos(float* px, float* py);
 static float GetGameZoom();
 static bool ReadScreenSize(int32_t* outW, int32_t* outH);
 
-// v3.5: doc screenWidth/screenHeight — ban mobile 1.4.4 la PROPERTY (get_screenWidth/get_screenHeight)
+// v3.7: LocalUserGameState hien hanh = LocalUser.Active.GameState (doc field thuan, khong goi ham)
+static void* GetLugs() {
+    if (!g_localuser_active_field || !g_localuser_gamestate_field || !il2::f_field_static_get) return nullptr;
+    void* lu = nullptr;
+    il2::f_field_static_get(g_localuser_active_field, &lu);
+    if (!lu) return nullptr;
+    if (((uintptr_t)lu & 0x7) != 0 || (uintptr_t)lu < 0x10000) return nullptr;
+    void* lug = nullptr;
+    if (!ReadRef(lu, g_localuser_gamestate_field, &lug)) return nullptr;
+    if (((uintptr_t)lug & 0x7) != 0 || (uintptr_t)lug < 0x10000) return nullptr;
+    return lug;
+}
+
+// v3.7: screenWidth/screenHeight doc tu LocalUserGameState (instance field dump 0x3E8/0x3EC)
+// — KHONG goi get_screenWidth/get_screenHeight nua (crash ThreadStatic tren thread render)
 static bool ReadScreenSize(int32_t* outW, int32_t* outH) {
     bool okw = false, okh = false;
     int32_t w = 0, h = 0;
-    if (g_use_screensize_method && g_m_get_screenwidth) {
-        void* fp = *(void**)g_m_get_screenwidth;
-        if (fp) {
-            int r = ((int (*)(void*))fp)(g_m_get_screenwidth);
-            if (r > 0 && r <= 10000) { w = (int32_t)r; okw = true; }
+    void* lug = GetLugs();
+    if (lug) {
+        if (g_lugs_screenwidth_field) {
+            int32_t v = 0;
+            if (ReadI32(lug, g_lugs_screenwidth_field, &v) && v > 100 && v <= 10000) { w = v; okw = true; }
+        }
+        if (g_lugs_screenheight_field) {
+            int32_t v = 0;
+            if (ReadI32(lug, g_lugs_screenheight_field, &v) && v > 100 && v <= 10000) { h = v; okh = true; }
         }
     }
     if (!okw && g_main_screenwidth_field && il2::f_field_static_get) {
         int32_t v = 0; il2::f_field_static_get(g_main_screenwidth_field, &v);
-        if (v > 0 && v <= 10000) { w = v; okw = true; }
-    }
-    if (g_use_screensize_method && g_m_get_screenheight) {
-        void* fp = *(void**)g_m_get_screenheight;
-        if (fp) {
-            int r = ((int (*)(void*))fp)(g_m_get_screenheight);
-            if (r > 0 && r <= 10000) { h = (int32_t)r; okh = true; }
-        }
+        if (v > 100 && v <= 10000) { w = v; okw = true; }
     }
     if (!okh && g_main_screenheight_field && il2::f_field_static_get) {
         int32_t v = 0; il2::f_field_static_get(g_main_screenheight_field, &v);
-        if (v > 0 && v <= 10000) { h = v; okh = true; }
+        if (v > 100 && v <= 10000) { h = v; okh = true; }
     }
     if (!okh && okw) h = w;
     *outW = okw ? w : 0;
@@ -844,29 +897,38 @@ static bool ReadScreenSize(int32_t* outW, int32_t* outH) {
     return okw;
 }
 
-// v3.5: he so world -> pixel man hinh.
-// Terraria 1.4.4: vung nhin thay = [screenPosition, screenPosition + (screenWidth, screenHeight)] (don vi world),
-// nen he so nhan = surfacePx / screenWidth  ==  GameViewMatrix.Zoom (tu cap nhat theo zoom tung frame)
+// v3.7: he so world -> pixel = ZOOM pin (GameViewMatrix._zoom, Vector2) x ty le
+// surface/backbuffer (dispPx / screenWidth). screenWidth la do phan render px
+// (khong doi theo zoom pinch), zoom pinch nam trong GameViewMatrix._zoom (dump 0x10).
 static V2 GetZoom() {
     ImVec2 disp = ImGui::GetIO().DisplaySize;
-    // 1) ty le surface / screenWidth (chinh xac nhat)
+    // 1) GameViewMatrix._zoom x (disp / screenWidth)
+    float zgx = 0.0f, zgy = 0.0f;
+    if (g_main_gvm_field && g_gvm_zoom_field && il2::f_field_static_get) {
+        void* gvm = nullptr;
+        il2::f_field_static_get(g_main_gvm_field, &gvm);
+        V2 z = {0.0f, 0.0f};
+        if (gvm && ReadF2(gvm, g_gvm_zoom_field, &z)) { zgx = fabsf(z.x); zgy = fabsf(z.y); }
+    }
     int32_t tw = 0, th = 0;
-    if (ReadScreenSize(&tw, &th) && tw > 100 && disp.x > 100.0f) {
+    bool haveSS = ReadScreenSize(&tw, &th);
+    float rsx = 1.0f, rsy = 1.0f;
+    if (haveSS && tw > 100 && disp.x > 100.0f) {
+        rsx = disp.x / (float)tw;
+        rsy = (th > 100 && disp.y > 100.0f) ? disp.y / (float)th : rsx;
+    }
+    if (rsx < 0.05f || rsx > 8.0f) rsx = 1.0f;
+    if (rsy < 0.05f || rsy > 8.0f) rsy = rsx;
+    if (zgx > 0.05f && zgx < 8.0f) {
+        float zx = zgx * rsx;
+        float zy = ((zgy > 0.05f && zgy < 8.0f) ? zgy : zgx) * rsy;
+        if (zx > 0.02f && zx < 12.0f && zy > 0.02f && zy < 12.0f) return {zx, zy};
+    }
+    // 2) chi ty le surface / screenWidth (khi chua doc duoc _zoom)
+    if (haveSS && tw > 100 && disp.x > 100.0f) {
         float zx = disp.x / (float)tw;
         float zy = (th > 100 && disp.y > 100.0f) ? disp.y / (float)th : zx;
         if (zx > 0.05f && zx < 8.0f && zy > 0.05f && zy < 8.0f) return {zx, zy};
-    }
-    // 2) SpriteViewMatrix._zoom (field chinh xac tu dump)
-    if (g_main_gvm_field && g_gvm_zoom_field) {
-        void* gvm = nullptr;
-        il2::f_field_static_get(g_main_gvm_field, &gvm);
-        if (gvm) {
-            V2 z = {0.0f, 0.0f};
-            if (ReadF2(gvm, g_gvm_zoom_field, &z)) {
-                float ax = fabsf(z.x), ay = fabsf(z.y);
-                if (ax > 0.05f && ax < 8.0f && ay > 0.05f && ay < 8.0f) return {ax, ay};
-            }
-        }
     }
     // 3) thanh phan scale trong transformation matrix
     float m11 = 0.0f, m22 = 0.0f, m41 = 0.0f, m42 = 0.0f;
@@ -880,16 +942,16 @@ static V2 GetZoom() {
     return {1.0f, 1.0f};
 }
 
-// v3.5: camera THAT = Main.screenPosition (goc tren-trai cua vung nhin, da tinh zoom)
+// v3.7: camera THAT = LocalUser.Active.GameState.screenPosition (goc tren-trai vung nhin)
 static V2 GetCam() {
-    // 1) property get_screenPosition — chuan ban mobile 1.4.4 (bo neu fault)
-    if (g_use_screenpos_method && g_m_get_screenpos) {
-        void* fp = *(void**)g_m_get_screenpos;
-        if (fp) {
-            V2 z = ((V2 (*)(void*))fp)(g_m_get_screenpos);
-            if (z.x == z.x && z.y == z.y &&
-                fabsf(z.x) < 1e7f && fabsf(z.y) < 1e7f) return z;
-        }
+    // 1) LocalUserGameState.screenPosition — data thuan qua chain LocalUser.Active (1.4.6 mobile)
+    void* lug = GetLugs();
+    if (lug && g_lugs_screenpos_field) {
+        V2 v = {0.0f, 0.0f};
+        if (ReadF2(lug, g_lugs_screenpos_field, &v) &&
+            v.x == v.x && v.y == v.y &&
+            fabsf(v.x) < 1e7f && fabsf(v.y) < 1e7f &&
+            (v.x != 0.0f || v.y != 0.0f)) return v;
     }
     // 2) field tinh screenPosition (ban cu neu co)
     if (g_main_screenpos_field && il2::f_field_static_get) {
@@ -933,7 +995,9 @@ static bool GetPlayerPos(float* px, float* py) {
     void* data = nullptr; int len = 0;
     if (!ReadArrayHeader(arr, g_player_arr_class, &data, &len)) return false;
     int my = -1;
-    if (g_main_myplayer_field) il2::f_field_static_get(g_main_myplayer_field, &my);
+    void* lugMy = GetLugs();
+    if (lugMy && g_lugs_myplayer_field) ReadI32(lugMy, g_lugs_myplayer_field, &my);
+    if (my < 0 && g_main_myplayer_field) il2::f_field_static_get(g_main_myplayer_field, &my);
     if (my < 0) my = 0;
     if (my >= len) return false;
     void* p = ((void**)data)[my];
@@ -966,7 +1030,9 @@ static bool GetPlayerCenter(float* pcx, float* pcy) {
     void* data = nullptr; int len = 0;
     if (!ReadArrayHeader(arr, g_player_arr_class, &data, &len)) return false;
     int my = -1;
-    if (g_main_myplayer_field) il2::f_field_static_get(g_main_myplayer_field, &my);
+    void* lugMy = GetLugs();
+    if (lugMy && g_lugs_myplayer_field) ReadI32(lugMy, g_lugs_myplayer_field, &my);
+    if (my < 0 && g_main_myplayer_field) il2::f_field_static_get(g_main_myplayer_field, &my);
     if (my < 0) my = 0;
     if (my >= len) return false;
     void* p = ((void**)data)[my];
@@ -1024,10 +1090,9 @@ static void ScanESP(float sw, float sh) {
         g_esp_targets.clear();
         g_npc_alive = -1;
         s_last_fault_t = ImGui::GetTime();
-        LOGE("ESP: chan loi doc nho thu %d (stage %d)", g_esp_fault_count, g_scan_stage);
-        // v3.6: blacklist dung theo stage bi loi, frame sau dung path an toan hon
-        if (g_scan_stage == 10) { g_use_screenpos_method = false;  LOGE("ESP: cam property bi lo -> fallback"); }
-        if (g_scan_stage == 11) { g_use_screensize_method = false; LOGE("ESP: size property bi lo -> fallback"); }
+        LOGE("ESP: chan loi doc nho thu %d (stage %d, sig %d) — frame sau dung path fallback an toan",
+             g_esp_fault_count, g_scan_stage, (int)g_fault_sig);
+        g_fault_sig = 0;
         return;
     }
     g_in_esp_scan = 1;
@@ -1065,6 +1130,7 @@ static void ScanESPInner(float sw, float sh) {
     V2 zoomV = GetZoom();
     float zx = zoomV.x > 0.01f ? zoomV.x : 1.0f;
     float zy = zoomV.y > 0.01f ? zoomV.y : 1.0f;
+    g_zoom_cache = zx; // v3.7: cache — RunESP (ngoai vung guard) chi dung gia tri nay
 
     static bool s_dbg_zoom = false;
     static float s_last_zx = -1.0f;
@@ -1256,7 +1322,7 @@ static void RunESP() {
         else
             snprintf(count_str, sizeof(count_str), "Enemies: %d [st%d F%d len%d song%d z%.2f]",
                      (int)g_esp_targets.size(), g_scan_stage, (int)g_esp_fault_count,
-                     (int)g_npc_len, (int)g_npc_alive, GetZoom().x);
+                     (int)g_npc_len, (int)g_npc_alive, (double)g_zoom_cache);
         float ts = 26.0f;
         ImVec2 t_size = font->CalcTextSizeA(ts, 100000.0f, 0.0f, count_str);
         ImVec2 t_pos(sw * 0.5f - t_size.x * 0.5f, 50.0f);
@@ -1650,7 +1716,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v3.6 espvisible (2026-12-17) ===");
+    LOGI("=== native-lib v3.7 datachain-nogetters (2026-12-18) ===");
     return JNI_VERSION_1_6;
 }
 
