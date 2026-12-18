@@ -57,15 +57,14 @@ static int current_tab = 0;
 static bool is_hooked = false;
 static auto last_frame_time = std::chrono::high_resolution_clock::now();
 
-// v3.8: tat het mac dinh — vao game khong tu bat gi
 static bool esp_enabled = false;
 static bool esp_enemies = false;
 static bool esp_enemy_count = false;
 static bool esp_boss = false;
 static bool esp_settings[8] = {false, false, false, false, false, false, false, false};
 
-// v3.8: he so phong to box quanh NPC cho bao quat sprite
-static float ESP_BOX_SCALE = 1.35f;
+// v3.9: box phong to 45%
+static float ESP_BOX_SCALE = 1.45f;
 
 static bool item_toggles[6] = {false};
 static const char* item_names[] = {
@@ -90,16 +89,14 @@ static const ImU32 COL_ACCENT     = IM_COL32(74, 118, 224, 255);
 static const ImU32 COL_TAB_IDLE   = IM_COL32(20, 24, 38, 255);
 static const ImU32 COL_TAB_HOVER  = IM_COL32(34, 42, 64, 255);
 static const ImU32 COL_TEXT_WHITE = IM_COL32(255, 255, 255, 255);
-static const char* MENU_TITLE     = "Terraria Mod Menu v3.8";
+static const char* MENU_TITLE     = "Terraria Mod Menu v3.9";
 static const float TAB_FONT_SIZE  = 22.0f;
 
-// v3.8: mau line + distance moi — sang, dam, ro
-static const ImU32 COL_LINE_ENEMY   = IM_COL32(255, 90, 90, 220);   // do hong dam
-static const ImU32 COL_LINE_BOSS    = IM_COL32(220, 130, 255, 230); // tim
-static const ImU32 COL_LINE_TOWN    = IM_COL32(120, 255, 160, 220); // xanh la
-static const ImU32 COL_DIST_ENEMY   = IM_COL32(255, 210, 90, 255);  // vang
-static const ImU32 COL_DIST_BOSS    = IM_COL32(230, 160, 255, 255);
-static const ImU32 COL_DIST_TOWN    = IM_COL32(150, 255, 190, 255);
+// v3.9: line + dist -> white; text may + HP text -> green
+static const ImU32 COL_LINE        = IM_COL32(255, 255, 255, 230);
+static const ImU32 COL_DIST        = IM_COL32(255, 255, 255, 255);
+static const ImU32 COL_HP_TEXT     = IM_COL32(90, 255, 130, 255);
+static const ImU32 COL_ENEMY_COUNT = IM_COL32(200, 0, 0, 255); // do dam
 
 static ImU32 LerpCol(ImU32 a, ImU32 b, float f) {
     int ar = a & 0xFF, ag = (a >> 8) & 0xFF, ab = (a >> 16) & 0xFF, aa = (a >> 24) & 0xFF;
@@ -149,24 +146,26 @@ static void EspDrawHPBar(ImDrawList* dl, float x, float y, float h, float hp, fl
     if (bw < 4.0f) bw = 4.0f;
     if (bw > 12.0f) bw = 12.0f;
     dl->AddRectFilled(ImVec2(x - 1, y - 1), ImVec2(x + bw + 1, y + h + 1), IM_COL32(0, 0, 0, 250));
-    dl->AddRectFilled(ImVec2(x, y), ImVec2(x + bw, y + h), IM_COL32(25, 25, 30, 250));
-    ImU32 fill = (pct > 0.6f) ? IM_COL32(90, 255, 130, 255)
-               : (pct > 0.3f) ? IM_COL32(255, 230, 80, 255)
-               : IM_COL32(255, 80, 80, 255);
+    dl->AddRectFilled(ImVec2(x, y), ImVec2(x + bw, y + h), IM_COL32(20, 30, 20, 250));
+    ImU32 fill = (pct > 0.6f) ? IM_COL32(40, 220, 70, 255)     // xanh la dam
+               : (pct > 0.3f) ? IM_COL32(40, 200, 60, 255)     // van xanh la
+               : IM_COL32(30, 170, 50, 255);                   // xanh la toi
     float fh = h * pct;
     if (fh > 1.0f) {
         dl->AddRectFilled(ImVec2(x + 1, y + h - fh), ImVec2(x + bw - 1, y + h - 1), fill);
-        dl->AddRect(ImVec2(x + 1, y + h - fh), ImVec2(x + bw - 1, y + h - 1), IM_COL32(255, 255, 255, 230), 0.0f, 0, 1.0f);
+        dl->AddRect(ImVec2(x + 1, y + h - fh), ImVec2(x + bw - 1, y + h - 1), IM_COL32(180, 255, 200, 230), 0.0f, 0, 1.0f);
     }
 }
 
-// v3.8: arrow cho quai off-screen + tra ve diem dat tren bien man hinh de ve line toi do
-static ImVec2 DrawOffscreenArrow(ImDrawList* dl, float sw, float sh, float bx, float by, ImU32 color) {
+// v3.9: arrow chi ve cho boss; quai thuong off-screen khong ve arrow
+static ImVec2 DrawOffscreenArrow(ImDrawList* dl, float sw, float sh, float bx, float by, ImU32 color, bool drawArrow) {
     float margin = 40.0f;
     bool on_screen = (bx > margin && bx < sw - margin && by > margin && by < sh - margin);
     if (on_screen) {
-        float arrowY = by - 55.0f;
-        dl->AddTriangleFilled(ImVec2(bx, arrowY + 12.0f), ImVec2(bx - 10.0f, arrowY), ImVec2(bx + 10.0f, arrowY), color);
+        if (drawArrow) {
+            float arrowY = by - 55.0f;
+            dl->AddTriangleFilled(ImVec2(bx, arrowY + 12.0f), ImVec2(bx - 10.0f, arrowY), ImVec2(bx + 10.0f, arrowY), color);
+        }
         return ImVec2(bx, by);
     } else {
         ImVec2 center(sw * 0.5f, sh * 0.5f);
@@ -177,13 +176,18 @@ static ImVec2 DrawOffscreenArrow(ImDrawList* dl, float sw, float sh, float bx, f
         if (dy > 0.1f) t_y = (sh - margin - center.y) / dy; else if (dy < -0.1f) t_y = (margin - center.y) / dy;
         float t = fminf(t_x, t_y);
         ImVec2 ap(center.x + dx * t, center.y + dy * t);
-        float size = 18.0f;
-        ImVec2 p1(ap.x + cosf(angle) * size, ap.y + sinf(angle) * size);
-        ImVec2 p2(ap.x + cosf(angle + 2.5f) * size, ap.y + sinf(angle + 2.5f) * size);
-        ImVec2 p3(ap.x + cosf(angle - 2.5f) * size, ap.y + sinf(angle - 2.5f) * size);
-        dl->AddTriangleFilled(p1, p2, p3, color);
-        dl->AddTriangle(p1, p2, p3, IM_COL32(0, 0, 0, 200), 1.5f);
-        return ap; // diem tren bien man hinh
+        if (drawArrow) {
+            float size = 18.0f;
+            ImVec2 p1(ap.x + cosf(angle) * size, ap.y + sinf(angle) * size);
+            ImVec2 p2(ap.x + cosf(angle + 2.5f) * size, ap.y + sinf(angle + 2.5f) * size);
+            ImVec2 p3(ap.x + cosf(angle - 2.5f) * size, ap.y + sinf(angle - 2.5f) * size);
+            dl->AddTriangleFilled(p1, p2, p3, color);
+            dl->AddTriangle(p1, p2, p3, IM_COL32(0, 0, 0, 200), 1.5f);
+        } else {
+            // v3.9: quai thuong off-screen — chi 1 dot nho danh dau vi tri bien
+            dl->AddCircleFilled(ap, 4.0f, IM_COL32(255, 255, 255, 220));
+        }
+        return ap;
     }
 }
 
@@ -839,7 +843,7 @@ static bool EspInitRuntime() {
     g_rt_ok = g_main_npc_field && g_npc_class
         && g_f_active && g_f_life && g_f_pos && haveCam;
     if (g_rt_ok) {
-        LOGI("ESP: Runtime ready! v3.8 | luCls=%d lugSP=%d gvm=%d sw=%d sh=%d",
+        LOGI("ESP: Runtime ready! v3.9 | luCls=%d lugSP=%d gvm=%d sw=%d sh=%d",
              g_localuser_class != nullptr, g_lugs_screenpos_field != nullptr,
              g_main_gvm_field != nullptr, g_main_screenwidth_field != nullptr,
              g_main_screenheight_field != nullptr);
@@ -1119,7 +1123,7 @@ static void ScanESPInner(float sw, float sh) {
         s_dbg_zoom = true;
         s_last_zx = zx;
         s_last_log_t = now_t;
-        LOGI("ESP v3.8: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
+        LOGI("ESP v3.9: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
              cam.x, cam.y, zx, sw, sh, pcx, pcy);
     }
 
@@ -1190,7 +1194,7 @@ static void ScanESPInner(float sw, float sh) {
         ReadI32(npc, g_f_height, &h);
         if (w <= 0 || h <= 0 || w > 8192 || h > 8192) continue;
 
-        // v3.8: box phong to de bao quat sprite
+        // v3.9: box phong to 45% bao quat sprite
         float bw = (float)w * zx * ESP_BOX_SCALE;
         float bh = (float)h * zy * ESP_BOX_SCALE;
         float wx = pos.x + w * 0.5f;
@@ -1202,7 +1206,6 @@ static void ScanESPInner(float sw, float sh) {
         float dcy = pos.y + h * 0.5f - py;
         float dist_tiles = sqrtf(dcx * dcx + dcy * dcy) / 16.0f;
 
-        // v3.8: khoang cach offscreen rong hon (300) de line ve khi quai con trong tam quet
         bool offscreen = (cx + bw * 0.5f < 0.0f || cx - bw * 0.5f > sw ||
                           cy + bh * 0.5f < 0.0f || cy - bh * 0.5f > sh);
         if (offscreen && !isBoss && !town) {
@@ -1255,41 +1258,45 @@ static void RunESP() {
         bool offscr = (e.cx + e.w * 0.5f < 0.0f || e.cx - e.w * 0.5f > sw ||
                        e.cy + e.h * 0.5f < 0.0f || e.cy - e.h * 0.5f > sh);
 
-        // v3.8: line luon ve — ke ca khi quai offscreen (keo dai toi diem tren bien)
-        ImU32 line_col = e.is_boss ? COL_LINE_BOSS : (e.is_town ? COL_LINE_TOWN : COL_LINE_ENEMY);
+        // v3.9: arrow CHI cho boss; quai thuong off-screen chi co line
+        bool want_arrow = e.is_boss;
 
         if (offscr) {
-            ImVec2 anchor = DrawOffscreenArrow(dl, sw, sh, e.cx, e.cy, e.color);
-            if (esp_settings[0]) dl->AddLine(origin, anchor, line_col, 2.2f);
+            // v3.9: tinh diem cham bien cho line — theo huong tu origin toi tam quai
+            ImVec2 anchor = DrawOffscreenArrow(dl, sw, sh, e.cx, e.cy, e.color, want_arrow);
+            // ve line tu origin toi diem cham bien (dung anchor cua arrow, khong phai tam)
+            if (esp_settings[0]) dl->AddLine(origin, anchor, COL_LINE, 2.2f);
             continue;
         }
 
+        // v3.9: box bounds
         float bx = e.cx - e.w * 0.5f; float by = e.cy - e.h * 0.5f;
-        if (esp_settings[0]) dl->AddLine(origin, ImVec2(e.cx, e.cy), line_col, 2.2f);
+
+        // v3.9: line chi toi DINH box (by), khong toi tam quai
+        if (esp_settings[0]) dl->AddLine(origin, ImVec2(e.cx, by), COL_LINE, 2.2f);
         if (esp_settings[1]) EspDrawCornerBox(dl, bx, by, e.w, e.h, e.color);
         if (esp_settings[3]) EspDrawHPBar(dl, bx + e.w + 3.0f, by, e.h, e.hp, e.maxhp);
         float below_y = by + e.h + 4.0f;
         if (esp_settings[5]) EspText(dl, font, 20.0f, by - 26.0f, e.cx, IM_COL32(240, 245, 255, 255), e.name);
         if (esp_settings[4]) {
             char hbuf[32]; snprintf(hbuf, sizeof(hbuf), "%d/%d", (int)e.hp, (int)e.maxhp);
-            EspText(dl, font, 18.0f, below_y, e.cx, IM_COL32(255, 255, 255, 245), hbuf);
+            EspText(dl, font, 18.0f, below_y, e.cx, COL_HP_TEXT, hbuf);
             below_y += 21.0f;
         }
         if (esp_settings[6]) {
             char dbuf[32]; snprintf(dbuf, sizeof(dbuf), "%.0fm", e.dist_tiles);
-            ImU32 dcol = e.is_boss ? COL_DIST_BOSS : (e.is_town ? COL_DIST_TOWN : COL_DIST_ENEMY);
-            EspText(dl, font, 19.0f, below_y, e.cx, dcol, dbuf);
+            EspText(dl, font, 19.0f, below_y, e.cx, COL_DIST, dbuf);
         }
     }
 
-    // v3.8: Enemies count — chi chu do, giua man hinh, khong vien den, khong debug
+    // v3.9: Enemies text — do dam, giua man hinh, khong vien
     if (esp_enemy_count && esp_enabled) {
         char count_str[64];
         snprintf(count_str, sizeof(count_str), "Enemies: %d", (int)g_esp_targets.size());
         float ts = 28.0f;
         ImVec2 t_size = font->CalcTextSizeA(ts, 100000.0f, 0.0f, count_str);
         ImVec2 t_pos(sw * 0.5f - t_size.x * 0.5f, 50.0f);
-        dl->AddText(font, ts, t_pos, IM_COL32(255, 40, 40, 255), count_str);
+        dl->AddText(font, ts, t_pos, COL_ENEMY_COUNT, count_str);
     }
     g_esp_targets.clear();
 }
@@ -1675,7 +1682,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v3.8 cleanbox-fancyline (2026-12-18) ===");
+    LOGI("=== native-lib v3.9 box145-white-green-bossarrow (2026-12-18) ===");
     return JNI_VERSION_1_6;
 }
 
