@@ -63,8 +63,6 @@ static bool esp_enemy_count = false;
 static bool esp_boss = false;
 static bool esp_settings[8] = {false, false, false, false, false, false, false, false};
 
-// v3.10: box phong to — rong 2.0x / cao 1.75x de bao tron sprite (hitbox
-// Terraria nho hon sprite ve), bao qua co khoang cach khong cham nguoi quai
 static float ESP_BOX_SCALE_W = 2.0f;
 static float ESP_BOX_SCALE_H = 1.75f;
 
@@ -91,15 +89,13 @@ static const ImU32 COL_ACCENT     = IM_COL32(74, 118, 224, 255);
 static const ImU32 COL_TAB_IDLE   = IM_COL32(20, 24, 38, 255);
 static const ImU32 COL_TAB_HOVER  = IM_COL32(34, 42, 64, 255);
 static const ImU32 COL_TEXT_WHITE = IM_COL32(255, 255, 255, 255);
-static const char* MENU_TITLE     = "Terraria Mod Menu v3.11";
+static const char* MENU_TITLE     = "Terraria Mod Menu v3.12";
 static const float TAB_FONT_SIZE  = 22.0f;
 
-// v3.9: line + dist -> white; text may + HP text -> green
-// v3.10: line mem hon (mo + mong, khong noi khi combat); Enemies do sang hon
 static const ImU32 COL_LINE        = IM_COL32(255, 255, 255, 110);
 static const ImU32 COL_DIST        = IM_COL32(255, 255, 255, 255);
 static const ImU32 COL_HP_TEXT     = IM_COL32(90, 255, 130, 255);
-static const ImU32 COL_ENEMY_COUNT = IM_COL32(255, 25, 25, 255); // do sang
+static const ImU32 COL_ENEMY_COUNT = IM_COL32(255, 25, 25, 255);
 
 static ImU32 LerpCol(ImU32 a, ImU32 b, float f) {
     int ar = a & 0xFF, ag = (a >> 8) & 0xFF, ab = (a >> 16) & 0xFF, aa = (a >> 24) & 0xFF;
@@ -129,9 +125,6 @@ static void EspTextPlain(ImDrawList* dl, ImFont* font, float size, float y, floa
     dl->AddText(font, size, p, col, txt);
 }
 
-// v3.11: text co clamp — khi vi tri bi day cham/tran bien man hinh (box to
-// lam below_y roi xuong duoi man hinh) thi keo text lai vao trong de van doc
-// duoc — HP text (xanh) + khoang cach (trang) hien lai nhu ban cu
 static void EspTextClamped(ImDrawList* dl, ImFont* font, float size, float y, float center_x, ImU32 col, const char* txt, float sw, float sh) {
     if (!font || !txt[0]) return;
     ImVec2 ts = font->CalcTextSizeA(size, 100000.0f, 0.0f, txt);
@@ -171,9 +164,9 @@ static void EspDrawHPBar(ImDrawList* dl, float x, float y, float h, float hp, fl
     if (bw > 12.0f) bw = 12.0f;
     dl->AddRectFilled(ImVec2(x - 1, y - 1), ImVec2(x + bw + 1, y + h + 1), IM_COL32(0, 0, 0, 250));
     dl->AddRectFilled(ImVec2(x, y), ImVec2(x + bw, y + h), IM_COL32(20, 30, 20, 250));
-    ImU32 fill = (pct > 0.6f) ? IM_COL32(40, 220, 70, 255)     // xanh la dam
-               : (pct > 0.3f) ? IM_COL32(40, 200, 60, 255)     // van xanh la
-               : IM_COL32(30, 170, 50, 255);                   // xanh la toi
+    ImU32 fill = (pct > 0.6f) ? IM_COL32(40, 220, 70, 255)
+               : (pct > 0.3f) ? IM_COL32(40, 200, 60, 255)
+               : IM_COL32(30, 170, 50, 255);
     float fh = h * pct;
     if (fh > 1.0f) {
         dl->AddRectFilled(ImVec2(x + 1, y + h - fh), ImVec2(x + bw - 1, y + h - 1), fill);
@@ -181,11 +174,7 @@ static void EspDrawHPBar(ImDrawList* dl, float x, float y, float h, float hp, fl
     }
 }
 
-// v3.9: arrow chi ve cho boss; quai thuong off-screen khong ve arrow
 static ImVec2 DrawOffscreenArrow(ImDrawList* dl, float sw, float sh, float ox, float oy, float bx, float by, ImU32 color, bool drawArrow) {
-    // v3.10: cham diem bien theo ray TU GOC LINE (origin) toi tam quai that
-    // -> line luon chi dung huong quai; margin 4px -> cham sat bien man hinh,
-    // khong con bi dut mot khoang truoc bien (trv3.9: ray tu tam man hinh + margin 40)
     const float margin = 2.0f;
     float dx = bx - ox, dy = by - oy;
     float t = 999999.0f;
@@ -204,7 +193,6 @@ static ImVec2 DrawOffscreenArrow(ImDrawList* dl, float sw, float sh, float ox, f
         dl->AddTriangleFilled(p1, p2, p3, color);
         dl->AddTriangle(p1, p2, p3, IM_COL32(0, 0, 0, 200), 1.5f);
     }
-    // v3.11: bo cham tron off-screen — line noi lien vao man hinh
     return ap;
 }
 
@@ -233,6 +221,12 @@ static void* (*f_image_class)(void*, int);
 static void* (*f_class_get_fields)(void*, void**);
 static const char* (*f_field_get_name)(void*);
 static void* (*f_class_get_parent)(void*);
+// v3.12 summon
+static void* (*f_runtime_invoke)(void*, void*, void**, void**);
+static void* (*f_object_new)(void*);
+static void* (*f_class_get_methods)(void*, void**);
+static const char* (*f_method_get_name)(void*);
+static int   (*f_method_get_param_count)(void*);
 static bool logged_fail = false;
 static void* game_image_cache = nullptr;
 
@@ -266,6 +260,11 @@ static bool init() {
     f_class_get_fields    = (void* (*)(void*, void**))dlsym(h, "il2cpp_class_get_fields");
     f_field_get_name      = (const char* (*)(void*))dlsym(h, "il2cpp_field_get_name");
     f_class_get_parent    = (void* (*)(void*))dlsym(h, "il2cpp_class_get_parent");
+    f_runtime_invoke      = (void* (*)(void*, void*, void**, void**))dlsym(h, "il2cpp_runtime_invoke");
+    f_object_new          = (void* (*)(void*))dlsym(h, "il2cpp_object_new");
+    f_class_get_methods   = (void* (*)(void*, void**))dlsym(h, "il2cpp_class_get_methods");
+    f_method_get_name     = (const char* (*)(void*))dlsym(h, "il2cpp_method_get_name");
+    f_method_get_param_count = (int (*)(void*))dlsym(h, "il2cpp_method_get_param_count");
     if (!(f_domain_get && f_field_from_name && f_class_from_name && f_method_from_name
         && f_field_static_get && f_field_get_value)) {
         if (!logged_fail) { logged_fail = true; LOGE("ESP: thieu symbol il2cpp"); }
@@ -860,7 +859,7 @@ static bool EspInitRuntime() {
     g_rt_ok = g_main_npc_field && g_npc_class
         && g_f_active && g_f_life && g_f_pos && haveCam;
     if (g_rt_ok) {
-        LOGI("ESP: Runtime ready! v3.11 | luCls=%d lugSP=%d gvm=%d sw=%d sh=%d",
+        LOGI("ESP: Runtime ready! v3.12 | luCls=%d lugSP=%d gvm=%d sw=%d sh=%d",
              g_localuser_class != nullptr, g_lugs_screenpos_field != nullptr,
              g_main_gvm_field != nullptr, g_main_screenwidth_field != nullptr,
              g_main_screenheight_field != nullptr);
@@ -1140,7 +1139,7 @@ static void ScanESPInner(float sw, float sh) {
         s_dbg_zoom = true;
         s_last_zx = zx;
         s_last_log_t = now_t;
-        LOGI("ESP v3.9: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
+        LOGI("ESP v3.12: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
              cam.x, cam.y, zx, sw, sh, pcx, pcy);
     }
 
@@ -1211,7 +1210,6 @@ static void ScanESPInner(float sw, float sh) {
         ReadI32(npc, g_f_height, &h);
         if (w <= 0 || h <= 0 || w > 8192 || h > 8192) continue;
 
-        // v3.10: box phong to (rong 2.0x / cao 1.75x) bao tron sprite, khong cham nguoi quai
         float bw = (float)w * zx * ESP_BOX_SCALE_W;
         float bh = (float)h * zy * ESP_BOX_SCALE_H;
         float wx = pos.x + w * 0.5f;
@@ -1250,6 +1248,187 @@ static void ScanESPInner(float sw, float sh) {
     }
 }
 
+// ==================== SUMMON v3.12 ====================
+struct SummonEntry { const char* name; int32_t id; };
+
+static void* g_m_npc_newnpc = nullptr;
+static void* g_cls_entity_source_we = nullptr;
+static bool g_summon_init_tried = false;
+
+static const SummonEntry kSummonTown[] = {
+    {"Merchant", 17}, {"Nurse", 18}, {"Arms Dealer", 19}, {"Dryad", 20},
+    {"Guide", 22}, {"Demolitionist", 38}, {"Clothier", 54},
+    {"Goblin Tinkerer", 107}, {"Wizard", 108}, {"Mechanic", 124},
+    {"Santa Claus", 142}, {"Truffle", 160}, {"Pirate", 178},
+    {"Steampunker", 207}, {"Cyborg", 208}, {"Painter", 209},
+    {"Witch Doctor", 227}, {"Party Girl", 228}, {"Dye Trader", 229},
+    {"Skeleton Merchant", 353}, {"Tax Collector", 369}, {"Tavernkeep", 441},
+    {"Golfer", 550}, {"Zoologist", 588}, {"Princess", 633}, {"Old Man", 37}
+};
+static const int kTownCount = sizeof(kSummonTown) / sizeof(SummonEntry);
+
+static const SummonEntry kSummonBoss[] = {
+    {"King Slime", 50}, {"Eye of Cthulhu", 4}, {"Eater of Worlds", 13},
+    {"Skeletron", 35}, {"Wall of Flesh", 113}, {"Queen Bee", 222},
+    {"Deerclops", 668}, {"Queen Slime", 657}, {"Retinazer", 125},
+    {"Spazmatism", 126}, {"Skeletron Prime", 127}, {"The Destroyer", 134},
+    {"Plantera", 245}, {"Golem", 264}, {"Duke Fishron", 370},
+    {"Lunatic Cultist", 327}, {"Martian Saucer", 392}, {"Flying Dutchman", 400},
+    {"Betsy", 422}, {"Dark Mage", 439}, {"Ogre", 440},
+    {"Mothron", 459}, {"Everscream", 473}, {"Santa-NK1", 474},
+    {"Ice Queen", 475}, {"Pirate Captain", 517}
+};
+static const int kBossCount = sizeof(kSummonBoss) / sizeof(SummonEntry);
+
+static const SummonEntry kSummonEnemy[] = {
+    {"Blue Slime", 1}, {"Demon Eye", 2}, {"Zombie", 3}, {"Eater of Souls", 6},
+    {"Goblin Scout", 7}, {"Corruptor", 21}, {"Meteor Head", 23}, {"Fire Imp", 24},
+    {"Antlion", 31}, {"Hornet", 41}, {"Demon", 48}, {"Angry Bones", 52},
+    {"Voodoo Demon", 55}, {"Pixie", 75}, {"Wraith", 82}, {"Unicorn", 86},
+    {"Clown", 106}, {"Chaos Elemental", 120}, {"Illuminant Bat", 137}, {"Necromancer", 151},
+    {"Giant Tortoise", 153}, {"Vampire", 158}, {"Black Recluse", 163}, {"Ichor Sticker", 169},
+    {"Derpling", 173}, {"Angry Trapper", 175}, {"Face Monster", 181}, {"Floaty Gross", 182},
+    {"Crimera", 183}, {"Ice Tortoise", 197}, {"Lihzahrd", 198}, {"Flying Snake", 226},
+    {"Moss Hornet", 231}, {"Blood Crawler", 239}, {"Ice Golem", 243}, {"Rainbow Slime", 244},
+    {"Rusty Armored Bones", 269}, {"Blue Armored Bones", 273}, {"Paladin", 290}, {"Skeleton Sniper", 291},
+    {"Tactical Skeleton", 292}, {"Diabolist", 293}, {"Skeleton Commando", 298}
+};
+static const int kEnemyCount = sizeof(kSummonEnemy) / sizeof(SummonEntry);
+
+static bool EnsureSummonReady() {
+    if (g_summon_init_tried && g_m_npc_newnpc) return true;
+    g_summon_init_tried = true;
+    if (!il2::init()) return false;
+    if (!g_npc_class) return false;
+    if (g_m_npc_newnpc) return true;
+    if (!il2::f_class_get_methods || !il2::f_method_get_name) return false;
+
+    void* iter = nullptr;
+    void* m;
+    void* best = nullptr;
+    int bestParams = 0;
+    while ((m = il2::f_class_get_methods(g_npc_class, &iter)) != nullptr) {
+        const char* nm = il2::f_method_get_name(m);
+        if (!nm || strcmp(nm, "NewNPC") != 0) continue;
+        int pc = il2::f_method_get_param_count ? il2::f_method_get_param_count(m) : 0;
+        if (pc > bestParams) { bestParams = pc; best = m; }
+    }
+    if (best) {
+        g_m_npc_newnpc = best;
+        LOGI("Summon: NewNPC method found, params=%d", bestParams);
+        return true;
+    }
+    LOGE("Summon: NPC.NewNPC NOT found");
+    return false;
+}
+
+static void* CreateEntitySource() {
+    if (!il2::f_object_new || !il2::f_runtime_invoke) return nullptr;
+    void* img = il2::game_image();
+    if (!img) return nullptr;
+    if (!g_cls_entity_source_we) {
+        g_cls_entity_source_we = il2::f_class_from_name(img, "Terraria.DataStructures", "EntitySource_WorldEvent");
+        if (!g_cls_entity_source_we)
+            g_cls_entity_source_we = il2::find_class_any_image("Terraria.DataStructures", "EntitySource_WorldEvent");
+    }
+    if (!g_cls_entity_source_we) return nullptr;
+    void* obj = il2::f_object_new(g_cls_entity_source_we);
+    if (!obj) return nullptr;
+    void* ctor = il2::f_method_from_name(g_cls_entity_source_we, ".ctor", 0);
+    if (ctor) {
+        void* exc = nullptr;
+        il2::f_runtime_invoke(ctor, obj, nullptr, &exc);
+        if (exc) return nullptr;
+    }
+    return obj;
+}
+
+static bool SummonNpc(int32_t type) {
+    static double s_last_fault_t = -999.0;
+    if (g_esp_fault_count >= 5 && ImGui::GetTime() - s_last_fault_t < 5.0) return false;
+
+    if (sigsetjmp(g_esp_jmp, 1) != 0) {
+        g_in_esp_scan = 0;
+        g_esp_fault_count++;
+        s_last_fault_t = ImGui::GetTime();
+        g_fault_sig = 0;
+        LOGE("Summon: crash caught for type=%d (fault %d)", type, g_esp_fault_count);
+        return false;
+    }
+    g_in_esp_scan = 1;
+
+    if (!EspInitRuntime()) { g_in_esp_scan = 0; return false; }
+    if (!g_thread_attached && il2::f_thread_attach && il2::f_domain_get) {
+        void* th = il2::f_thread_attach(il2::f_domain_get());
+        g_thread_attached = true;
+        (void)th;
+    }
+    if (IsInGameMenu()) { g_in_esp_scan = 0; return false; }
+    if (!EnsureSummonReady()) { g_in_esp_scan = 0; return false; }
+    if (!il2::f_runtime_invoke) { g_in_esp_scan = 0; return false; }
+
+    float pcx = 0.0f, pcy = 0.0f;
+    if (!GetPlayerCenter(&pcx, &pcy)) { g_in_esp_scan = 0; return false; }
+
+    int pc = il2::f_method_get_param_count ? il2::f_method_get_param_count(g_m_npc_newnpc) : 11;
+    if (pc < 4 || pc > 16) { g_in_esp_scan = 0; return false; }
+
+    void* src = CreateEntitySource();
+    void* args[16] = {nullptr};
+    args[0] = &src;
+    int32_t X = (int32_t)pcx;
+    args[1] = &X;
+    int32_t Y = (int32_t)pcy;
+    args[2] = &Y;
+    int32_t T = type;
+    args[3] = &T;
+    int32_t z = 0;
+    for (int i = 4; i < pc; i++) args[i] = &z;
+
+    void* exc = nullptr;
+    il2::f_runtime_invoke(g_m_npc_newnpc, nullptr, args, &exc);
+    g_in_esp_scan = 0;
+    if (exc) {
+        LOGE("Summon: NewNPC exception for type=%d", type);
+        return false;
+    }
+    LOGI("Summon: NPC type=%d spawned at (%.0f, %.0f)", type, pcx, pcy);
+    return true;
+}
+
+static void DrawSummonTab() {
+    float avail = ImGui::GetContentRegionAvail().x;
+    float spacing = 8.0f;
+    float col_w = (avail - spacing) * 0.5f;
+    if (col_w < 100.0f) col_w = 100.0f;
+
+    auto Grid = [col_w, spacing](const SummonEntry* entries, int count) {
+        for (int i = 0; i < count; i++) {
+            ImGui::PushID(i);
+            if (ImGui::Button(entries[i].name, ImVec2(col_w, 34))) {
+                SummonNpc(entries[i].id);
+            }
+            ImGui::PopID();
+            if (i % 2 == 0 && i + 1 < count) ImGui::SameLine(0, spacing);
+        }
+    };
+
+    ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "Town NPCs");
+    ImGui::Dummy(ImVec2(0, 2));
+    Grid(kSummonTown, kTownCount);
+    ImGui::Dummy(ImVec2(0, 8)); ImGui::Separator(); ImGui::Dummy(ImVec2(0, 4));
+
+    ImGui::TextColored(ImVec4(0.85f, 0.45f, 1.0f, 1.0f), "Bosses");
+    ImGui::Dummy(ImVec2(0, 2));
+    Grid(kSummonBoss, kBossCount);
+    ImGui::Dummy(ImVec2(0, 8)); ImGui::Separator(); ImGui::Dummy(ImVec2(0, 4));
+
+    ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.35f, 1.0f), "Enemies");
+    ImGui::Dummy(ImVec2(0, 2));
+    Grid(kSummonEnemy, kEnemyCount);
+    ImGui::Dummy(ImVec2(0, 8));
+}
+
 static void RunESP() {
     static bool esp_was_on = false;
     if (esp_enabled && !esp_was_on) {
@@ -1275,20 +1454,16 @@ static void RunESP() {
         bool offscr = (e.cx + e.w * 0.5f < 0.0f || e.cx - e.w * 0.5f > sw ||
                        e.cy + e.h * 0.5f < 0.0f || e.cy - e.h * 0.5f > sh);
 
-        // v3.9: arrow CHI cho boss; quai thuong off-screen chi co line
         bool want_arrow = e.is_boss;
 
         if (offscr) {
-            // v3.10: anchor theo ray tu ORIGIN toi tam quai that, cham sat bien man hinh
             ImVec2 anchor = DrawOffscreenArrow(dl, sw, sh, origin.x, origin.y, e.cx, e.cy, e.color, want_arrow);
             if (esp_settings[0]) dl->AddLine(origin, anchor, COL_LINE, 1.3f);
             continue;
         }
 
-        // v3.9: box bounds
         float bx = e.cx - e.w * 0.5f; float by = e.cy - e.h * 0.5f;
 
-        // v3.9: line chi toi DINH box (by), khong toi tam quai
         if (esp_settings[0]) dl->AddLine(origin, ImVec2(e.cx, by), COL_LINE, 1.3f);
         if (esp_settings[1]) EspDrawCornerBox(dl, bx, by, e.w, e.h, e.color);
         if (esp_settings[3]) EspDrawHPBar(dl, bx + e.w + 3.0f, by, e.h, e.hp, e.maxhp);
@@ -1305,14 +1480,12 @@ static void RunESP() {
         }
     }
 
-    // v3.9: Enemies text — do dam, giua man hinh, khong vien
     if (esp_enemy_count && esp_enabled) {
         char count_str[64];
         snprintf(count_str, sizeof(count_str), "Enemies: %d", (int)g_esp_targets.size());
         float ts = 28.0f;
         ImVec2 t_size = font->CalcTextSizeA(ts, 100000.0f, 0.0f, count_str);
         ImVec2 t_pos(sw * 0.5f - t_size.x * 0.5f, 50.0f);
-        // v3.10: vien den day 8 huong + ve 2 lop -> chu dam, sang, ro hon tren nen game
         const ImU32 col_sh = IM_COL32(0, 0, 0, 255);
         dl->AddText(font, ts, ImVec2(t_pos.x + 2.0f, t_pos.y), col_sh, count_str);
         dl->AddText(font, ts, ImVec2(t_pos.x - 2.0f, t_pos.y), col_sh, count_str);
@@ -1591,6 +1764,7 @@ static void DrawMenu() {
         ImGui::SetCursorPosY(10);
         TabButton("ESP", 0, current_tab); TabButton("Aim", 1, current_tab);
         TabButton("Function", 2, current_tab); TabButton("Item", 3, current_tab);
+        TabButton("Summon", 4, current_tab);
     } ImGui::EndChild(); ImGui::PopStyleColor();
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.045f, 0.055f, 0.095f, 1.00f));
     ImGui::SetCursorPos(ImVec2(166, body_y)); ImGui::BeginChild("RightContent", ImVec2(sz.x - 174.0f, body_h), true);
@@ -1623,6 +1797,7 @@ static void DrawMenu() {
         } else if (current_tab == 1) { static bool aim_enabled = false; CustomCheckbox("Aim Enabled", &aim_enabled); }
         else if (current_tab == 2) { ImGui::Text("Function Settings - Coming soon"); }
         else if (current_tab == 3) { ImGui::Text("Item Settings - Coming soon"); }
+        else if (current_tab == 4) { DrawSummonTab(); }
         ImGui::Unindent(12);
     } ImGui::EndChild(); ImGui::PopStyleColor(); ImGui::End();
 
@@ -1709,7 +1884,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v3.11 text-clamp-nodot (2026-12-18) ===");
+    LOGI("=== native-lib v3.12 summon-tab (2026-12-18) ===");
     return JNI_VERSION_1_6;
 }
 
