@@ -61,7 +61,7 @@ static bool esp_enabled = false;
 static bool esp_enemies = false;
 static bool esp_enemy_count = false;
 static bool esp_boss = false;
-static bool esp_settings[8] = {false};
+static bool esp_settings[8] = {false,true,false,true,true,true,true,false}; // Line,Box,_,HPBar,HPText,Names,Dist,BossInd - Box/ten/HP bat san de cai moi thay APK khong bi trang
 
 static bool item_toggles[6] = {false};
 static const char* item_names[] = {
@@ -86,7 +86,7 @@ static const ImU32 COL_ACCENT     = IM_COL32(74, 118, 224, 255);
 static const ImU32 COL_TAB_IDLE   = IM_COL32(20, 24, 38, 255);
 static const ImU32 COL_TAB_HOVER  = IM_COL32(34, 42, 64, 255);
 static const ImU32 COL_TEXT_WHITE = IM_COL32(255, 255, 255, 255);
-static const char* MENU_TITLE     = "Terraria Mod Menu v3.5";
+static const char* MENU_TITLE     = "Terraria Mod Menu v3.6";
 static const float TAB_FONT_SIZE  = 22.0f;
 
 static ImU32 LerpCol(ImU32 a, ImU32 b, float f) {
@@ -370,6 +370,9 @@ static void* g_m_get_screenpos = nullptr;
 // v3.5: screenWidth/screenHeight la PROPERTY (mobile 1.4.4), phai goi qua method
 static void* g_m_get_screenwidth = nullptr;
 static void* g_m_get_screenheight = nullptr;
+// v3.6: co an toan — fault qua property thi blacklist, quay ve field/estimate
+static bool g_use_screenpos_method = true;
+static bool g_use_screensize_method = true;
 
 static void* g_f_active = nullptr;
 static void* g_f_life = nullptr;
@@ -813,7 +816,7 @@ static bool ReadScreenSize(int32_t* outW, int32_t* outH);
 static bool ReadScreenSize(int32_t* outW, int32_t* outH) {
     bool okw = false, okh = false;
     int32_t w = 0, h = 0;
-    if (g_m_get_screenwidth) {
+    if (g_use_screensize_method && g_m_get_screenwidth) {
         void* fp = *(void**)g_m_get_screenwidth;
         if (fp) {
             int r = ((int (*)(void*))fp)(g_m_get_screenwidth);
@@ -824,7 +827,7 @@ static bool ReadScreenSize(int32_t* outW, int32_t* outH) {
         int32_t v = 0; il2::f_field_static_get(g_main_screenwidth_field, &v);
         if (v > 0 && v <= 10000) { w = v; okw = true; }
     }
-    if (g_m_get_screenheight) {
+    if (g_use_screensize_method && g_m_get_screenheight) {
         void* fp = *(void**)g_m_get_screenheight;
         if (fp) {
             int r = ((int (*)(void*))fp)(g_m_get_screenheight);
@@ -879,8 +882,8 @@ static V2 GetZoom() {
 
 // v3.5: camera THAT = Main.screenPosition (goc tren-trai cua vung nhin, da tinh zoom)
 static V2 GetCam() {
-    // 1) property get_screenPosition — chuan ban mobile 1.4.4
-    if (g_m_get_screenpos) {
+    // 1) property get_screenPosition — chuan ban mobile 1.4.4 (bo neu fault)
+    if (g_use_screenpos_method && g_m_get_screenpos) {
         void* fp = *(void**)g_m_get_screenpos;
         if (fp) {
             V2 z = ((V2 (*)(void*))fp)(g_m_get_screenpos);
@@ -1005,18 +1008,26 @@ static bool AnyNpcToggled() {
 static void ScanESPInner(float sw, float sh);
 
 static void ScanESP(float sw, float sh) {
+    static double s_last_fault_t = -999.0;
     g_esp_targets.clear();
     g_npc_alive = -1;
     g_npc_len = -1;
     g_scan_stage = 0;
-    if (g_esp_fault_count >= 5) return;
+    if (g_esp_fault_count >= 5) {
+        // v3.6: khong tu tat ESP — tu thu lai sau 5 giay
+        if (ImGui::GetTime() - s_last_fault_t > 5.0) g_esp_fault_count = 0;
+        else return;
+    }
     if (sigsetjmp(g_esp_jmp, 1) != 0) {
         g_in_esp_scan = 0;
         g_esp_fault_count++;
         g_esp_targets.clear();
         g_npc_alive = -1;
-        LOGE("ESP: chan loi doc nho thu %d", g_esp_fault_count);
-        if (g_esp_fault_count >= 5) { esp_enabled = false; LOGE("ESP: qua 5 loi -> tu tat"); }
+        s_last_fault_t = ImGui::GetTime();
+        LOGE("ESP: chan loi doc nho thu %d (stage %d)", g_esp_fault_count, g_scan_stage);
+        // v3.6: blacklist dung theo stage bi loi, frame sau dung path an toan hon
+        if (g_scan_stage == 10) { g_use_screenpos_method = false;  LOGE("ESP: cam property bi lo -> fallback"); }
+        if (g_scan_stage == 11) { g_use_screensize_method = false; LOGE("ESP: size property bi lo -> fallback"); }
         return;
     }
     g_in_esp_scan = 1;
@@ -1048,7 +1059,9 @@ static void ScanESPInner(float sw, float sh) {
     }
 
     // v3.5: camera THAT (screenPosition) + he so zoom THAT, doc moi frame
+    g_scan_stage = 10;
     V2 cam = GetCam();
+    g_scan_stage = 11;
     V2 zoomV = GetZoom();
     float zx = zoomV.x > 0.01f ? zoomV.x : 1.0f;
     float zy = zoomV.y > 0.01f ? zoomV.y : 1.0f;
@@ -1072,7 +1085,7 @@ static void ScanESPInner(float sw, float sh) {
              cam.x, cam.y, zx, gx, gy, sw, sh, pcx, pcy);
     }
 
-    g_scan_stage = 3;
+    g_scan_stage = 20;
     float px = pcx, py = pcy;
     bool npcFilterOn = AnyNpcToggled();
     static bool s_dbg_name = false;
@@ -1185,6 +1198,16 @@ static void RunESP() {
     if (esp_enabled && !esp_was_on) {
         LOGI("ESP: bat dau quet");
         g_esp_fault_count = 0;
+        // v3.6: dam bao luon co it nhat 1 thu duoc ve
+        bool any_draw = false;
+        for (int i = 0; i < 8; i++) {
+            if (i == 2 || i == 7) continue;
+            if (esp_settings[i]) { any_draw = true; break; }
+        }
+        if (!any_draw) {
+            esp_settings[1] = true;
+            LOGI("ESP: khong toggle ve nao bat -> bat Box tu dong");
+        }
     }
     if (!esp_enabled && esp_was_on) LOGI("ESP: da tat");
     esp_was_on = esp_enabled;
@@ -1225,9 +1248,15 @@ static void RunESP() {
         }
     }
 
-    if (esp_enemy_count && g_npc_alive > 0) {
-        char count_str[64];
-        snprintf(count_str, sizeof(count_str), "Enemies: %d", (int)g_esp_targets.size());
+    if (esp_enemy_count) {
+        char count_str[112];
+        if (g_scan_stage == 0)
+            snprintf(count_str, sizeof(count_str), "Enemies: %d [st0 rt%d F%d]",
+                     (int)g_esp_targets.size(), (int)g_rt_ok, (int)g_esp_fault_count);
+        else
+            snprintf(count_str, sizeof(count_str), "Enemies: %d [st%d F%d len%d song%d z%.2f]",
+                     (int)g_esp_targets.size(), g_scan_stage, (int)g_esp_fault_count,
+                     (int)g_npc_len, (int)g_npc_alive, GetZoom().x);
         float ts = 26.0f;
         ImVec2 t_size = font->CalcTextSizeA(ts, 100000.0f, 0.0f, count_str);
         ImVec2 t_pos(sw * 0.5f - t_size.x * 0.5f, 50.0f);
@@ -1621,7 +1650,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v3.5 zoomfix (2026-12-17) ===");
+    LOGI("=== native-lib v3.6 espvisible (2026-12-17) ===");
     return JNI_VERSION_1_6;
 }
 
