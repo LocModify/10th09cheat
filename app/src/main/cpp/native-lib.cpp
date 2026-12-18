@@ -89,7 +89,7 @@ static const ImU32 COL_ACCENT     = IM_COL32(74, 118, 224, 255);
 static const ImU32 COL_TAB_IDLE   = IM_COL32(20, 24, 38, 255);
 static const ImU32 COL_TAB_HOVER  = IM_COL32(34, 42, 64, 255);
 static const ImU32 COL_TEXT_WHITE = IM_COL32(255, 255, 255, 255);
-static const char* MENU_TITLE     = "Terraria Mod Menu v3.13";
+static const char* MENU_TITLE     = "Terraria Mod Menu v3.13b";
 static const float TAB_FONT_SIZE  = 22.0f;
 
 static const ImU32 COL_LINE        = IM_COL32(255, 255, 255, 110);
@@ -110,16 +110,14 @@ struct EspTarget {
 
 static std::vector<EspTarget> g_esp_targets;
 
-// v3.13: center text accounting for font baseline
+// v3.13b: center text — use CalcTextSize only (no FontSize/Ascent)
 static void DrawCenterText(ImDrawList* dl, ImVec2 boxMin, ImVec2 boxSize, float fontSize, const char* text, ImU32 col) {
     ImFont* font = ImGui::GetFont();
     if (!font || !text || !text[0]) return;
     ImVec2 ts = font->CalcTextSizeA(fontSize, 100000.0f, 0.0f, text);
-    float scale = fontSize / font->FontSize;
-    float ascentPx = font->Ascent * scale;
-    float capPx = fontSize * 0.71f;
-    float textTop = boxMin.y + boxSize.y * 0.5f + capPx * 0.5f - ascentPx;
-    ImVec2 tp(boxMin.x + (boxSize.x - ts.x) * 0.5f, textTop);
+    // CalcTextSize returns glyph height; vertical offset gives near-perfect centering
+    ImVec2 tp(boxMin.x + (boxSize.x - ts.x) * 0.5f,
+              boxMin.y + (boxSize.y - ts.y) * 0.5f - fontSize * 0.08f);
     dl->AddText(font, fontSize, tp, col, text);
 }
 
@@ -446,7 +444,6 @@ static void* g_f_height = nullptr;
 static void* g_f_name = nullptr;
 static void* g_f_givenname = nullptr;
 static void* g_player_pos_field = nullptr;
-// v3.13: player direction field
 static void* g_player_direction_field = nullptr;
 
 static void* g_set_critter = nullptr;
@@ -820,7 +817,6 @@ static bool EspInitRuntime() {
     if (g_player_class) {
         if (!g_player_width_field)  g_player_width_field  = Field(g_player_class, "width");
         if (!g_player_height_field) g_player_height_field = Field(g_player_class, "height");
-        // v3.13: player direction
         if (!g_player_direction_field) g_player_direction_field = Field(g_player_class, "direction");
         if (!g_player_direction_field) g_player_direction_field = il2::find_field_fuzzy(g_player_class, "direction");
     }
@@ -876,7 +872,7 @@ static bool EspInitRuntime() {
     g_rt_ok = g_main_npc_field && g_npc_class
         && g_f_active && g_f_life && g_f_pos && haveCam;
     if (g_rt_ok) {
-        LOGI("ESP: Runtime ready! v3.13 | luCls=%d lugSP=%d gvm=%d sw=%d sh=%d dir=%d",
+        LOGI("ESP: Runtime ready! v3.13b | luCls=%d lugSP=%d gvm=%d sw=%d sh=%d dir=%d",
              g_localuser_class != nullptr, g_lugs_screenpos_field != nullptr,
              g_main_gvm_field != nullptr, g_main_screenwidth_field != nullptr,
              g_main_screenheight_field != nullptr, g_player_direction_field != nullptr);
@@ -1068,7 +1064,6 @@ static bool GetPlayerCenter(float* pcx, float* pcy) {
     return true;
 }
 
-// v3.13: local player pointer + direction
 static void* GetLocalPlayer() {
     if (!g_main_player_field || !g_player_arr_class || !il2::f_field_static_get) return nullptr;
     void* arr = nullptr;
@@ -1172,7 +1167,7 @@ static void ScanESPInner(float sw, float sh) {
         s_dbg_zoom = true;
         s_last_zx = zx;
         s_last_log_t = now_t;
-        LOGI("ESP v3.13: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
+        LOGI("ESP v3.13b: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
              cam.x, cam.y, zx, sw, sh, pcx, pcy);
     }
 
@@ -1229,7 +1224,7 @@ static void ScanESPInner(float sw, float sh) {
         } else {
             if (isCritter || isProjNpc) continue;
             if (esp_enemies && !isBoss) { }
-            else if (esp_boss && isBoss) { }
+            else if (esp_boss && is_boss) { }
             else continue;
         }
 
@@ -1281,7 +1276,7 @@ static void ScanESPInner(float sw, float sh) {
     }
 }
 
-// ==================== SUMMON v3.13 ====================
+// ==================== SUMMON v3.13b ====================
 struct SummonEntry { const char* name; int32_t id; };
 
 static void* g_m_npc_newnpc = nullptr;
@@ -1355,7 +1350,6 @@ static bool EnsureSummonReady() {
     return false;
 }
 
-// v3.13: StyledButton + better position
 static bool StyledButton(const char* label, ImVec2 size, float fontSize = 20.0f) {
     ImGuiWindow* window = ImGui::GetCurrentWindow();
     if (window->SkipItems) return false;
@@ -1416,7 +1410,6 @@ static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
     float pcx = 0.0f, pcy = 0.0f;
     if (!GetPlayerCenter(&pcx, &pcy)) { g_in_esp_scan = 0; return false; }
 
-    // v3.13: direction from player
     int dir = 1;
     void* player = GetLocalPlayer();
     if (player && g_player_direction_field) {
@@ -1424,23 +1417,18 @@ static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
         if (ReadI32(player, g_player_direction_field, &d)) dir = (d >= 0) ? 1 : -1;
     }
 
-    // v3.13: spawn position per category
     int32_t offsetX = 0, offsetY = 0;
     if (is_town) {
-        // v3.13: NPC ngay truoc mat, 3 tiles
         offsetX = dir * 48;
-        offsetY = 21; // player feet level (center + 21)
+        offsetY = 21;
     } else if (is_boss) {
-        // v3.13: boss safe distance 20 tiles, 6 tiles len
         offsetX = dir * 320;
         offsetY = -96;
     } else {
-        // v3.13: enemy safe distance 15 tiles, 4 tiles len
         offsetX = dir * 240;
         offsetY = -64;
     }
 
-    // v3.13: stagger tranh chong nhau khi spam
     int sx = (s_spawn_stagger % 5) * 32;
     int sy = (s_spawn_stagger / 5) * 32;
     s_spawn_stagger = (s_spawn_stagger + 1) % 25;
@@ -1451,7 +1439,6 @@ static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
     int pc = il2::f_method_get_param_count ? il2::f_method_get_param_count(g_m_npc_newnpc) : 10;
     if (pc < 4 || pc > 16) { g_in_esp_scan = 0; return false; }
 
-    // v3.13: null source — Terraria handles it (creates EntitySource_Parent internally)
     void* src = nullptr;
     int32_t startVal = 0;
     float aiVal = 0.0f;
@@ -1692,15 +1679,11 @@ static bool CustomCheckbox(const char* label, bool* v) {
         ImVec2 check_pos(check_bb.Min.x + square_sz * 0.22f, check_bb.Min.y + square_sz * 0.22f);
         ImGui::RenderCheckMark(window->DrawList, check_pos, IM_COL32(255, 255, 255, 255), square_sz * 0.56f);
     }
-    // v3.13: text centered properly using baseline
+    // v3.13b: text center via CalcTextSize
     if (label_size.x > 0.0f) {
-        ImFont* font = ImGui::GetFont();
         float fs = ImGui::GetFontSize();
-        float sc = fs / font->FontSize;
-        float asp = font->Ascent * sc;
-        float cap = fs * 0.71f;
-        float ty = check_bb.Min.y + square_sz * 0.5f + cap * 0.5f - asp;
-        window->DrawList->AddText(font, fs, ImVec2(check_bb.Max.x + style.ItemInnerSpacing.x, ty), ImGui::GetColorU32(ImGuiCol_Text), label);
+        float ty = check_bb.Min.y + (square_sz - label_size.y) * 0.5f - fs * 0.08f;
+        window->DrawList->AddText(ImGui::GetFont(), fs, ImVec2(check_bb.Max.x + style.ItemInnerSpacing.x, ty), ImGui::GetColorU32(ImGuiCol_Text), label);
     }
     return pressed;
 }
@@ -1853,13 +1836,10 @@ static void DrawMenu() {
             bool isActive = (current == id); bool hovered = ImGui::IsItemHovered();
             ImU32 bg_col = isActive ? COL_ACCENT : (hovered ? COL_TAB_HOVER : COL_TAB_IDLE);
             ImGui::GetWindowDrawList()->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), bg_col, 7.0f);
-            // v3.13: proper vertical centering
+            // v3.13b: center text
             ImVec2 textSize = font->CalcTextSizeA(TAB_FONT_SIZE, 100000.0f, 0.0f, label);
-            float sc = TAB_FONT_SIZE / font->FontSize;
-            float asp = font->Ascent * sc;
-            float cap = TAB_FONT_SIZE * 0.71f;
-            float textY = pos.y + size.y * 0.5f + cap * 0.5f - asp;
-            ImVec2 textPos(pos.x + (size.x - textSize.x) * 0.5f, textY);
+            ImVec2 textPos(pos.x + (size.x - textSize.x) * 0.5f,
+                           pos.y + (size.y - textSize.y) * 0.5f - TAB_FONT_SIZE * 0.08f);
             ImGui::GetWindowDrawList()->AddText(font, TAB_FONT_SIZE, textPos, COL_TEXT_WHITE, label);
             ImGui::PopID(); ImGui::Dummy(ImVec2(0, 4));
         };
@@ -1986,7 +1966,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v3.13 summon-fix-center-text (2026-12-18) ===");
+    LOGI("=== native-lib v3.13b buildfix-summon (2026-12-18) ===");
     return JNI_VERSION_1_6;
 }
 
