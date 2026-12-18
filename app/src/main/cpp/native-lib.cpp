@@ -89,7 +89,7 @@ static const ImU32 COL_ACCENT     = IM_COL32(74, 118, 224, 255);
 static const ImU32 COL_TAB_IDLE   = IM_COL32(20, 24, 38, 255);
 static const ImU32 COL_TAB_HOVER  = IM_COL32(34, 42, 64, 255);
 static const ImU32 COL_TEXT_WHITE = IM_COL32(255, 255, 255, 255);
-static const char* MENU_TITLE     = "Terraria Mod Menu v3.12";
+static const char* MENU_TITLE     = "Terraria Mod Menu v3.13";
 static const float TAB_FONT_SIZE  = 22.0f;
 
 static const ImU32 COL_LINE        = IM_COL32(255, 255, 255, 110);
@@ -109,6 +109,19 @@ struct EspTarget {
 };
 
 static std::vector<EspTarget> g_esp_targets;
+
+// v3.13: center text accounting for font baseline
+static void DrawCenterText(ImDrawList* dl, ImVec2 boxMin, ImVec2 boxSize, float fontSize, const char* text, ImU32 col) {
+    ImFont* font = ImGui::GetFont();
+    if (!font || !text || !text[0]) return;
+    ImVec2 ts = font->CalcTextSizeA(fontSize, 100000.0f, 0.0f, text);
+    float scale = fontSize / font->FontSize;
+    float ascentPx = font->Ascent * scale;
+    float capPx = fontSize * 0.71f;
+    float textTop = boxMin.y + boxSize.y * 0.5f + capPx * 0.5f - ascentPx;
+    ImVec2 tp(boxMin.x + (boxSize.x - ts.x) * 0.5f, textTop);
+    dl->AddText(font, fontSize, tp, col, text);
+}
 
 static void EspText(ImDrawList* dl, ImFont* font, float size, float y, float center_x, ImU32 col, const char* txt) {
     if (!font) return;
@@ -221,7 +234,6 @@ static void* (*f_image_class)(void*, int);
 static void* (*f_class_get_fields)(void*, void**);
 static const char* (*f_field_get_name)(void*);
 static void* (*f_class_get_parent)(void*);
-// v3.12 summon
 static void* (*f_runtime_invoke)(void*, void*, void**, void**);
 static void* (*f_object_new)(void*);
 static void* (*f_class_get_methods)(void*, void**);
@@ -434,6 +446,8 @@ static void* g_f_height = nullptr;
 static void* g_f_name = nullptr;
 static void* g_f_givenname = nullptr;
 static void* g_player_pos_field = nullptr;
+// v3.13: player direction field
+static void* g_player_direction_field = nullptr;
 
 static void* g_set_critter = nullptr;
 static void* g_set_bossbest = nullptr;
@@ -806,6 +820,9 @@ static bool EspInitRuntime() {
     if (g_player_class) {
         if (!g_player_width_field)  g_player_width_field  = Field(g_player_class, "width");
         if (!g_player_height_field) g_player_height_field = Field(g_player_class, "height");
+        // v3.13: player direction
+        if (!g_player_direction_field) g_player_direction_field = Field(g_player_class, "direction");
+        if (!g_player_direction_field) g_player_direction_field = il2::find_field_fuzzy(g_player_class, "direction");
     }
 
     if (!g_localuser_class) {
@@ -859,10 +876,10 @@ static bool EspInitRuntime() {
     g_rt_ok = g_main_npc_field && g_npc_class
         && g_f_active && g_f_life && g_f_pos && haveCam;
     if (g_rt_ok) {
-        LOGI("ESP: Runtime ready! v3.12 | luCls=%d lugSP=%d gvm=%d sw=%d sh=%d",
+        LOGI("ESP: Runtime ready! v3.13 | luCls=%d lugSP=%d gvm=%d sw=%d sh=%d dir=%d",
              g_localuser_class != nullptr, g_lugs_screenpos_field != nullptr,
              g_main_gvm_field != nullptr, g_main_screenwidth_field != nullptr,
-             g_main_screenheight_field != nullptr);
+             g_main_screenheight_field != nullptr, g_player_direction_field != nullptr);
     }
     return g_rt_ok;
 }
@@ -1051,6 +1068,22 @@ static bool GetPlayerCenter(float* pcx, float* pcy) {
     return true;
 }
 
+// v3.13: local player pointer + direction
+static void* GetLocalPlayer() {
+    if (!g_main_player_field || !g_player_arr_class || !il2::f_field_static_get) return nullptr;
+    void* arr = nullptr;
+    il2::f_field_static_get(g_main_player_field, &arr);
+    void* data = nullptr; int len = 0;
+    if (!ReadArrayHeader(arr, g_player_arr_class, &data, &len)) return nullptr;
+    int my = -1;
+    void* lugMy = GetLugs();
+    if (lugMy && g_lugs_myplayer_field) ReadI32(lugMy, g_lugs_myplayer_field, &my);
+    if (my < 0 && g_main_myplayer_field) il2::f_field_static_get(g_main_myplayer_field, &my);
+    if (my < 0) my = 0;
+    if (my >= len) return nullptr;
+    return ((void**)data)[my];
+}
+
 static bool NameMatchesToggled(const char* nm) {
     if (!nm || !nm[0]) return false;
     for (int i = 0; i < npc_count; i++) {
@@ -1139,7 +1172,7 @@ static void ScanESPInner(float sw, float sh) {
         s_dbg_zoom = true;
         s_last_zx = zx;
         s_last_log_t = now_t;
-        LOGI("ESP v3.12: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
+        LOGI("ESP v3.13: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
              cam.x, cam.y, zx, sw, sh, pcx, pcy);
     }
 
@@ -1248,12 +1281,12 @@ static void ScanESPInner(float sw, float sh) {
     }
 }
 
-// ==================== SUMMON v3.12 ====================
+// ==================== SUMMON v3.13 ====================
 struct SummonEntry { const char* name; int32_t id; };
 
 static void* g_m_npc_newnpc = nullptr;
-static void* g_cls_entity_source_we = nullptr;
 static bool g_summon_init_tried = false;
+static int s_spawn_stagger = 0;
 
 static const SummonEntry kSummonTown[] = {
     {"Merchant", 17}, {"Nurse", 18}, {"Arms Dealer", 19}, {"Dryad", 20},
@@ -1265,7 +1298,7 @@ static const SummonEntry kSummonTown[] = {
     {"Skeleton Merchant", 353}, {"Tax Collector", 369}, {"Tavernkeep", 441},
     {"Golfer", 550}, {"Zoologist", 588}, {"Princess", 633}, {"Old Man", 37}
 };
-static const int kTownCount = sizeof(kSummonTown) / sizeof(SummonEntry);
+static const int kSummonTownCount = sizeof(kSummonTown) / sizeof(SummonEntry);
 
 static const SummonEntry kSummonBoss[] = {
     {"King Slime", 50}, {"Eye of Cthulhu", 4}, {"Eater of Worlds", 13},
@@ -1278,7 +1311,7 @@ static const SummonEntry kSummonBoss[] = {
     {"Mothron", 459}, {"Everscream", 473}, {"Santa-NK1", 474},
     {"Ice Queen", 475}, {"Pirate Captain", 517}
 };
-static const int kBossCount = sizeof(kSummonBoss) / sizeof(SummonEntry);
+static const int kSummonBossCount = sizeof(kSummonBoss) / sizeof(SummonEntry);
 
 static const SummonEntry kSummonEnemy[] = {
     {"Blue Slime", 1}, {"Demon Eye", 2}, {"Zombie", 3}, {"Eater of Souls", 6},
@@ -1293,7 +1326,7 @@ static const SummonEntry kSummonEnemy[] = {
     {"Rusty Armored Bones", 269}, {"Blue Armored Bones", 273}, {"Paladin", 290}, {"Skeleton Sniper", 291},
     {"Tactical Skeleton", 292}, {"Diabolist", 293}, {"Skeleton Commando", 298}
 };
-static const int kEnemyCount = sizeof(kSummonEnemy) / sizeof(SummonEntry);
+static const int kSummonEnemyCount = sizeof(kSummonEnemy) / sizeof(SummonEntry);
 
 static bool EnsureSummonReady() {
     if (g_summon_init_tried && g_m_npc_newnpc) return true;
@@ -1322,28 +1355,41 @@ static bool EnsureSummonReady() {
     return false;
 }
 
-static void* CreateEntitySource() {
-    if (!il2::f_object_new || !il2::f_runtime_invoke) return nullptr;
-    void* img = il2::game_image();
-    if (!img) return nullptr;
-    if (!g_cls_entity_source_we) {
-        g_cls_entity_source_we = il2::f_class_from_name(img, "Terraria.DataStructures", "EntitySource_WorldEvent");
-        if (!g_cls_entity_source_we)
-            g_cls_entity_source_we = il2::find_class_any_image("Terraria.DataStructures", "EntitySource_WorldEvent");
-    }
-    if (!g_cls_entity_source_we) return nullptr;
-    void* obj = il2::f_object_new(g_cls_entity_source_we);
-    if (!obj) return nullptr;
-    void* ctor = il2::f_method_from_name(g_cls_entity_source_we, ".ctor", 0);
-    if (ctor) {
-        void* exc = nullptr;
-        il2::f_runtime_invoke(ctor, obj, nullptr, &exc);
-        if (exc) return nullptr;
-    }
-    return obj;
+// v3.13: StyledButton + better position
+static bool StyledButton(const char* label, ImVec2 size, float fontSize = 20.0f) {
+    ImGuiWindow* window = ImGui::GetCurrentWindow();
+    if (window->SkipItems) return false;
+
+    ImGuiContext& g = *GImGui;
+    const ImGuiID id = window->GetID(label);
+    const ImVec2 pos = window->DC.CursorPos;
+    const ImRect bb(pos, ImVec2(pos.x + size.x, pos.y + size.y));
+
+    ImGui::ItemSize(bb, 0.0f);
+    if (!ImGui::ItemAdd(bb, id)) return false;
+
+    bool hovered = false, held = false;
+    bool pressed = ImGui::ButtonBehavior(bb, id, &hovered, &held);
+
+    ImDrawList* dl = window->DrawList;
+
+    ImU32 bg = IM_COL32(22, 32, 54, 255);
+    if (held) bg = IM_COL32(74, 118, 224, 255);
+    else if (hovered) bg = IM_COL32(42, 60, 96, 255);
+
+    ImU32 border = held ? IM_COL32(160, 200, 255, 255)
+                 : hovered ? IM_COL32(110, 150, 220, 255)
+                 : IM_COL32(60, 82, 128, 255);
+
+    dl->AddRectFilled(bb.Min, bb.Max, bg, 6.0f);
+    dl->AddRect(bb.Min, bb.Max, border, 6.0f, 0, hovered || held ? 1.6f : 1.0f);
+
+    DrawCenterText(dl, bb.Min, size, fontSize, label, IM_COL32(255, 255, 255, 255));
+
+    return pressed;
 }
 
-static bool SummonNpc(int32_t type) {
+static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
     static double s_last_fault_t = -999.0;
     if (g_esp_fault_count >= 5 && ImGui::GetTime() - s_last_fault_t < 5.0) return false;
 
@@ -1370,29 +1416,70 @@ static bool SummonNpc(int32_t type) {
     float pcx = 0.0f, pcy = 0.0f;
     if (!GetPlayerCenter(&pcx, &pcy)) { g_in_esp_scan = 0; return false; }
 
-    int pc = il2::f_method_get_param_count ? il2::f_method_get_param_count(g_m_npc_newnpc) : 11;
+    // v3.13: direction from player
+    int dir = 1;
+    void* player = GetLocalPlayer();
+    if (player && g_player_direction_field) {
+        int32_t d = 1;
+        if (ReadI32(player, g_player_direction_field, &d)) dir = (d >= 0) ? 1 : -1;
+    }
+
+    // v3.13: spawn position per category
+    int32_t offsetX = 0, offsetY = 0;
+    if (is_town) {
+        // v3.13: NPC ngay truoc mat, 3 tiles
+        offsetX = dir * 48;
+        offsetY = 21; // player feet level (center + 21)
+    } else if (is_boss) {
+        // v3.13: boss safe distance 20 tiles, 6 tiles len
+        offsetX = dir * 320;
+        offsetY = -96;
+    } else {
+        // v3.13: enemy safe distance 15 tiles, 4 tiles len
+        offsetX = dir * 240;
+        offsetY = -64;
+    }
+
+    // v3.13: stagger tranh chong nhau khi spam
+    int sx = (s_spawn_stagger % 5) * 32;
+    int sy = (s_spawn_stagger / 5) * 32;
+    s_spawn_stagger = (s_spawn_stagger + 1) % 25;
+
+    int32_t X = (int32_t)(pcx + offsetX + sx);
+    int32_t Y = (int32_t)(pcy + offsetY + sy);
+
+    int pc = il2::f_method_get_param_count ? il2::f_method_get_param_count(g_m_npc_newnpc) : 10;
     if (pc < 4 || pc > 16) { g_in_esp_scan = 0; return false; }
 
-    void* src = CreateEntitySource();
+    // v3.13: null source — Terraria handles it (creates EntitySource_Parent internally)
+    void* src = nullptr;
+    int32_t startVal = 0;
+    float aiVal = 0.0f;
+    int32_t targetVal = 255;
+
     void* args[16] = {nullptr};
     args[0] = &src;
-    int32_t X = (int32_t)pcx;
     args[1] = &X;
-    int32_t Y = (int32_t)pcy;
     args[2] = &Y;
-    int32_t T = type;
-    args[3] = &T;
-    int32_t z = 0;
-    for (int i = 4; i < pc; i++) args[i] = &z;
+    args[3] = &type;
+    if (pc >= 5)  args[4] = &startVal;
+    if (pc >= 6)  args[5] = &aiVal;
+    if (pc >= 7)  args[6] = &aiVal;
+    if (pc >= 8)  args[7] = &aiVal;
+    if (pc >= 9)  args[8] = &aiVal;
+    if (pc >= 10) args[9] = &targetVal;
+    for (int i = 10; i < pc; i++) args[i] = &aiVal;
 
     void* exc = nullptr;
+    LOGI("Summon: calling NewNPC type=%d X=%d Y=%d pc=%d dir=%d", type, X, Y, pc, dir);
     il2::f_runtime_invoke(g_m_npc_newnpc, nullptr, args, &exc);
     g_in_esp_scan = 0;
+
     if (exc) {
         LOGE("Summon: NewNPC exception for type=%d", type);
         return false;
     }
-    LOGI("Summon: NPC type=%d spawned at (%.0f, %.0f)", type, pcx, pcy);
+    LOGI("Summon: OK type=%d at X=%d Y=%d", type, X, Y);
     return true;
 }
 
@@ -1402,11 +1489,11 @@ static void DrawSummonTab() {
     float col_w = (avail - spacing) * 0.5f;
     if (col_w < 100.0f) col_w = 100.0f;
 
-    auto Grid = [col_w, spacing](const SummonEntry* entries, int count) {
+    auto Grid = [col_w, spacing](const SummonEntry* entries, int count, bool is_town, bool is_boss) {
         for (int i = 0; i < count; i++) {
             ImGui::PushID(i);
-            if (ImGui::Button(entries[i].name, ImVec2(col_w, 34))) {
-                SummonNpc(entries[i].id);
+            if (StyledButton(entries[i].name, ImVec2(col_w, 46), 20.0f)) {
+                SummonNpc(entries[i].id, is_town, is_boss);
             }
             ImGui::PopID();
             if (i % 2 == 0 && i + 1 < count) ImGui::SameLine(0, spacing);
@@ -1415,17 +1502,17 @@ static void DrawSummonTab() {
 
     ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "Town NPCs");
     ImGui::Dummy(ImVec2(0, 2));
-    Grid(kSummonTown, kTownCount);
+    Grid(kSummonTown, kSummonTownCount, true, false);
     ImGui::Dummy(ImVec2(0, 8)); ImGui::Separator(); ImGui::Dummy(ImVec2(0, 4));
 
     ImGui::TextColored(ImVec4(0.85f, 0.45f, 1.0f, 1.0f), "Bosses");
     ImGui::Dummy(ImVec2(0, 2));
-    Grid(kSummonBoss, kBossCount);
+    Grid(kSummonBoss, kSummonBossCount, false, true);
     ImGui::Dummy(ImVec2(0, 8)); ImGui::Separator(); ImGui::Dummy(ImVec2(0, 4));
 
     ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.35f, 1.0f), "Enemies");
     ImGui::Dummy(ImVec2(0, 2));
-    Grid(kSummonEnemy, kEnemyCount);
+    Grid(kSummonEnemy, kSummonEnemyCount, false, false);
     ImGui::Dummy(ImVec2(0, 8));
 }
 
@@ -1605,7 +1692,16 @@ static bool CustomCheckbox(const char* label, bool* v) {
         ImVec2 check_pos(check_bb.Min.x + square_sz * 0.22f, check_bb.Min.y + square_sz * 0.22f);
         ImGui::RenderCheckMark(window->DrawList, check_pos, IM_COL32(255, 255, 255, 255), square_sz * 0.56f);
     }
-    if (label_size.x > 0.0f) ImGui::RenderText(ImVec2(check_bb.Max.x + style.ItemInnerSpacing.x, check_bb.Min.y + (square_sz - label_size.y) * 0.5f), label);
+    // v3.13: text centered properly using baseline
+    if (label_size.x > 0.0f) {
+        ImFont* font = ImGui::GetFont();
+        float fs = ImGui::GetFontSize();
+        float sc = fs / font->FontSize;
+        float asp = font->Ascent * sc;
+        float cap = fs * 0.71f;
+        float ty = check_bb.Min.y + square_sz * 0.5f + cap * 0.5f - asp;
+        window->DrawList->AddText(font, fs, ImVec2(check_bb.Max.x + style.ItemInnerSpacing.x, ty), ImGui::GetColorU32(ImGuiCol_Text), label);
+    }
     return pressed;
 }
 
@@ -1750,16 +1846,22 @@ static void DrawMenu() {
     {
         DrawSparks(ImGui::GetWindowPos(), ImGui::GetWindowSize(), 22); float child_width = ImGui::GetWindowWidth();
         auto TabButton = [&font, child_width](const char* label, int id, int& current) {
-            ImGui::PushID(id); ImVec2 size(130, 44);
+            ImGui::PushID(id); ImVec2 size(130, 48);
             ImGui::SetCursorPosX((child_width - size.x) * 0.5f);
             ImVec2 pos = ImGui::GetCursorScreenPos();
             if (ImGui::InvisibleButton(label, size)) current = id;
             bool isActive = (current == id); bool hovered = ImGui::IsItemHovered();
             ImU32 bg_col = isActive ? COL_ACCENT : (hovered ? COL_TAB_HOVER : COL_TAB_IDLE);
             ImGui::GetWindowDrawList()->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), bg_col, 7.0f);
+            // v3.13: proper vertical centering
             ImVec2 textSize = font->CalcTextSizeA(TAB_FONT_SIZE, 100000.0f, 0.0f, label);
-            ImGui::GetWindowDrawList()->AddText(font, TAB_FONT_SIZE, ImVec2(pos.x + (size.x - textSize.x) * 0.5f, pos.y + (size.y - textSize.y) * 0.5f), COL_TEXT_WHITE, label);
-            ImGui::PopID(); ImGui::Dummy(ImVec2(0, 2));
+            float sc = TAB_FONT_SIZE / font->FontSize;
+            float asp = font->Ascent * sc;
+            float cap = TAB_FONT_SIZE * 0.71f;
+            float textY = pos.y + size.y * 0.5f + cap * 0.5f - asp;
+            ImVec2 textPos(pos.x + (size.x - textSize.x) * 0.5f, textY);
+            ImGui::GetWindowDrawList()->AddText(font, TAB_FONT_SIZE, textPos, COL_TEXT_WHITE, label);
+            ImGui::PopID(); ImGui::Dummy(ImVec2(0, 4));
         };
         ImGui::SetCursorPosY(10);
         TabButton("ESP", 0, current_tab); TabButton("Aim", 1, current_tab);
@@ -1884,7 +1986,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v3.12 summon-tab (2026-12-18) ===");
+    LOGI("=== native-lib v3.13 summon-fix-center-text (2026-12-18) ===");
     return JNI_VERSION_1_6;
 }
 
