@@ -91,7 +91,7 @@ static const ImU32 COL_ACCENT     = IM_COL32(74, 118, 224, 255);
 static const ImU32 COL_TAB_IDLE   = IM_COL32(20, 24, 38, 255);
 static const ImU32 COL_TAB_HOVER  = IM_COL32(34, 42, 64, 255);
 static const ImU32 COL_TEXT_WHITE = IM_COL32(255, 255, 255, 255);
-static const char* MENU_TITLE     = "Terraria Mod Menu v3.10";
+static const char* MENU_TITLE     = "Terraria Mod Menu v3.11";
 static const float TAB_FONT_SIZE  = 22.0f;
 
 // v3.9: line + dist -> white; text may + HP text -> green
@@ -127,6 +127,27 @@ static void EspTextPlain(ImDrawList* dl, ImFont* font, float size, float y, floa
     ImVec2 ts = font->CalcTextSizeA(size, 100000.0f, 0.0f, txt);
     ImVec2 p(center_x - ts.x * 0.5f, y);
     dl->AddText(font, size, p, col, txt);
+}
+
+// v3.11: text co clamp — khi vi tri bi day cham/tran bien man hinh (box to
+// lam below_y roi xuong duoi man hinh) thi keo text lai vao trong de van doc
+// duoc — HP text (xanh) + khoang cach (trang) hien lai nhu ban cu
+static void EspTextClamped(ImDrawList* dl, ImFont* font, float size, float y, float center_x, ImU32 col, const char* txt, float sw, float sh) {
+    if (!font || !txt[0]) return;
+    ImVec2 ts = font->CalcTextSizeA(size, 100000.0f, 0.0f, txt);
+    float x = center_x - ts.x * 0.5f;
+    const float pad = 6.0f;
+    if (x < pad) x = pad;
+    if (x + ts.x > sw - pad) x = sw - pad - ts.x;
+    float yy = y;
+    if (yy < pad) yy = pad;
+    if (yy + ts.y > sh - pad) yy = sh - pad - ts.y;
+    const ImU32 shd = IM_COL32(0, 0, 0, 200);
+    dl->AddText(font, size, ImVec2(x + 1, yy + 1), shd, txt);
+    dl->AddText(font, size, ImVec2(x - 1, yy + 1), shd, txt);
+    dl->AddText(font, size, ImVec2(x + 1, yy - 1), shd, txt);
+    dl->AddText(font, size, ImVec2(x - 1, yy - 1), shd, txt);
+    dl->AddText(font, size, ImVec2(x, yy), col, txt);
 }
 
 static void EspDrawCornerBox(ImDrawList* dl, float x, float y, float w, float h, ImU32 col) {
@@ -165,7 +186,7 @@ static ImVec2 DrawOffscreenArrow(ImDrawList* dl, float sw, float sh, float ox, f
     // v3.10: cham diem bien theo ray TU GOC LINE (origin) toi tam quai that
     // -> line luon chi dung huong quai; margin 4px -> cham sat bien man hinh,
     // khong con bi dut mot khoang truoc bien (trv3.9: ray tu tam man hinh + margin 40)
-    const float margin = 4.0f;
+    const float margin = 2.0f;
     float dx = bx - ox, dy = by - oy;
     float t = 999999.0f;
     if (dx > 0.001f)       t = fminf(t, (sw - margin - ox) / dx);
@@ -182,10 +203,8 @@ static ImVec2 DrawOffscreenArrow(ImDrawList* dl, float sw, float sh, float ox, f
         ImVec2 p3(ap.x + cosf(angle - 2.5f) * size, ap.y + sinf(angle - 2.5f) * size);
         dl->AddTriangleFilled(p1, p2, p3, color);
         dl->AddTriangle(p1, p2, p3, IM_COL32(0, 0, 0, 200), 1.5f);
-    } else {
-        // v3.9: quai thuong off-screen — chi 1 dot nho danh dau vi tri bien
-        dl->AddCircleFilled(ap, 4.0f, IM_COL32(255, 255, 255, 220));
     }
+    // v3.11: bo cham tron off-screen — line noi lien vao man hinh
     return ap;
 }
 
@@ -841,7 +860,7 @@ static bool EspInitRuntime() {
     g_rt_ok = g_main_npc_field && g_npc_class
         && g_f_active && g_f_life && g_f_pos && haveCam;
     if (g_rt_ok) {
-        LOGI("ESP: Runtime ready! v3.10 | luCls=%d lugSP=%d gvm=%d sw=%d sh=%d",
+        LOGI("ESP: Runtime ready! v3.11 | luCls=%d lugSP=%d gvm=%d sw=%d sh=%d",
              g_localuser_class != nullptr, g_lugs_screenpos_field != nullptr,
              g_main_gvm_field != nullptr, g_main_screenwidth_field != nullptr,
              g_main_screenheight_field != nullptr);
@@ -1274,15 +1293,15 @@ static void RunESP() {
         if (esp_settings[1]) EspDrawCornerBox(dl, bx, by, e.w, e.h, e.color);
         if (esp_settings[3]) EspDrawHPBar(dl, bx + e.w + 3.0f, by, e.h, e.hp, e.maxhp);
         float below_y = by + e.h + 4.0f;
-        if (esp_settings[5]) EspText(dl, font, 20.0f, by - 26.0f, e.cx, IM_COL32(240, 245, 255, 255), e.name);
+        if (esp_settings[5]) EspTextClamped(dl, font, 20.0f, by - 26.0f, e.cx, IM_COL32(240, 245, 255, 255), e.name, sw, sh);
         if (esp_settings[4]) {
             char hbuf[32]; snprintf(hbuf, sizeof(hbuf), "%d/%d", (int)e.hp, (int)e.maxhp);
-            EspText(dl, font, 18.0f, below_y, e.cx, COL_HP_TEXT, hbuf);
+            EspTextClamped(dl, font, 18.0f, below_y, e.cx, COL_HP_TEXT, hbuf, sw, sh);
             below_y += 21.0f;
         }
         if (esp_settings[6]) {
             char dbuf[32]; snprintf(dbuf, sizeof(dbuf), "%.0fm", e.dist_tiles);
-            EspText(dl, font, 19.0f, below_y, e.cx, COL_DIST, dbuf);
+            EspTextClamped(dl, font, 19.0f, below_y, e.cx, COL_DIST, dbuf, sw, sh);
         }
     }
 
@@ -1690,7 +1709,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v3.10 line-edge-bigbox-brighttext (2026-12-18) ===");
+    LOGI("=== native-lib v3.11 text-clamp-nodot (2026-12-18) ===");
     return JNI_VERSION_1_6;
 }
 
