@@ -74,6 +74,11 @@ static const int item_count = sizeof(item_names) / sizeof(item_names[0]);
 
 static int esp_line_origin = 0;
 static float g_saved_scroll_y = 0.0f;
+// v3.14: giu vi tri cuon RIENG cho tung tab — chuyen tab / tat mo menu /
+// tam dung app deu quay lai dung cho dang cuon, khong bi nhat ve dau trang
+static float s_tab_scroll[5] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+static int   s_scroll_tab = 0;
+static bool  s_menu_was_open = false;
 static bool g_need_restore_scroll = false;
 
 static const char* npc_names[] = {
@@ -89,7 +94,7 @@ static const ImU32 COL_ACCENT     = IM_COL32(74, 118, 224, 255);
 static const ImU32 COL_TAB_IDLE   = IM_COL32(20, 24, 38, 255);
 static const ImU32 COL_TAB_HOVER  = IM_COL32(34, 42, 64, 255);
 static const ImU32 COL_TEXT_WHITE = IM_COL32(255, 255, 255, 255);
-static const char* MENU_TITLE     = "Terraria Mod Menu v3.13b";
+static const char* MENU_TITLE     = "Terraria Mod Menu v3.14";
 static const float TAB_FONT_SIZE  = 22.0f;
 
 static const ImU32 COL_LINE        = IM_COL32(255, 255, 255, 110);
@@ -115,9 +120,11 @@ static void DrawCenterText(ImDrawList* dl, ImVec2 boxMin, ImVec2 boxSize, float 
     ImFont* font = ImGui::GetFont();
     if (!font || !text || !text[0]) return;
     ImVec2 ts = font->CalcTextSizeA(fontSize, 100000.0f, 0.0f, text);
-    // CalcTextSize returns glyph height; vertical offset gives near-perfect centering
+    // v3.14: can giua dung cong thuc nhu Button cua ImGui (ButtonTextAlign 0.5/0.5)
+    // — khong can hack -0.08 nua
     ImVec2 tp(boxMin.x + (boxSize.x - ts.x) * 0.5f,
-              boxMin.y + (boxSize.y - ts.y) * 0.5f - fontSize * 0.08f);
+              boxMin.y + (boxSize.y - ts.y) * 0.5f);
+    (void)fontSize;
     dl->AddText(font, fontSize, tp, col, text);
 }
 
@@ -872,7 +879,7 @@ static bool EspInitRuntime() {
     g_rt_ok = g_main_npc_field && g_npc_class
         && g_f_active && g_f_life && g_f_pos && haveCam;
     if (g_rt_ok) {
-        LOGI("ESP: Runtime ready! v3.13b | luCls=%d lugSP=%d gvm=%d sw=%d sh=%d dir=%d",
+        LOGI("ESP: Runtime ready! v3.14 | luCls=%d lugSP=%d gvm=%d sw=%d sh=%d dir=%d",
              g_localuser_class != nullptr, g_lugs_screenpos_field != nullptr,
              g_main_gvm_field != nullptr, g_main_screenwidth_field != nullptr,
              g_main_screenheight_field != nullptr, g_player_direction_field != nullptr);
@@ -1167,7 +1174,7 @@ static void ScanESPInner(float sw, float sh) {
         s_dbg_zoom = true;
         s_last_zx = zx;
         s_last_log_t = now_t;
-        LOGI("ESP v3.13b: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
+        LOGI("ESP v3.14: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
              cam.x, cam.y, zx, sw, sh, pcx, pcy);
     }
 
@@ -1283,15 +1290,17 @@ static void* g_m_npc_newnpc = nullptr;
 static bool g_summon_init_tried = false;
 static int s_spawn_stagger = 0;
 
+// v3.14: ID chuan theo bang NPCID cua ban game 1.4.6 (trich tu dump.cs) —
+// rat nhieu ID da doi so voi wiki PC cu nen truoc day spawn nham quai
 static const SummonEntry kSummonTown[] = {
     {"Merchant", 17}, {"Nurse", 18}, {"Arms Dealer", 19}, {"Dryad", 20},
     {"Guide", 22}, {"Demolitionist", 38}, {"Clothier", 54},
     {"Goblin Tinkerer", 107}, {"Wizard", 108}, {"Mechanic", 124},
-    {"Santa Claus", 142}, {"Truffle", 160}, {"Pirate", 178},
-    {"Steampunker", 207}, {"Cyborg", 208}, {"Painter", 209},
-    {"Witch Doctor", 227}, {"Party Girl", 228}, {"Dye Trader", 229},
-    {"Skeleton Merchant", 353}, {"Tax Collector", 369}, {"Tavernkeep", 441},
-    {"Golfer", 550}, {"Zoologist", 588}, {"Princess", 633}, {"Old Man", 37}
+    {"Santa Claus", 142}, {"Truffle", 160}, {"Pirate", 229},
+    {"Steampunker", 178}, {"Cyborg", 209}, {"Painter", 227},
+    {"Witch Doctor", 228}, {"Party Girl", 208}, {"Dye Trader", 207},
+    {"Skeleton Merchant", 453}, {"Tax Collector", 441}, {"Tavernkeep", 550},
+    {"Golfer", 588}, {"Zoologist", 633}, {"Princess", 663}, {"Old Man", 37}
 };
 static const int kSummonTownCount = sizeof(kSummonTown) / sizeof(SummonEntry);
 
@@ -1300,26 +1309,26 @@ static const SummonEntry kSummonBoss[] = {
     {"Skeletron", 35}, {"Wall of Flesh", 113}, {"Queen Bee", 222},
     {"Deerclops", 668}, {"Queen Slime", 657}, {"Retinazer", 125},
     {"Spazmatism", 126}, {"Skeletron Prime", 127}, {"The Destroyer", 134},
-    {"Plantera", 245}, {"Golem", 264}, {"Duke Fishron", 370},
-    {"Lunatic Cultist", 327}, {"Martian Saucer", 392}, {"Flying Dutchman", 400},
-    {"Betsy", 422}, {"Dark Mage", 439}, {"Ogre", 440},
-    {"Mothron", 459}, {"Everscream", 473}, {"Santa-NK1", 474},
-    {"Ice Queen", 475}, {"Pirate Captain", 517}
+    {"Plantera", 262}, {"Golem", 245}, {"Duke Fishron", 370},
+    {"Lunatic Cultist", 439}, {"Martian Saucer", 392}, {"Flying Dutchman", 491},
+    {"Betsy", 551}, {"Dark Mage", 565}, {"Ogre", 577},
+    {"Mothron", 477}, {"Everscream", 344}, {"Santa-NK1", 346},
+    {"Ice Queen", 345}, {"Pirate Captain", 216}
 };
 static const int kSummonBossCount = sizeof(kSummonBoss) / sizeof(SummonEntry);
 
 static const SummonEntry kSummonEnemy[] = {
     {"Blue Slime", 1}, {"Demon Eye", 2}, {"Zombie", 3}, {"Eater of Souls", 6},
-    {"Goblin Scout", 7}, {"Corruptor", 21}, {"Meteor Head", 23}, {"Fire Imp", 24},
-    {"Antlion", 31}, {"Hornet", 41}, {"Demon", 48}, {"Angry Bones", 52},
-    {"Voodoo Demon", 55}, {"Pixie", 75}, {"Wraith", 82}, {"Unicorn", 86},
-    {"Clown", 106}, {"Chaos Elemental", 120}, {"Illuminant Bat", 137}, {"Necromancer", 151},
-    {"Giant Tortoise", 153}, {"Vampire", 158}, {"Black Recluse", 163}, {"Ichor Sticker", 169},
-    {"Derpling", 173}, {"Angry Trapper", 175}, {"Face Monster", 181}, {"Floaty Gross", 182},
-    {"Crimera", 183}, {"Ice Tortoise", 197}, {"Lihzahrd", 198}, {"Flying Snake", 226},
-    {"Moss Hornet", 231}, {"Blood Crawler", 239}, {"Ice Golem", 243}, {"Rainbow Slime", 244},
-    {"Rusty Armored Bones", 269}, {"Blue Armored Bones", 273}, {"Paladin", 290}, {"Skeleton Sniper", 291},
-    {"Tactical Skeleton", 292}, {"Diabolist", 293}, {"Skeleton Commando", 298}
+    {"Goblin Scout", 73}, {"Corruptor", 94}, {"Meteor Head", 23}, {"Fire Imp", 24},
+    {"Antlion", 69}, {"Hornet", 42}, {"Demon", 62}, {"Angry Bones", 31},
+    {"Voodoo Demon", 66}, {"Pixie", 75}, {"Wraith", 82}, {"Unicorn", 86},
+    {"Clown", 109}, {"Chaos Elemental", 120}, {"Illuminant Bat", 137}, {"Necromancer", 283},
+    {"Giant Tortoise", 153}, {"Vampire", 159}, {"Black Recluse", 163}, {"Ichor Sticker", 268},
+    {"Derpling", 177}, {"Angry Trapper", 175}, {"Face Monster", 181}, {"Floaty Gross", 182},
+    {"Crimera", 173}, {"Ice Tortoise", 154}, {"Lihzahrd", 198}, {"Flying Snake", 226},
+    {"Moss Hornet", 176}, {"Blood Crawler", 239}, {"Ice Golem", 243}, {"Rainbow Slime", 244},
+    {"Rusty Armored Bones", 269}, {"Blue Armored Bones", 276}, {"Paladin", 290}, {"Skeleton Sniper", 291},
+    {"Tactical Skeleton", 292}, {"Diabolist", 285}, {"Skeleton Commando", 293}
 };
 static const int kSummonEnemyCount = sizeof(kSummonEnemy) / sizeof(SummonEntry);
 
@@ -1417,24 +1426,25 @@ static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
         if (ReadI32(player, g_player_direction_field, &d)) dir = (d >= 0) ? 1 : -1;
     }
 
-    int32_t offsetX = 0, offsetY = 0;
+    // v3.14: vi tri spawn theo yeu cau
+    //  - Town NPC: xuat hien NGAY TRUOC MAT (luon phia truoc, cung do cao)
+    //  - Boss: xa an toan 480px+ va tren cao — khong roi len nguoi choi
+    //  - Enemy: xa an toan 320px+ va tren cao
+    // Lech dan cac lan spam theo HUONG NHIN, khong bao gio lui ve phia nguoi choi
+    // (trv3.13b: sy cong xuong den +128px -> NPC bi chon xuong dat, sx cong
+    //  duong bat ke huong -> spawn chen vao nguoi choi)
+    int32_t X, Y;
     if (is_town) {
-        offsetX = dir * 48;
-        offsetY = 21;
+        X = (int32_t)(pcx + dir * (96 + (s_spawn_stagger % 3) * 40));
+        Y = (int32_t)(pcy);
     } else if (is_boss) {
-        offsetX = dir * 320;
-        offsetY = -96;
+        X = (int32_t)(pcx + dir * (480 + (s_spawn_stagger % 5) * 80));
+        Y = (int32_t)(pcy - 192 - (s_spawn_stagger / 5) * 24);
     } else {
-        offsetX = dir * 240;
-        offsetY = -64;
+        X = (int32_t)(pcx + dir * (320 + (s_spawn_stagger % 5) * 64));
+        Y = (int32_t)(pcy - 96 - (s_spawn_stagger / 5) * 24);
     }
-
-    int sx = (s_spawn_stagger % 5) * 32;
-    int sy = (s_spawn_stagger / 5) * 32;
     s_spawn_stagger = (s_spawn_stagger + 1) % 25;
-
-    int32_t X = (int32_t)(pcx + offsetX + sx);
-    int32_t Y = (int32_t)(pcy + offsetY + sy);
 
     int pc = il2::f_method_get_param_count ? il2::f_method_get_param_count(g_m_npc_newnpc) : 10;
     if (pc < 4 || pc > 16) { g_in_esp_scan = 0; return false; }
@@ -1472,14 +1482,14 @@ static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
 
 static void DrawSummonTab() {
     float avail = ImGui::GetContentRegionAvail().x;
-    float spacing = 8.0f;
+    float spacing = 6.0f;
     float col_w = (avail - spacing) * 0.5f;
     if (col_w < 100.0f) col_w = 100.0f;
 
     auto Grid = [col_w, spacing](const SummonEntry* entries, int count, bool is_town, bool is_boss) {
         for (int i = 0; i < count; i++) {
             ImGui::PushID(i);
-            if (StyledButton(entries[i].name, ImVec2(col_w, 46), 20.0f)) {
+            if (StyledButton(entries[i].name, ImVec2(col_w, 56), 22.0f)) {
                 SummonNpc(entries[i].id, is_town, is_boss);
             }
             ImGui::PopID();
@@ -1836,10 +1846,10 @@ static void DrawMenu() {
             bool isActive = (current == id); bool hovered = ImGui::IsItemHovered();
             ImU32 bg_col = isActive ? COL_ACCENT : (hovered ? COL_TAB_HOVER : COL_TAB_IDLE);
             ImGui::GetWindowDrawList()->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), bg_col, 7.0f);
-            // v3.13b: center text
+            // v3.14: center text chuan (cong thuc ImGui, khong hack)
             ImVec2 textSize = font->CalcTextSizeA(TAB_FONT_SIZE, 100000.0f, 0.0f, label);
             ImVec2 textPos(pos.x + (size.x - textSize.x) * 0.5f,
-                           pos.y + (size.y - textSize.y) * 0.5f - TAB_FONT_SIZE * 0.08f);
+                           pos.y + (size.y - textSize.y) * 0.5f);
             ImGui::GetWindowDrawList()->AddText(font, TAB_FONT_SIZE, textPos, COL_TEXT_WHITE, label);
             ImGui::PopID(); ImGui::Dummy(ImVec2(0, 4));
         };
@@ -1851,8 +1861,20 @@ static void DrawMenu() {
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.045f, 0.055f, 0.095f, 1.00f));
     ImGui::SetCursorPos(ImVec2(166, body_y)); ImGui::BeginChild("RightContent", ImVec2(sz.x - 174.0f, body_h), true);
     {
-        if (g_need_restore_scroll) { ImGui::SetScrollY(g_saved_scroll_y); g_need_restore_scroll = false; }
-        else g_saved_scroll_y = ImGui::GetScrollY();
+        // v3.14: giu vi tri cuon — luu theo tung tab, khoi phuc khi mo lai menu
+        bool menu_reopened = !s_menu_was_open;
+        s_menu_was_open = true;
+        if (g_need_restore_scroll) {
+            ImGui::SetScrollY(g_saved_scroll_y > 0.0f ? g_saved_scroll_y : s_tab_scroll[current_tab]);
+            s_scroll_tab = current_tab;
+            g_need_restore_scroll = false;
+        } else if (menu_reopened || current_tab != s_scroll_tab) {
+            ImGui::SetScrollY(s_tab_scroll[current_tab]);
+            s_scroll_tab = current_tab;
+        } else {
+            s_tab_scroll[current_tab] = ImGui::GetScrollY();
+            g_saved_scroll_y = s_tab_scroll[current_tab];
+        }
         DrawSparks(ImGui::GetWindowPos(), ImGui::GetWindowSize(), 48); ImGui::Indent(12); ImGui::Dummy(ImVec2(0, 4));
         if (current_tab == 0) {
             CustomCheckbox("ESP Enabled", &esp_enabled); ImGui::Dummy(ImVec2(0, 4)); ImGui::Separator();
@@ -1966,7 +1988,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v3.13b buildfix-summon (2026-12-18) ===");
+    LOGI("=== native-lib v3.14 summon-fix (2026-12-18) ===");
     return JNI_VERSION_1_6;
 }
 
