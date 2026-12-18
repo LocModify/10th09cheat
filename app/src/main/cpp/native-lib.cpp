@@ -94,7 +94,7 @@ static const ImU32 COL_ACCENT     = IM_COL32(74, 118, 224, 255);
 static const ImU32 COL_TAB_IDLE   = IM_COL32(20, 24, 38, 255);
 static const ImU32 COL_TAB_HOVER  = IM_COL32(34, 42, 64, 255);
 static const ImU32 COL_TEXT_WHITE = IM_COL32(255, 255, 255, 255);
-static const char* MENU_TITLE     = "Terraria Mod Menu v3.14";
+static const char* MENU_TITLE     = "Terraria Mod Menu v3.15";
 static const float TAB_FONT_SIZE  = 22.0f;
 
 static const ImU32 COL_LINE        = IM_COL32(255, 255, 255, 110);
@@ -225,6 +225,7 @@ static void* (*f_field_from_name)(void*, const char*);
 static void* (*f_method_from_name)(void*, const char*, int);
 static void  (*f_field_static_get)(void*, void*);
 static void  (*f_field_get_value)(void*, void*, void*);
+static void  (*f_field_set_value)(void*, void*, void*);
 static void* (*f_get_corlib)();
 static void* (*f_thread_attach)(void*);
 static void* (*f_array_class_get)(void*, unsigned int);
@@ -263,6 +264,7 @@ static bool init() {
     f_method_from_name    = (void* (*)(void*, const char*, int))dlsym(h, "il2cpp_class_get_method_from_name");
     f_field_static_get    = (void (*)(void*, void*))dlsym(h, "il2cpp_field_static_get_value");
     f_field_get_value     = (void (*)(void*, void*, void*))dlsym(h, "il2cpp_field_get_value");
+    f_field_set_value     = (void (*)(void*, void*, void*))dlsym(h, "il2cpp_field_set_value");
     f_get_corlib          = (void* (*)())dlsym(h, "il2cpp_get_corlib");
     f_thread_attach       = (void* (*)(void*))dlsym(h, "il2cpp_thread_attach");
     f_array_class_get     = (void* (*)(void*, unsigned int))dlsym(h, "il2cpp_array_class_get");
@@ -879,7 +881,7 @@ static bool EspInitRuntime() {
     g_rt_ok = g_main_npc_field && g_npc_class
         && g_f_active && g_f_life && g_f_pos && haveCam;
     if (g_rt_ok) {
-        LOGI("ESP: Runtime ready! v3.14 | luCls=%d lugSP=%d gvm=%d sw=%d sh=%d dir=%d",
+        LOGI("ESP: Runtime ready! v3.15 | luCls=%d lugSP=%d gvm=%d sw=%d sh=%d dir=%d",
              g_localuser_class != nullptr, g_lugs_screenpos_field != nullptr,
              g_main_gvm_field != nullptr, g_main_screenwidth_field != nullptr,
              g_main_screenheight_field != nullptr, g_player_direction_field != nullptr);
@@ -1174,7 +1176,7 @@ static void ScanESPInner(float sw, float sh) {
         s_dbg_zoom = true;
         s_last_zx = zx;
         s_last_log_t = now_t;
-        LOGI("ESP v3.14: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
+        LOGI("ESP v3.15: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
              cam.x, cam.y, zx, sw, sh, pcx, pcy);
     }
 
@@ -1289,6 +1291,11 @@ struct SummonEntry { const char* name; int32_t id; };
 static void* g_m_npc_newnpc = nullptr;
 static bool g_summon_init_tried = false;
 static int s_spawn_stagger = 0;
+// v3.15: field de an NPC town vao cho spawn (chong teleport ra mep map)
+static void* g_npc_homeless_field = nullptr;
+static void* g_npc_homedespawn_field = nullptr;
+static void* g_npc_hometilex_field = nullptr;
+static void* g_npc_hometiley_field = nullptr;
 
 // v3.14: ID chuan theo bang NPCID cua ban game 1.4.6 (trich tu dump.cs) —
 // rat nhieu ID da doi so voi wiki PC cu nen truoc day spawn nham quai
@@ -1468,8 +1475,9 @@ static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
     for (int i = 10; i < pc; i++) args[i] = &aiVal;
 
     void* exc = nullptr;
-    LOGI("Summon: calling NewNPC type=%d X=%d Y=%d pc=%d dir=%d", type, X, Y, pc, dir);
-    il2::f_runtime_invoke(g_m_npc_newnpc, nullptr, args, &exc);
+    LOGI("Summon: calling NewNPC type=%d X=%d Y=%d player=(%.0f,%.0f) pc=%d dir=%d",
+         type, X, Y, pcx, pcy, pc, dir);
+    void* retobj = il2::f_runtime_invoke(g_m_npc_newnpc, nullptr, args, &exc);
     g_in_esp_scan = 0;
 
     if (exc) {
@@ -1477,6 +1485,43 @@ static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
         return false;
     }
     LOGI("Summon: OK type=%d at X=%d Y=%d", type, X, Y);
+
+    // v3.15: FIX NPC BI GAME KEO RA MEP MAP — town NPC moi spawn co
+    // homeTileX/Y = 0 ("nha" tai tile 0 = goc tren trai the gioi), AI town
+    // NPC thay no o xa nha se teleport no ra goc map. Ghi lai ngay sau khi
+    // spawn: nha = vi tri nguoi choi, homeless=true (chuan cua mod Terraria
+    // khi NewNPC town NPC), homelessDespawn=false de khong tu bien mat.
+    if (is_town && il2::f_field_set_value && il2::f_field_static_get) {
+#ifdef __LP64__
+        const int kBoxedOff = 0x10;   // boxed int32 sau Il2CppObject header
+#else
+        const int kBoxedOff = 0x08;
+#endif
+        int32_t idx = retobj ? *(volatile int32_t*)((char*)retobj + kBoxedOff) : -1;
+        void* arr = nullptr;
+        il2::f_field_static_get(g_main_npc_field, &arr);
+        void* ndata = nullptr; int nlen = 0;
+        if (idx >= 0 && ReadArrayHeader(arr, nullptr, &ndata, &nlen) && idx < nlen) {
+            void* npcObj = ((void**)ndata)[idx];
+            if (npcObj) {
+                if (!g_npc_homeless_field)    g_npc_homeless_field    = Field(g_npc_class, "homeless");
+                if (!g_npc_homedespawn_field) g_npc_homedespawn_field = Field(g_npc_class, "homelessDespawn");
+                if (!g_npc_hometilex_field)   g_npc_hometilex_field   = Field(g_npc_class, "homeTileX");
+                if (!g_npc_hometiley_field)   g_npc_hometiley_field   = Field(g_npc_class, "homeTileY");
+                uint8_t flag1 = 1, flag0 = 0;
+                int32_t tx = (int32_t)(pcx / 16.0f);
+                int32_t ty = (int32_t)(pcy / 16.0f);
+                int fixed_cnt = 0;
+                if (g_npc_hometilex_field)   { il2::f_field_set_value(npcObj, g_npc_hometilex_field, &tx); fixed_cnt++; }
+                if (g_npc_hometiley_field)   { il2::f_field_set_value(npcObj, g_npc_hometiley_field, &ty); fixed_cnt++; }
+                if (g_npc_homeless_field)    { il2::f_field_set_value(npcObj, g_npc_homeless_field, &flag1); fixed_cnt++; }
+                if (g_npc_homedespawn_field) { il2::f_field_set_value(npcObj, g_npc_homedespawn_field, &flag0); fixed_cnt++; }
+                LOGI("Summon: town home -> tile (%d,%d), fixed %d/4 fields", tx, ty, fixed_cnt);
+            }
+        } else {
+            LOGE("Summon: town fix skip (idx=%d arr=%p len=%d)", idx, arr, nlen);
+        }
+    }
     return true;
 }
 
@@ -1988,7 +2033,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v3.14 summon-fix (2026-12-18) ===");
+    LOGI("=== native-lib v3.15 town-home-fix (2026-12-18) ===");
     return JNI_VERSION_1_6;
 }
 
