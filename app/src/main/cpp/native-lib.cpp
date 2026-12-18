@@ -1224,7 +1224,7 @@ static void ScanESPInner(float sw, float sh) {
         } else {
             if (isCritter || isProjNpc) continue;
             if (esp_enemies && !isBoss) { }
-            else if (esp_boss && is_boss) { }
+            else if (esp_boss && isBoss) { }
             else continue;
         }
 
