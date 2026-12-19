@@ -92,7 +92,7 @@ static const ImU32 COL_ACCENT     = IM_COL32(74, 118, 224, 255);
 static const ImU32 COL_TAB_IDLE   = IM_COL32(20, 24, 38, 255);
 static const ImU32 COL_TAB_HOVER  = IM_COL32(34, 42, 64, 255);
 static const ImU32 COL_TEXT_WHITE = IM_COL32(255, 255, 255, 255);
-static const char* MENU_TITLE     = "Terraria Mod Menu v3.20";
+static const char* MENU_TITLE     = "Terraria Mod Menu v3.21";
 static const float TAB_FONT_SIZE  = 22.0f;
 
 static const ImU32 COL_LINE        = IM_COL32(255, 255, 255, 110);
@@ -228,6 +228,7 @@ static int   (*f_class_is_assignable)(void*, void*);
 static int   (*f_string_len)(void*);
 static char16_t* (*f_string_chars)(void*);
 static void* (*f_string_new)(const char*);
+static void* (*f_array_new)(void*, unsigned long);
 static void* (*f_nested_types)(void*, void**);
 static const char* (*f_class_get_name)(void*);
 static const char* (*f_class_namespace)(void*);
@@ -269,6 +270,7 @@ static bool init() {
     f_string_len          = (int (*)(void*))dlsym(h, "il2cpp_string_length");
     f_string_chars        = (char16_t* (*)(void*))dlsym(h, "il2cpp_string_chars");
     f_string_new          = (void* (*)(const char*))dlsym(h, "il2cpp_string_new");
+    f_array_new           = (void* (*)(void*, unsigned long))dlsym(h, "il2cpp_array_new");
     f_nested_types        = (void* (*)(void*, void**))dlsym(h, "il2cpp_class_get_nested_types");
     f_class_get_name      = (const char* (*)(void*))dlsym(h, "il2cpp_class_get_name");
     f_class_namespace     = (const char* (*)(void*))dlsym(h, "il2cpp_class_get_namespace");
@@ -883,7 +885,7 @@ static bool EspInitRuntime() {
     g_rt_ok = g_main_npc_field && g_npc_class
         && g_f_active && g_f_life && g_f_pos && haveCam;
     if (g_rt_ok) {
-        LOGI("ESP: Runtime ready! v3.20 | luCls=%d lugSP=%d gvm=%d sw=%d sh=%d dir=%d",
+        LOGI("ESP: Runtime ready! v3.21 | luCls=%d lugSP=%d gvm=%d sw=%d sh=%d dir=%d",
              g_localuser_class != nullptr, g_lugs_screenpos_field != nullptr,
              g_main_gvm_field != nullptr, g_main_screenwidth_field != nullptr,
              g_main_screenheight_field != nullptr, g_player_direction_field != nullptr);
@@ -1179,7 +1181,7 @@ static void ScanESPInner(float sw, float sh) {
         s_dbg_zoom = true;
         s_last_zx = zx;
         s_last_log_t = now_t;
-        LOGI("ESP v3.20: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
+        LOGI("ESP v3.21: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
              cam.x, cam.y, zx, sw, sh, pcx, pcy);
     }
 
@@ -1314,6 +1316,7 @@ static volatile int    g_pin_active = 0;
 static int32_t g_off_pos = 0, g_off_act = 0, g_off_typ = 0, g_off_hl = 0, g_off_hdx = 0, g_off_hdy = 0, g_off_hdes = 0;
 static char g_dbg_line[192] = {0};
 static char g_summon_msg[96] = {0};
+static bool g_manual_fallback = true;   // v3.21: tat bang checkbox neu crash
 
 static int32_t ReadStaticI32Field(void* field, int32_t def) {
     if (!field || !il2::f_field_static_get) return def;
@@ -1465,6 +1468,23 @@ static void* GetNpcObjByIdx(int32_t idx) {
 
 // v3.20: ten NPC tu bang summon (de set GivenName — AI/dialog cua game doc
 // GivenName; de null co the gay NPE trong AI_007)
+static void* g_single_class = nullptr;   // v3.21: System.Single cho array_new
+
+// v3.21: ai/localAI (float[]) neu null -> cap float[4]; game doc mang nay moi
+// tick AI — null tren game thread = unhandled NPE = crash app
+static void EnsureFloatArray(void* npc, void* field, const char* nm) {
+    if (!field || !il2::f_field_get_value || !il2::f_field_set_value) return;
+    void* cur = nullptr;
+    il2::f_field_get_value(npc, field, &cur);
+    if (cur) return;
+    if (!g_single_class && il2::f_get_corlib && il2::f_class_from_name)
+        g_single_class = il2::f_class_from_name(il2::f_get_corlib(), "System", "Single");
+    if (g_single_class && il2::f_array_new) {
+        void* a4 = il2::f_array_new(g_single_class, 4);
+        if (a4) { il2::f_field_set_value(npc, field, &a4); LOGI("Summon: cap float[4] cho %s", nm); }
+    }
+}
+
 static const char* NpcTypeName(int32_t id) {
     for (int i = 0; i < kSummonTownCount; i++)  if (kSummonTown[i].id == id)  return kSummonTown[i].name;
     for (int i = 0; i < kSummonEnemyCount; i++) if (kSummonEnemy[i].id == id) return kSummonEnemy[i].name;
@@ -1500,14 +1520,16 @@ static int32_t BuildNpcManually(int32_t type, int32_t X, int32_t Y, bool is_town
     }
     if (slot < 0) return -1;
 
+    LOGI("Summon: M1 slot=%d trong, type=%d", slot, type);
     void* npc = il2::f_object_new(g_npc_class);
     if (!npc) return -1;
     void* mctor = il2::f_method_from_name(g_npc_class, ".ctor", 0);
     if (mctor) {
         void* e = nullptr;
         il2::f_runtime_invoke(mctor, npc, nullptr, &e);
-        if (e) LOGE("Summon: .ctor exception (bo qua)");
+        if (e) LOGE("Summon: M2 .ctor exception (bo qua)");
     }
+    LOGI("Summon: M2 .ctor xong");
     void* msd = il2::f_method_from_name(g_npc_class, "SetDefaults", 2);
     if (!msd) { LOGE("Summon: khong tim thay SetDefaults(int, NPCSpawnParams)"); return -1; }
     {
@@ -1516,12 +1538,31 @@ static int32_t BuildNpcManually(int32_t type, int32_t X, int32_t Y, bool is_town
         il2::f_runtime_invoke(msd, npc, a, &e);
         if (e) { LOGE("Summon: SetDefaults exception type=%d", type); return -1; }
     }
+    // v3.21: VALIDATE sau SetDefaults — khong chen NPC half-init (ngan crash
+    // game thread). Doc that su kien de tranh false-positive khi field null.
+    if (!g_f_type)    g_f_type    = Field(g_npc_class, "type");
+    if (!g_f_netid)   g_f_netid   = Field(g_npc_class, "netID");
+    if (!g_f_lifemax) g_f_lifemax = Field(g_npc_class, "lifeMax");
+    int32_t ntype = 0, wv = 0, hv = 0, lm = 0, nid = 0;
+    bool got_t = g_f_type    ? ReadI32(npc, g_f_type, &ntype)    : false;
+    bool got_n = g_f_netid   ? ReadI32(npc, g_f_netid, &nid)     : false;
+    bool got_w = g_f_width   ? ReadI32(npc, g_f_width, &wv)      : false;
+    bool got_h = g_f_height  ? ReadI32(npc, g_f_height, &hv)     : false;
+    bool got_m = g_f_lifemax ? ReadI32(npc, g_f_lifemax, &lm)    : false;
+    LOGI("Summon: M3 SetDefaults xong type=%d netID=%d w=%d h=%d lifeMax=%d",
+         ntype, nid, wv, hv, lm);
+    if ((got_t && ntype != type) || (got_w && wv <= 0) || (got_h && hv <= 0)) {
+        LOGE("Summon: SetDefaults tra ve NPC loi (type=%d w=%d h=%d) — HUY, khong chen",
+             ntype, wv, hv);
+        return -1;
+    }
     WriteI32Raw(npc, 0x10, slot);      // Entity.whoAmI
     WriteI32Raw(npc, 0x38, 1);         // Entity.direction
     WriteI32Raw(npc, 0x184, 1800);     // NPC.timeLeft
-    int32_t w = 0, h = 0;
-    if (g_f_width)  ReadI32(npc, g_f_width, &w);
-    if (g_f_height) ReadI32(npc, g_f_height, &h);
+    // v3.21: ai/localAI null -> float[4]
+    EnsureFloatArray(npc, Field(g_npc_class, "ai"), "ai");
+    EnsureFloatArray(npc, Field(g_npc_class, "localAI"), "localAI");
+    int32_t w = wv, h = hv;
     if (w <= 0) w = 20;
     if (h <= 0) h = 42;
     float px = (float)X - (float)w * 0.5f;
@@ -1536,9 +1577,9 @@ static int32_t BuildNpcManually(int32_t type, int32_t X, int32_t Y, bool is_town
         void* s = il2::f_string_new(NpcTypeName(type));
         if (s) il2::f_field_set_value(npc, f_gn, &s);
     }
+    LOGI("Summon: M4 chen slot=%d pos=(%.0f,%.0f)", slot, px, py);
     ((void**)data)[slot] = npc;
-    LOGI("Summon: manual NPC slot=%d type=%d (%s) pos=(%.0f,%.0f) w=%d h=%d",
-         slot, type, NpcTypeName(type), px, py, w, h);
+    LOGI("Summon: M5 NPC %s slot=%d OK", NpcTypeName(type), slot);
     return slot;
 }
 
@@ -1740,11 +1781,18 @@ LOGI("Summon: calling NewNPC type=%d X=%d Y=%d src=%p src_name=%s",
         LOGE("Summon: NewNPC exception for type=%d src_name=%s exc_class=%s",
              type, src_name, exc_cls);
         // v3.20: mobile NewNPC THROW voi town NPC co profile bien the — tu dung
-        // NPC khong di qua code do
-        idx = BuildNpcManually(type, X, Y, is_town);
+        // NPC khong di qua code do. v3.21: checkbox cho phep tat nhanh.
+        if (g_manual_fallback) {
+            idx = BuildNpcManually(type, X, Y, is_town);
+        } else {
+            LOGE("Summon: fallback da TAT (checkbox) — khong tao NPC");
+        }
         if (idx < 0) {
             snprintf(g_summon_msg, sizeof(g_summon_msg),
-                     "LOI NewNPC (%s) + fallback that bai!", exc_cls);
+                     g_manual_fallback
+                         ? "LOI NewNPC (%s) + fallback that bai!"
+                         : "LOI NewNPC (%s) — fallback da TAT",
+                     exc_cls);
             g_in_esp_scan = 0;
             return false;
         }
@@ -1811,7 +1859,9 @@ LOGI("Summon: calling NewNPC type=%d X=%d Y=%d src=%p src_name=%s",
         int32_t tx = X / 16;
         int32_t ty = (Y + 4) / 16;
         uint8_t zero = 0;
-        if (g_m_updatehome) {
+        if (g_m_updatehome && !via_manual) {
+            // v3.21: NPC manual bo qua invoke nay — game tu cap nhat nha qua
+            // AI; giam so buoc chua kiem chung tren duong thu cong
             uint8_t hless0 = 0;
             void* a2[3] = { &hless0, &tx, &ty };
             void* exc2 = nullptr;
@@ -1895,6 +1945,7 @@ static void SummonTick(void) {
 
 static void DrawSummonTab() {
     float avail = ImGui::GetContentRegionAvail().x;
+    ImGui::Checkbox("Fallback thu cong (tat neu bi crash)", &g_manual_fallback);
     if (g_summon_msg[0]) ImGui::TextColored(ImVec4(0.45f, 1.0f, 0.55f, 1.0f), "%s", g_summon_msg);
     if (g_dbg_line[0])   ImGui::TextColored(ImVec4(0.72f, 0.80f, 1.0f, 1.0f), "DBG %s", g_dbg_line);
     float spacing = 6.0f;
@@ -2401,7 +2452,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v3.20 manual-npc (2026-12-19) ===");
+    LOGI("=== native-lib v3.21 manual-npc-safe (2026-12-19) ===");
     return JNI_VERSION_1_6;
 }
 
