@@ -92,7 +92,7 @@ static const ImU32 COL_ACCENT     = IM_COL32(74, 118, 224, 255);
 static const ImU32 COL_TAB_IDLE   = IM_COL32(20, 24, 38, 255);
 static const ImU32 COL_TAB_HOVER  = IM_COL32(34, 42, 64, 255);
 static const ImU32 COL_TEXT_WHITE = IM_COL32(255, 255, 255, 255);
-static const char* MENU_TITLE     = "Terraria Mod Menu v3.19";
+static const char* MENU_TITLE     = "Terraria Mod Menu v3.20";
 static const float TAB_FONT_SIZE  = 22.0f;
 
 static const ImU32 COL_LINE        = IM_COL32(255, 255, 255, 110);
@@ -227,6 +227,7 @@ static void* (*f_array_class_get)(void*, unsigned int);
 static int   (*f_class_is_assignable)(void*, void*);
 static int   (*f_string_len)(void*);
 static char16_t* (*f_string_chars)(void*);
+static void* (*f_string_new)(const char*);
 static void* (*f_nested_types)(void*, void**);
 static const char* (*f_class_get_name)(void*);
 static const char* (*f_class_namespace)(void*);
@@ -267,6 +268,7 @@ static bool init() {
     f_class_is_assignable = (int (*)(void*, void*))dlsym(h, "il2cpp_class_is_assignable_from");
     f_string_len          = (int (*)(void*))dlsym(h, "il2cpp_string_length");
     f_string_chars        = (char16_t* (*)(void*))dlsym(h, "il2cpp_string_chars");
+    f_string_new          = (void* (*)(const char*))dlsym(h, "il2cpp_string_new");
     f_nested_types        = (void* (*)(void*, void**))dlsym(h, "il2cpp_class_get_nested_types");
     f_class_get_name      = (const char* (*)(void*))dlsym(h, "il2cpp_class_get_name");
     f_class_namespace     = (const char* (*)(void*))dlsym(h, "il2cpp_class_get_namespace");
@@ -881,7 +883,7 @@ static bool EspInitRuntime() {
     g_rt_ok = g_main_npc_field && g_npc_class
         && g_f_active && g_f_life && g_f_pos && haveCam;
     if (g_rt_ok) {
-        LOGI("ESP: Runtime ready! v3.19 | luCls=%d lugSP=%d gvm=%d sw=%d sh=%d dir=%d",
+        LOGI("ESP: Runtime ready! v3.20 | luCls=%d lugSP=%d gvm=%d sw=%d sh=%d dir=%d",
              g_localuser_class != nullptr, g_lugs_screenpos_field != nullptr,
              g_main_gvm_field != nullptr, g_main_screenwidth_field != nullptr,
              g_main_screenheight_field != nullptr, g_player_direction_field != nullptr);
@@ -1177,7 +1179,7 @@ static void ScanESPInner(float sw, float sh) {
         s_dbg_zoom = true;
         s_last_zx = zx;
         s_last_log_t = now_t;
-        LOGI("ESP v3.19: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
+        LOGI("ESP v3.20: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
              cam.x, cam.y, zx, sw, sh, pcx, pcy);
     }
 
@@ -1461,6 +1463,85 @@ static void* GetNpcObjByIdx(int32_t idx) {
     return ((void**)data)[idx];
 }
 
+// v3.20: ten NPC tu bang summon (de set GivenName — AI/dialog cua game doc
+// GivenName; de null co the gay NPE trong AI_007)
+static const char* NpcTypeName(int32_t id) {
+    for (int i = 0; i < kSummonTownCount; i++)  if (kSummonTown[i].id == id)  return kSummonTown[i].name;
+    for (int i = 0; i < kSummonEnemyCount; i++) if (kSummonEnemy[i].id == id) return kSummonEnemy[i].name;
+    for (int i = 0; i < kSummonBossCount; i++)  if (kSummonBoss[i].id == id)  return kSummonBoss[i].name;
+    return "NPC";
+}
+
+// v3.20: TU DUNG NPC THU CONG — NewNPC cua mobile THROW voi town NPC co
+// profile bien the (Merchant/Nurse/Guide... ; Old Man 37 / Santa 142 khong
+// profile thi spawn duoc — thay trong modlog). Duong nay khong di qua code
+// profile cua NewNPC:
+//   object_new(NPC) -> .ctor (khoi tao field) -> SetDefaults(type, null)
+//   -> whoAmI/position/active/timeLeft/direction/GivenName -> Main.npc[slot]
+static int32_t BuildNpcManually(int32_t type, int32_t X, int32_t Y, bool is_town) {
+    (void)is_town;
+    if (!il2::f_object_new || !il2::f_runtime_invoke || !g_npc_class || !g_main_npc_field) return -1;
+    if (!g_f_active)      g_f_active      = Field(g_npc_class, "active");
+    if (!g_f_width)       g_f_width       = Field(g_npc_class, "width");
+    if (!g_f_height)      g_f_height      = Field(g_npc_class, "height");
+    if (!g_f_active) return -1;
+    void* arr = nullptr;
+    il2::f_field_static_get(g_main_npc_field, &arr);
+    void* data = nullptr; int len = 0;
+    if (!ReadArrayHeader(arr, nullptr, &data, &len) || len < 8) return -1;
+    int slot = -1;
+    int lim = (len < 200) ? len : 200;
+    for (int i = 0; i < lim; i++) {
+        void* o = ((void**)data)[i];
+        if (!o) { slot = i; break; }
+        uint8_t act = 0;
+        if (!ReadU8(o, g_f_active, &act)) continue;   // khong doc duoc -> coi nhu co nguoi
+        if (!act) { slot = i; break; }
+    }
+    if (slot < 0) return -1;
+
+    void* npc = il2::f_object_new(g_npc_class);
+    if (!npc) return -1;
+    void* mctor = il2::f_method_from_name(g_npc_class, ".ctor", 0);
+    if (mctor) {
+        void* e = nullptr;
+        il2::f_runtime_invoke(mctor, npc, nullptr, &e);
+        if (e) LOGE("Summon: .ctor exception (bo qua)");
+    }
+    void* msd = il2::f_method_from_name(g_npc_class, "SetDefaults", 2);
+    if (!msd) { LOGE("Summon: khong tim thay SetDefaults(int, NPCSpawnParams)"); return -1; }
+    {
+        void* a[2] = { &type, nullptr };
+        void* e = nullptr;
+        il2::f_runtime_invoke(msd, npc, a, &e);
+        if (e) { LOGE("Summon: SetDefaults exception type=%d", type); return -1; }
+    }
+    WriteI32Raw(npc, 0x10, slot);      // Entity.whoAmI
+    WriteI32Raw(npc, 0x38, 1);         // Entity.direction
+    WriteI32Raw(npc, 0x184, 1800);     // NPC.timeLeft
+    int32_t w = 0, h = 0;
+    if (g_f_width)  ReadI32(npc, g_f_width, &w);
+    if (g_f_height) ReadI32(npc, g_f_height, &h);
+    if (w <= 0) w = 20;
+    if (h <= 0) h = 42;
+    float px = (float)X - (float)w * 0.5f;
+    float py = (float)Y - (float)h;
+    if (!g_off_pos) g_off_pos = FieldOff(g_f_pos, 0x14);
+    WriteV2Raw(npc, g_off_pos, px, py);            // bottom-center nhu NewNPC
+    if (!g_off_act) g_off_act = FieldOff(g_f_active, 0x49);
+    WriteU8Raw(npc, g_off_act, 1);
+    // GivenName — tranh string null trong AI_007/dialog
+    void* f_gn = Field(g_npc_class, "GivenName");
+    if (f_gn && il2::f_string_new && il2::f_field_set_value) {
+        void* s = il2::f_string_new(NpcTypeName(type));
+        if (s) il2::f_field_set_value(npc, f_gn, &s);
+    }
+    ((void**)data)[slot] = npc;
+    LOGI("Summon: manual NPC slot=%d type=%d (%s) pos=(%.0f,%.0f) w=%d h=%d",
+         slot, type, NpcTypeName(type), px, py, w, h);
+    return slot;
+}
+
 static bool TileSolidAt(int32_t tx, int32_t ty) {
     if (!g_m_solidtile || !il2::f_runtime_invoke) return false;
     int32_t i = tx, j = ty;
@@ -1648,30 +1729,41 @@ LOGI("Summon: calling NewNPC type=%d X=%d Y=%d src=%p src_name=%s",
     void* retobj = il2::f_runtime_invoke(g_m_npc_newnpc, nullptr, args, &exc);
     g_in_esp_scan = 0;
 
+    int32_t idx = -1;
+    bool via_manual = false;
     if (exc) {
-    // v3.20: log exc type — có thể là exception từ NewNPC hoặc từ factory leak
-    const char* exc_cls = "?";
-    if (exc && il2::f_class_get_name) {
-        void* ek = *(void**)exc;
-        if (ek) { const char* en = il2::f_class_get_name(ek); if (en) exc_cls = en; }
-    }
-    LOGE("Summon: NewNPC exception for type=%d src_name=%s exc_class=%s",
-         type, src_name, exc_cls);
-    return false;
-}
-    LOGI("Summon: OK type=%d at X=%d Y=%d", type, X, Y);
-
+        const char* exc_cls = "?";
+        if (il2::f_class_get_name) {
+            void* ek = *(void**)exc;
+            if (ek) { const char* en = il2::f_class_get_name(ek); if (en) exc_cls = en; }
+        }
+        LOGE("Summon: NewNPC exception for type=%d src_name=%s exc_class=%s",
+             type, src_name, exc_cls);
+        // v3.20: mobile NewNPC THROW voi town NPC co profile bien the — tu dung
+        // NPC khong di qua code do
+        idx = BuildNpcManually(type, X, Y, is_town);
+        if (idx < 0) {
+            snprintf(g_summon_msg, sizeof(g_summon_msg),
+                     "LOI NewNPC (%s) + fallback that bai!", exc_cls);
+            g_in_esp_scan = 0;
+            return false;
+        }
+        via_manual = true;
+        LOGI("Summon: fallback thu cong OK slot=%d type=%d", idx, type);
+    } else {
+        LOGI("Summon: OK type=%d at X=%d Y=%d (NewNPC)", type, X, Y);
 #ifdef __LP64__
-    const int kBoxedOff = 0x10;
+        const int kBoxedOff = 0x10;   // boxed int32 sau Il2CppObject header
 #else
-    const int kBoxedOff = 0x08;
+        const int kBoxedOff = 0x08;
 #endif
-    int32_t idx = retobj ? *(volatile int32_t*)((char*)retobj + kBoxedOff) : -1;
-    if (idx < 0 || idx >= 200) {
-        LOGE("Summon: het slot NPC (NewNPC tra ve %d)", idx);
-        snprintf(g_summon_msg, sizeof(g_summon_msg), "HET SLOT NPC (200 con dang song)!");
-        g_in_esp_scan = 0;
-        return false;
+        idx = retobj ? *(volatile int32_t*)((char*)retobj + kBoxedOff) : -1;
+        if (idx < 0 || idx >= 200) {
+            LOGE("Summon: het slot NPC (NewNPC tra ve %d)", idx);
+            snprintf(g_summon_msg, sizeof(g_summon_msg), "HET SLOT NPC (200 con dang song)!");
+            g_in_esp_scan = 0;
+            return false;
+        }
     }
     void* npcObj = GetNpcObjByIdx(idx);
     if (!npcObj) {
@@ -1710,20 +1802,42 @@ LOGI("Summon: calling NewNPC type=%d X=%d Y=%d src=%p src_name=%s",
     int32_t ntype = 0;
     if (g_f_npc_type) ReadI32(npcObj, g_f_npc_type, &ntype);
 
-    // v3.19: KHONG ghi home/homeless nua — nghi offset sai (field_get_offset khac
-    // dump.cs) gay NPC bay ra ria. De game default. PIN 30s aggressive keo ve.
+    // v3.20: khoi phuc set home 3 lop — PC 1.4.4.9: homeTile=-1 -> dem/mua
+    // AI_007 TeleportToHome dat position (-16,-16) NGOAI THE GIOI va NPC ke't
+    // tai do vinh vien (AI return som vi !InWorld). Vi tri ghi khong the la
+    // nguyen nhan "ra ria map": tu v3.14 den 3.19 town NPC chua bao gio spawn
+    // duoc (NewNPC throw) — NPC o ria la con cu trong world save.
     if (is_town) {
+        int32_t tx = X / 16;
+        int32_t ty = (Y + 4) / 16;
+        uint8_t zero = 0;
+        if (g_m_updatehome) {
+            uint8_t hless0 = 0;
+            void* a2[3] = { &hless0, &tx, &ty };
+            void* exc2 = nullptr;
+            il2::f_runtime_invoke(g_m_updatehome, npcObj, a2, &exc2);
+        }
+        WriteU8Raw(npcObj, g_off_hl, 0);
+        WriteI32Raw(npcObj, g_off_hdx, tx);
+        WriteI32Raw(npcObj, g_off_hdy, ty);
+        WriteU8Raw(npcObj, g_off_hdes, 0);
+        if (il2::f_field_set_value) {
+            if (g_npc_homeless_field)    il2::f_field_set_value(npcObj, g_npc_homeless_field, &zero);
+            if (g_npc_homedespawn_field) il2::f_field_set_value(npcObj, g_npc_homedespawn_field, &zero);
+            if (g_npc_hometilex_field)   il2::f_field_set_value(npcObj, g_npc_hometilex_field, &tx);
+            if (g_npc_hometiley_field)   il2::f_field_set_value(npcObj, g_npc_hometiley_field, &ty);
+        }
         g_pin_idx = idx; g_pin_type = (ntype != 0) ? ntype : type;
         g_pin_px = px; g_pin_py = py;
-        g_pin_until = ImGui::GetTime() + 30.0;
+        g_pin_until = ImGui::GetTime() + 2.0;
         g_pin_active = 1;
-        LOGI("Summon: town #%d pos=(%.0f,%.0f) spawn=(%d,%d) PIN 30s (no writes)",
-             idx, px, py, X, Y);
+        LOGI("Summon: town #%d pos=(%.0f,%.0f) home=(%d,%d) PIN 2s", idx, px, py, tx, ty);
     } else {
         g_pin_active = 0; g_pin_idx = -1;
     }
-    snprintf(g_summon_msg, sizeof(g_summon_msg), "OK #%d type=%d (%s)", idx, type,
-             is_town ? "town" : (is_boss ? "boss" : "enemy"));
+    snprintf(g_summon_msg, sizeof(g_summon_msg), "OK #%d type=%d (%s%s)", idx, type,
+             is_town ? "town" : (is_boss ? "boss" : "enemy"),
+             via_manual ? "-manual" : "");
     snprintf(g_dbg_line, sizeof(g_dbg_line), "#%d pos=(%.0f,%.0f) chon=(%d,%d) player=(%.0f,%.0f)",
              idx, px, py, X, Y, pcx, pcy);
     return true;
@@ -1757,8 +1871,8 @@ static void SummonTick(void) {
         double now = ImGui::GetTime();
         float dx = pv.x - g_pin_px, dy = pv.y - g_pin_py;
         float d2 = dx * dx + dy * dy;
-        // v3.19: threshold 60px (truoc 400) — bat drift ngay khi NPC di chuyen
-        bool yanked = d2 > 60.0f * 60.0f;
+        // v3.20: threshold 400px — chi chan TELEPORT; NPC di bo thuong ~1px/frame
+        bool yanked = d2 > 400.0f * 400.0f;
         if (now < g_pin_until && yanked) {
             WriteV2Raw(npcObj, g_off_pos, g_pin_px, g_pin_py);
             LOGI("Summon: NPC #%d lech %.0fpx (pos=%.0f,%.0f -> target=%.0f,%.0f) -> keo ve",
@@ -2287,7 +2401,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v3.19 pin-no-writes (2026-12-19) ===");
+    LOGI("=== native-lib v3.20 manual-npc (2026-12-19) ===");
     return JNI_VERSION_1_6;
 }
 
