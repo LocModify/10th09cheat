@@ -92,7 +92,7 @@ static const ImU32 COL_ACCENT     = IM_COL32(74, 118, 224, 255);
 static const ImU32 COL_TAB_IDLE   = IM_COL32(20, 24, 38, 255);
 static const ImU32 COL_TAB_HOVER  = IM_COL32(34, 42, 64, 255);
 static const ImU32 COL_TEXT_WHITE = IM_COL32(255, 255, 255, 255);
-static const char* MENU_TITLE     = "Terraria Mod Menu v3.21";
+static const char* MENU_TITLE     = "Terraria Mod Menu v3.22";
 static const float TAB_FONT_SIZE  = 22.0f;
 
 static const ImU32 COL_LINE        = IM_COL32(255, 255, 255, 110);
@@ -885,7 +885,7 @@ static bool EspInitRuntime() {
     g_rt_ok = g_main_npc_field && g_npc_class
         && g_f_active && g_f_life && g_f_pos && haveCam;
     if (g_rt_ok) {
-        LOGI("ESP: Runtime ready! v3.21 | luCls=%d lugSP=%d gvm=%d sw=%d sh=%d dir=%d",
+        LOGI("ESP: Runtime ready! v3.22 | luCls=%d lugSP=%d gvm=%d sw=%d sh=%d dir=%d",
              g_localuser_class != nullptr, g_lugs_screenpos_field != nullptr,
              g_main_gvm_field != nullptr, g_main_screenwidth_field != nullptr,
              g_main_screenheight_field != nullptr, g_player_direction_field != nullptr);
@@ -1181,7 +1181,7 @@ static void ScanESPInner(float sw, float sh) {
         s_dbg_zoom = true;
         s_last_zx = zx;
         s_last_log_t = now_t;
-        LOGI("ESP v3.21: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
+        LOGI("ESP v3.22: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
              cam.x, cam.y, zx, sw, sh, pcx, pcy);
     }
 
@@ -1316,7 +1316,7 @@ static volatile int    g_pin_active = 0;
 static int32_t g_off_pos = 0, g_off_act = 0, g_off_typ = 0, g_off_hl = 0, g_off_hdx = 0, g_off_hdy = 0, g_off_hdes = 0;
 static char g_dbg_line[192] = {0};
 static char g_summon_msg[96] = {0};
-static bool g_manual_fallback = true;   // v3.21: tat bang checkbox neu crash
+static bool g_manual_fallback = false;  // v3.22: mac dinh OFF (ON lam game thread crash)
 
 static int32_t ReadStaticI32Field(void* field, int32_t def) {
     if (!field || !il2::f_field_static_get) return def;
@@ -1718,19 +1718,18 @@ static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
 void* sexc = nullptr;
 const char* src_name = "null";
 if (is_town) {
-    // v3.20: GetSpawnSourceForTownSpawn() throw (co the instance method)
-    // → dùng natural source static cho town luôn
-    if (g_m_src_natural) {
-        sexc = nullptr;
-        src = il2::f_runtime_invoke(g_m_src_natural, nullptr, nullptr, &sexc);
-        if (!sexc && src) src_name = "natural";
-        else { src = nullptr; sexc = nullptr; }
-    }
-    if (!src && g_m_src_town) {
-        // thu town factory (co the work neu la static)
+    // v3.22: dump.cs xac nhan GetSpawnSourceForTownSpawn() la STATIC 0-arg —
+    // dung DUNG nguon town cho town NPC truoc, natural chi la du phong
+    if (g_m_src_town) {
         sexc = nullptr;
         src = il2::f_runtime_invoke(g_m_src_town, nullptr, nullptr, &sexc);
         if (!sexc && src) src_name = "town";
+        else { LOGI("Summon: town-source exception, thu natural"); src = nullptr; sexc = nullptr; }
+    }
+    if (!src && g_m_src_natural) {
+        sexc = nullptr;
+        src = il2::f_runtime_invoke(g_m_src_natural, nullptr, nullptr, &sexc);
+        if (!sexc && src) src_name = "natural";
         else { src = nullptr; sexc = nullptr; }
     }
 } else {
@@ -1751,10 +1750,21 @@ if (is_town) {
 }
 LOGI("Summon: source=%s (%p) sexc=%p", src_name, src, sexc);
 
+    // v3.22 FIX "NPC spam o ria ban do": NewNPC(X, Y, Type) nhan TO DO O
+    // (tile), game tu nhan 16 ben trong. Truoc day truyen PIXEL (pcx ~60000)
+    // => position = pixel*16 ngoai the gioi => bi kep ve ria. Chia 16 o day.
+    int32_t TX = X / 16;
+    int32_t TY = Y / 16;
+    if (TX < 2) TX = 2;
+    if (TX > mtx - 3) TX = mtx - 3;
+    if (TY < 3) TY = 3;
+    if (TY > mty - 3) TY = mty - 3;
+    LOGI("Summon: tile spawn=(%d,%d) (pixel %d,%d, mtx=%d mty=%d)", TX, TY, X, Y, mtx, mty);
+
     void* args[16] = {nullptr};
     args[0] = src;
-    args[1] = &X;
-    args[2] = &Y;
+    args[1] = &TX;
+    args[2] = &TY;
     args[3] = &type;
     if (pc >= 5)  args[4] = &startVal;
     if (pc >= 6)  args[5] = &aiVal;
@@ -1765,8 +1775,8 @@ LOGI("Summon: source=%s (%p) sexc=%p", src_name, src, sexc);
     for (int i = 10; i < pc; i++) args[i] = &aiVal;
 
     void* exc = nullptr;
-LOGI("Summon: calling NewNPC type=%d X=%d Y=%d src=%p src_name=%s",
-     type, X, Y, src, src_name);
+LOGI("Summon: calling NewNPC type=%d tile=(%d,%d) src=%p src_name=%s",
+     type, TX, TY, src, src_name);
     void* retobj = il2::f_runtime_invoke(g_m_npc_newnpc, nullptr, args, &exc);
     g_in_esp_scan = 0;
 
@@ -2452,7 +2462,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v3.21 manual-npc-safe (2026-12-19) ===");
+    LOGI("=== native-lib v3.22 spawn-tile-fix (2026-12-19) ===");
     return JNI_VERSION_1_6;
 }
 
