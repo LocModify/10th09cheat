@@ -92,7 +92,7 @@ static const ImU32 COL_ACCENT     = IM_COL32(74, 118, 224, 255);
 static const ImU32 COL_TAB_IDLE   = IM_COL32(20, 24, 38, 255);
 static const ImU32 COL_TAB_HOVER  = IM_COL32(34, 42, 64, 255);
 static const ImU32 COL_TEXT_WHITE = IM_COL32(255, 255, 255, 255);
-static const char* MENU_TITLE     = "Terraria Mod Menu v3.24";
+static const char* MENU_TITLE     = "Terraria Mod Menu v3.25";
 static const float TAB_FONT_SIZE  = 22.0f;
 
 static const ImU32 COL_LINE        = IM_COL32(255, 255, 255, 110);
@@ -883,7 +883,7 @@ static bool EspInitRuntime() {
     g_rt_ok = g_main_npc_field && g_npc_class
         && g_f_active && g_f_life && g_f_pos && haveCam;
     if (g_rt_ok) {
-        LOGI("ESP: Runtime ready! v3.24 | luCls=%d lugSP=%d gvm=%d sw=%d sh=%d dir=%d",
+        LOGI("ESP: Runtime ready! v3.25 | luCls=%d lugSP=%d gvm=%d sw=%d sh=%d dir=%d",
              g_localuser_class != nullptr, g_lugs_screenpos_field != nullptr,
              g_main_gvm_field != nullptr, g_main_screenwidth_field != nullptr,
              g_main_screenheight_field != nullptr, g_player_direction_field != nullptr);
@@ -1179,7 +1179,7 @@ static void ScanESPInner(float sw, float sh) {
         s_dbg_zoom = true;
         s_last_zx = zx;
         s_last_log_t = now_t;
-        LOGI("ESP v3.24: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
+        LOGI("ESP v3.25: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
              cam.x, cam.y, zx, sw, sh, pcx, pcy);
     }
 
@@ -1304,6 +1304,8 @@ static void* g_m_src_town = nullptr;
 static void* g_m_src_natural = nullptr;
 static void* g_m_src_boss = nullptr;
 static void* g_m_updatehome = nullptr;
+static void* g_m_npc_setdefaults = nullptr;   // v3.25: NPC.SetDefaults(int, NPCSpawnParams)
+static void* g_m_npc_setgivenname = nullptr;  // v3.25: NPC.set_GivenName(string)
 static void* g_f_npc_active = nullptr;
 static void* g_f_npc_type = nullptr;
 static volatile int32_t g_pin_idx = -1;
@@ -1398,6 +1400,8 @@ static bool EnsureSummonReady() {
     if (!g_m_src_natural) g_m_src_natural = il2::f_method_from_name(g_npc_class, "GetSpawnSourceForNaturalSpawn", 0);
     if (!g_m_src_boss)    g_m_src_boss    = il2::f_method_from_name(g_npc_class, "GetBossSpawnSource", 1);
     if (!g_m_updatehome)  g_m_updatehome  = il2::f_method_from_name(g_npc_class, "UpdateHomeTileState", 3);
+    if (!g_m_npc_setdefaults)  g_m_npc_setdefaults  = il2::f_method_from_name(g_npc_class, "SetDefaults", 2);
+    if (!g_m_npc_setgivenname) g_m_npc_setgivenname = il2::f_method_from_name(g_npc_class, "set_GivenName", 1);
     if (!g_f_npc_active)  g_f_npc_active  = Field(g_npc_class, "active");
     if (!g_f_npc_type)    g_f_npc_type    = Field(g_npc_class, "type");
     if (!g_f_pos)         g_f_pos         = Field(g_npc_class, "position");
@@ -1646,7 +1650,11 @@ LOGI("Summon: source=%s (%p) sexc=%p", src_name, src, sexc);
     args[0] = src;
     args[1] = &TX;
     args[2] = &TY;
-    args[3] = &type;
+    // v3.25: town KHONG goi NewNPC(type) truc tiep — NewNPC throw voi moi
+    // type town (profile bien the). Dung SEED khong profile (Blue Slime 1)
+    // di dung duong Boss/Enemies, roi SetDefaults doi thanh town type.
+    int32_t npcTypeForNew = is_town ? 1 : type;
+    args[3] = &npcTypeForNew;
     if (pc >= 5)  args[4] = &startVal;
     if (pc >= 6)  args[5] = &aiVal;
     if (pc >= 7)  args[6] = &aiVal;
@@ -1656,8 +1664,8 @@ LOGI("Summon: source=%s (%p) sexc=%p", src_name, src, sexc);
     for (int i = 10; i < pc; i++) args[i] = &aiVal;
 
     void* exc = nullptr;
-LOGI("Summon: calling NewNPC type=%d tile=(%d,%d) src=%p src_name=%s",
-     type, TX, TY, src, src_name);
+LOGI("Summon: calling NewNPC type=%d (town_swap_to=%d) tile=(%d,%d) src=%p src_name=%s",
+     npcTypeForNew, is_town ? type : 0, TX, TY, src, src_name);
     void* retobj = il2::f_runtime_invoke(g_m_npc_newnpc, nullptr, args, &exc);
     g_in_esp_scan = 0;
 
@@ -1719,6 +1727,55 @@ LOGI("Summon: calling NewNPC type=%d tile=(%d,%d) src=%p src_name=%s",
         g_off_hdes = FieldOff(g_npc_homedespawn_field, 0x249);
         LOGI("Summon: offsets pos=0x%x act=0x%x typ=0x%x hl=0x%x htx=0x%x hty=0x%x hdes=0x%x",
              g_off_pos, g_off_act, g_off_typ, g_off_hl, g_off_hdx, g_off_hdy, g_off_hdes);
+    }
+
+    // v3.25: DOI SEED -> TOWN TYPE ngay sau khi NewNPC tra ve. Con NPC da
+    // duoc NewNPC tao hoan chinh (slot/active/whoAmI/ai/position) voi seed
+    // slime; SetDefaults(int, NPCSpawnParams) nap lai du lieu theo town type
+    // ma KHONG chay GiveTownUniqueData (doan bi throw) => town NPC hoan
+    // chinh, khong crash. NPCSpawnParams: struct 24 byte, 3 field Nullable —
+    // buffer zero = HasValue=false = khong override gi (mac dinh game).
+    if (is_town) {
+        if (!g_m_npc_setdefaults)
+            g_m_npc_setdefaults = il2::f_method_from_name(g_npc_class, "SetDefaults", 2);
+        if (g_m_npc_setdefaults) {
+            static uint8_t s_spawnparams[32];   // >= 0x18 (24B), zero = mac dinh
+            memset(s_spawnparams, 0, sizeof(s_spawnparams));
+            void* sargs[2] = { &type, s_spawnparams };
+            void* sexc = nullptr;
+            il2::f_runtime_invoke(g_m_npc_setdefaults, npcObj, sargs, &sexc);
+            if (sexc) {
+                const char* exc_cls = "?";
+                if (il2::f_class_get_name) {
+                    void* ek = *(void**)sexc;
+                    if (ek) { const char* en = il2::f_class_get_name(ek); if (en) exc_cls = en; }
+                }
+                LOGE("Summon: SetDefaults(%d) exception %s", type, exc_cls);
+                snprintf(g_summon_msg, sizeof(g_summon_msg),
+                         "SetDefaults town NPC loi (%s)", exc_cls);
+                g_in_esp_scan = 0;
+                return false;
+            }
+            LOGI("Summon: town swap OK: seed slime -> type=%d slot=%d", type, idx);
+        } else {
+            LOGE("Summon: khong tim thay NPC.SetDefaults(int, NPCSpawnParams)");
+        }
+        // GivenName: property setter — dat ten theo danh sach summon de
+        // AI/dialog khong doc null (bai hoc tu duong manual v3.21)
+        if (!g_m_npc_setgivenname)
+            g_m_npc_setgivenname = il2::f_method_from_name(g_npc_class, "set_GivenName", 1);
+        if (g_m_npc_setgivenname && il2::f_string_new) {
+            const char* nm = "NPC";
+            for (int i = 0; i < kSummonTownCount; i++)
+                if (kSummonTown[i].id == type) { nm = kSummonTown[i].name; break; }
+            void* strobj = il2::f_string_new(nm);
+            if (strobj) {
+                void* gargs[1] = { &strobj };
+                void* gexc = nullptr;
+                il2::f_runtime_invoke(g_m_npc_setgivenname, npcObj, gargs, &gexc);
+                if (gexc) LOGI("Summon: set_GivenName exception (bo qua)");
+            }
+        }
     }
 
     float px = (float)X, py = (float)Y;
@@ -2473,7 +2530,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v3.24 rescue-hidden+hold-spam (2026-12-19) ===");
+    LOGI("=== native-lib v3.25 town-seed-swap (2026-12-19) ===");
     return JNI_VERSION_1_6;
 }
 
