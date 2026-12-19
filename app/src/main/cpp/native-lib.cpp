@@ -92,7 +92,7 @@ static const ImU32 COL_ACCENT     = IM_COL32(74, 118, 224, 255);
 static const ImU32 COL_TAB_IDLE   = IM_COL32(20, 24, 38, 255);
 static const ImU32 COL_TAB_HOVER  = IM_COL32(34, 42, 64, 255);
 static const ImU32 COL_TEXT_WHITE = IM_COL32(255, 255, 255, 255);
-static const char* MENU_TITLE     = "Terraria Mod Menu v3.26";
+static const char* MENU_TITLE     = "Terraria Mod Menu v3.27";
 static const float TAB_FONT_SIZE  = 22.0f;
 
 static const ImU32 COL_LINE        = IM_COL32(255, 255, 255, 110);
@@ -883,7 +883,7 @@ static bool EspInitRuntime() {
     g_rt_ok = g_main_npc_field && g_npc_class
         && g_f_active && g_f_life && g_f_pos && haveCam;
     if (g_rt_ok) {
-        LOGI("ESP: Runtime ready! v3.26 | luCls=%d lugSP=%d gvm=%d sw=%d sh=%d dir=%d",
+        LOGI("ESP: Runtime ready! v3.27 | luCls=%d lugSP=%d gvm=%d sw=%d sh=%d dir=%d",
              g_localuser_class != nullptr, g_lugs_screenpos_field != nullptr,
              g_main_gvm_field != nullptr, g_main_screenwidth_field != nullptr,
              g_main_screenheight_field != nullptr, g_player_direction_field != nullptr);
@@ -1179,7 +1179,7 @@ static void ScanESPInner(float sw, float sh) {
         s_dbg_zoom = true;
         s_last_zx = zx;
         s_last_log_t = now_t;
-        LOGI("ESP v3.26: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
+        LOGI("ESP v3.27: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
              cam.x, cam.y, zx, sw, sh, pcx, pcy);
     }
 
@@ -1570,6 +1570,32 @@ static bool SpawnBoxFree(int32_t centerX, int32_t feetY, int halfW, int hUp,
     return true;
 }
 
+// v3.27: co town NPC cung loai con song? — chan dupe. Game chan dupe town
+// NPC khi spawn tu nhien (NPC.AnyNPCs) va khong bao gio duoc thiet ke cho
+// 2 cung loai cung song: talk/shop/happiness co the crash. Nghi phan nhan
+// chinh cua "lan dau talk duoc, cac lan sau crash".
+static bool TownNPCTypeAlive(int32_t type) {
+    if (!EspInitRuntime()) return false;
+    if (!g_main_npc_field || !il2::f_field_static_get) return false;
+    if (!g_f_npc_active) g_f_npc_active = Field(g_npc_class, "active");
+    if (!g_f_npc_type)   g_f_npc_type   = Field(g_npc_class, "type");
+    if (!g_f_npc_active || !g_f_npc_type) return false;
+    void* arr = nullptr;
+    il2::f_field_static_get(g_main_npc_field, &arr);
+    void* data = nullptr; int len = 0;
+    if (!ReadArrayHeader(arr, nullptr, &data, &len)) return false;
+    int lim = (len < 200) ? len : 200;
+    for (int i = 0; i < lim; i++) {
+        void* o = ((void**)data)[i];
+        if (!o) continue;
+        uint8_t act = 0;
+        if (!ReadU8(o, g_f_npc_active, &act) || !act) continue;
+        int32_t t = 0;
+        if (ReadI32(o, g_f_npc_type, &t) && t == type) return true;
+    }
+    return false;
+}
+
 static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
     static double s_last_fault_t = -999.0;
     if (g_esp_fault_count >= 5 && ImGui::GetTime() - s_last_fault_t < 5.0) return false;
@@ -1593,6 +1619,14 @@ static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
     if (IsInGameMenu()) { g_in_esp_scan = 0; return false; }
     if (!EnsureSummonReady()) { g_in_esp_scan = 0; return false; }
     if (!il2::f_runtime_invoke) { g_in_esp_scan = 0; return false; }
+
+    // v3.27: chan trung loai town NPC — neu da co con nay con song thi bo
+    // qua de khong dupe (dupe = nghiem trong crash talk/shop/spawn lan sau)
+    if (is_town && TownNPCTypeAlive(type)) {
+        LOGI("Summon: bo qua type=%d — da co town NPC cung loai dang song", type);
+        g_in_esp_scan = 0;
+        return false;
+    }
 
     float pcx = 0.0f, pcy = 0.0f;
     if (!GetPlayerCenter(&pcx, &pcy)) { g_in_esp_scan = 0; return false; }
@@ -1629,7 +1663,9 @@ static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
         };
         memcpy(cand, C, sizeof(C));
     } else if (is_boss) {
-        int32_t d0 = 320 + stag * 64;
+        // v3.27: 448-704px (28-44 o truoc mat) — khoang cach an toan voi
+        // nguoi choi (truoc 320-576px)
+        int32_t d0 = 448 + stag * 64;
         int32_t C[9][2] = {
             { d0, -192}, { d0 + 128, -192}, { -d0, -160},
             { d0, -320}, { 0, -320}, { d0, -96},
@@ -1637,8 +1673,9 @@ static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
         };
         memcpy(cand, C, sizeof(C));
     } else {
-        // v3.19: d0 96-224px (truoc 192-1344px) — enemy luon trong tam nhin
-        int32_t d0 = 96 + (stag % 5) * 32;
+        // v3.27: d0 160-288px (10-18 o) — khoang cach an toan, khong dap
+        // ngay len nguoi choi (truoc 96-224px)
+        int32_t d0 = 160 + (stag % 5) * 32;
         int32_t C[9][2] = {
             { d0, -96}, { d0 + 96, -96}, { -d0, -80},
             { d0, -192}, { 0, -160}, { d0, -32},
@@ -2643,7 +2680,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v3.26 ui-overhaul+town-uniq+id-audit (2026-12-19) ===");
+    LOGI("=== native-lib v3.27 anti-dupe-town+safe-dist (2026-12-19) ===");
     return JNI_VERSION_1_6;
 }
 
