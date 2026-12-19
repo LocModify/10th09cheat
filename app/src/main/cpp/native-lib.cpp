@@ -92,7 +92,7 @@ static const ImU32 COL_ACCENT     = IM_COL32(74, 118, 224, 255);
 static const ImU32 COL_TAB_IDLE   = IM_COL32(20, 24, 38, 255);
 static const ImU32 COL_TAB_HOVER  = IM_COL32(34, 42, 64, 255);
 static const ImU32 COL_TEXT_WHITE = IM_COL32(255, 255, 255, 255);
-static const char* MENU_TITLE     = "Terraria Mod Menu v3.23";
+static const char* MENU_TITLE     = "Terraria Mod Menu v3.24";
 static const float TAB_FONT_SIZE  = 22.0f;
 
 static const ImU32 COL_LINE        = IM_COL32(255, 255, 255, 110);
@@ -883,7 +883,7 @@ static bool EspInitRuntime() {
     g_rt_ok = g_main_npc_field && g_npc_class
         && g_f_active && g_f_life && g_f_pos && haveCam;
     if (g_rt_ok) {
-        LOGI("ESP: Runtime ready! v3.23 | luCls=%d lugSP=%d gvm=%d sw=%d sh=%d dir=%d",
+        LOGI("ESP: Runtime ready! v3.24 | luCls=%d lugSP=%d gvm=%d sw=%d sh=%d dir=%d",
              g_localuser_class != nullptr, g_lugs_screenpos_field != nullptr,
              g_main_gvm_field != nullptr, g_main_screenwidth_field != nullptr,
              g_main_screenheight_field != nullptr, g_player_direction_field != nullptr);
@@ -1179,7 +1179,7 @@ static void ScanESPInner(float sw, float sh) {
         s_dbg_zoom = true;
         s_last_zx = zx;
         s_last_log_t = now_t;
-        LOGI("ESP v3.23: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
+        LOGI("ESP v3.24: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
              cam.x, cam.y, zx, sw, sh, pcx, pcy);
     }
 
@@ -1314,7 +1314,7 @@ static volatile int    g_pin_active = 0;
 static int32_t g_off_pos = 0, g_off_act = 0, g_off_typ = 0, g_off_hl = 0, g_off_hdx = 0, g_off_hdy = 0, g_off_hdes = 0;
 static char g_dbg_line[192] = {0};
 static char g_summon_msg[96] = {0};
-static bool g_rescue_stuck = true;      // v3.23: tu cuu NPC town ket ngoai ria khi mo tab
+static bool g_rescue_enabled = true;    // v3.24: rescue an khoi menu — luon bat, throttle 0.4s
 
 static int32_t ReadStaticI32Field(void* field, int32_t def) {
     if (!field || !il2::f_field_static_get) return def;
@@ -1929,19 +1929,55 @@ static void RescueStuckTownNpcs(void) {
 
 static void DrawSummonTab() {
     float avail = ImGui::GetContentRegionAvail().x;
-    if (g_rescue_stuck) RescueStuckTownNpcs();
-    ImGui::Checkbox("Tu cuu NPC town ket ngoai ria (khi mo tab Summon)", &g_rescue_stuck);
+    // v3.24: rescue an khoi menu (luon bat) — chi quet cach 0.4s de khong lam
+    // giat tab Summon (truoc day quet 200 NPC moi frame nen nut bam dinh lag)
+    static double s_rescue_last = 0.0;
+    if (g_rescue_enabled && ImGui::GetTime() - s_rescue_last >= 0.4) {
+        s_rescue_last = ImGui::GetTime();
+        RescueStuckTownNpcs();
+    }
     if (g_summon_msg[0]) ImGui::TextColored(ImVec4(0.45f, 1.0f, 0.55f, 1.0f), "%s", g_summon_msg);
     if (g_dbg_line[0])   ImGui::TextColored(ImVec4(0.72f, 0.80f, 1.0f, 1.0f), "DBG %s", g_dbg_line);
     float spacing = 6.0f;
     float col_w = (avail - spacing) * 0.5f;
     if (col_w < 100.0f) col_w = 100.0f;
 
+    // v3.24: GIU NUT = spawn LIEN TUC (1 con/120ms sau khi giu du 350ms) —
+    // "bấm spam NPC xuat hien lien ngay truoc mat". Cham nhanh van la
+    // 1 con/lan bam. Moi nut chay 1 lan/frame nen khong lo burst.
+    struct HoldState { ImGuiID id; double next_t; bool fired; };
+    static HoldState s_holds[96];
+    static int s_hold_n = 0;
     auto Grid = [col_w, spacing](const SummonEntry* entries, int count, bool is_town, bool is_boss) {
         for (int i = 0; i < count; i++) {
             ImGui::PushID(i);
-            if (StyledButton(entries[i].name, ImVec2(col_w, 56), 22.0f)) {
-                SummonNpc(entries[i].id, is_town, is_boss);
+            bool clicked = StyledButton(entries[i].name, ImVec2(col_w, 56), 22.0f);
+            bool held = ImGui::IsItemActive();
+            ImGuiID bid = ImGui::GetItemID();
+            HoldState* hs = nullptr;
+            for (int h = 0; h < s_hold_n; h++)
+                if (s_holds[h].id == bid) { hs = &s_holds[h]; break; }
+            if (!hs && s_hold_n < 96) {
+                hs = &s_holds[s_hold_n++];
+                hs->id = bid; hs->next_t = 0.0; hs->fired = false;
+            }
+            if (hs) {
+                double now = ImGui::GetTime();
+                if (held) {
+                    if (hs->next_t <= 0.0) hs->next_t = now + 0.35;
+                    if (now >= hs->next_t) {
+                        hs->fired = true;
+                        hs->next_t = now + 0.12;
+                        SummonNpc(entries[i].id, is_town, is_boss);
+                    }
+                } else if (!clicked) {
+                    hs->next_t = 0.0;
+                    hs->fired = false;
+                }
+            }
+            if (clicked) {
+                if (hs && hs->fired) hs->fired = false;  // giu da spawn du — an click nha
+                else SummonNpc(entries[i].id, is_town, is_boss);
             }
             ImGui::PopID();
             if (i % 2 == 0 && i + 1 < count) ImGui::SameLine(0, spacing);
@@ -2437,7 +2473,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v3.23 spawn-teleport+rescue (2026-12-19) ===");
+    LOGI("=== native-lib v3.24 rescue-hidden+hold-spam (2026-12-19) ===");
     return JNI_VERSION_1_6;
 }
 
