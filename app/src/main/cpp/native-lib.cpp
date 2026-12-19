@@ -1593,20 +1593,41 @@ static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
     int32_t targetVal = 255;
 
     void* src = nullptr;
-    void* sexc = nullptr;
-    if (is_town) {
-        if (g_m_src_town)
-            src = il2::f_runtime_invoke(g_m_src_town, nullptr, nullptr, &sexc);
-    } else {
-        int32_t myIdx = ReadStaticI32Field(g_main_myplayer_field, 0);
-        if (g_m_src_boss) {
-            void* sargs[1] = { &myIdx };
-            src = il2::f_runtime_invoke(g_m_src_boss, nullptr, sargs, &sexc);
-        }
-        if ((!src || sexc) && g_m_src_natural)
-            src = il2::f_runtime_invoke(g_m_src_natural, nullptr, nullptr, &sexc);
+void* sexc = nullptr;
+const char* src_name = "null";
+if (is_town) {
+    // v3.20: GetSpawnSourceForTownSpawn() throw (co the instance method)
+    // → dùng natural source static cho town luôn
+    if (g_m_src_natural) {
+        sexc = nullptr;
+        src = il2::f_runtime_invoke(g_m_src_natural, nullptr, nullptr, &sexc);
+        if (!sexc && src) src_name = "natural";
+        else { src = nullptr; sexc = nullptr; }
     }
-    if (sexc || !src) LOGI("Summon: dung null IEntitySource (factory loi/ khong co)");
+    if (!src && g_m_src_town) {
+        // thu town factory (co the work neu la static)
+        sexc = nullptr;
+        src = il2::f_runtime_invoke(g_m_src_town, nullptr, nullptr, &sexc);
+        if (!sexc && src) src_name = "town";
+        else { src = nullptr; sexc = nullptr; }
+    }
+} else {
+    int32_t myIdx = ReadStaticI32Field(g_main_myplayer_field, 0);
+    if (g_m_src_boss) {
+        sexc = nullptr;
+        void* sargs[1] = { &myIdx };
+        src = il2::f_runtime_invoke(g_m_src_boss, nullptr, sargs, &sexc);
+        if (!sexc && src) src_name = "boss";
+        else { src = nullptr; sexc = nullptr; }
+    }
+    if (!src && g_m_src_natural) {
+        sexc = nullptr;
+        src = il2::f_runtime_invoke(g_m_src_natural, nullptr, nullptr, &sexc);
+        if (!sexc && src) src_name = "natural";
+        else { src = nullptr; sexc = nullptr; }
+    }
+}
+LOGI("Summon: source=%s (%p) sexc=%p", src_name, src, sexc);
 
     void* args[16] = {nullptr};
     args[0] = src;
@@ -1622,15 +1643,22 @@ static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
     for (int i = 10; i < pc; i++) args[i] = &aiVal;
 
     void* exc = nullptr;
-    LOGI("Summon: calling NewNPC type=%d X=%d Y=%d player=(%.0f,%.0f) feet=%.0f pc=%d dir=%d cand=%d src=%d",
-         type, X, Y, pcx, pcy, feetY, pc, dir, used, src != nullptr);
+LOGI("Summon: calling NewNPC type=%d X=%d Y=%d src=%p src_name=%s",
+     type, X, Y, src, src_name);
     void* retobj = il2::f_runtime_invoke(g_m_npc_newnpc, nullptr, args, &exc);
     g_in_esp_scan = 0;
 
     if (exc) {
-        LOGE("Summon: NewNPC exception for type=%d", type);
-        return false;
+    // v3.20: log exc type — có thể là exception từ NewNPC hoặc từ factory leak
+    const char* exc_cls = "?";
+    if (exc && il2::f_class_get_name) {
+        void* ek = *(void**)exc;
+        if (ek) { const char* en = il2::f_class_get_name(ek); if (en) exc_cls = en; }
     }
+    LOGE("Summon: NewNPC exception for type=%d src_name=%s exc_class=%s",
+         type, src_name, exc_cls);
+    return false;
+}
     LOGI("Summon: OK type=%d at X=%d Y=%d", type, X, Y);
 
 #ifdef __LP64__
