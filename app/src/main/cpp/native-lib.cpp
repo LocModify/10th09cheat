@@ -74,8 +74,6 @@ static const int item_count = sizeof(item_names) / sizeof(item_names[0]);
 
 static int esp_line_origin = 0;
 static float g_saved_scroll_y = 0.0f;
-// v3.14: giu vi tri cuon RIENG cho tung tab — chuyen tab / tat mo menu /
-// tam dung app deu quay lai dung cho dang cuon, khong bi nhat ve dau trang
 static float s_tab_scroll[5] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
 static int   s_scroll_tab = 0;
 static bool  s_menu_was_open = false;
@@ -94,7 +92,7 @@ static const ImU32 COL_ACCENT     = IM_COL32(74, 118, 224, 255);
 static const ImU32 COL_TAB_IDLE   = IM_COL32(20, 24, 38, 255);
 static const ImU32 COL_TAB_HOVER  = IM_COL32(34, 42, 64, 255);
 static const ImU32 COL_TEXT_WHITE = IM_COL32(255, 255, 255, 255);
-static const char* MENU_TITLE     = "Terraria Mod Menu v3.17";
+static const char* MENU_TITLE     = "Terraria Mod Menu v3.19";
 static const float TAB_FONT_SIZE  = 22.0f;
 
 static const ImU32 COL_LINE        = IM_COL32(255, 255, 255, 110);
@@ -115,16 +113,12 @@ struct EspTarget {
 
 static std::vector<EspTarget> g_esp_targets;
 
-// v3.13b: center text — use CalcTextSize only (no FontSize/Ascent)
 static void DrawCenterText(ImDrawList* dl, ImVec2 boxMin, ImVec2 boxSize, float fontSize, const char* text, ImU32 col) {
     ImFont* font = ImGui::GetFont();
     if (!font || !text || !text[0]) return;
     ImVec2 ts = font->CalcTextSizeA(fontSize, 100000.0f, 0.0f, text);
-    // v3.14: can giua dung cong thuc nhu Button cua ImGui (ButtonTextAlign 0.5/0.5)
-    // — khong can hack -0.08 nua
     ImVec2 tp(boxMin.x + (boxSize.x - ts.x) * 0.5f,
               boxMin.y + (boxSize.y - ts.y) * 0.5f);
-    (void)fontSize;
     dl->AddText(font, fontSize, tp, col, text);
 }
 
@@ -887,7 +881,7 @@ static bool EspInitRuntime() {
     g_rt_ok = g_main_npc_field && g_npc_class
         && g_f_active && g_f_life && g_f_pos && haveCam;
     if (g_rt_ok) {
-        LOGI("ESP: Runtime ready! v3.17 | luCls=%d lugSP=%d gvm=%d sw=%d sh=%d dir=%d",
+        LOGI("ESP: Runtime ready! v3.19 | luCls=%d lugSP=%d gvm=%d sw=%d sh=%d dir=%d",
              g_localuser_class != nullptr, g_lugs_screenpos_field != nullptr,
              g_main_gvm_field != nullptr, g_main_screenwidth_field != nullptr,
              g_main_screenheight_field != nullptr, g_player_direction_field != nullptr);
@@ -1117,7 +1111,7 @@ static bool AnyNpcToggled() {
 }
 
 static void ScanESPInner(float sw, float sh);
-static void SummonTick(void);   // v3.17: giu NPC vua summon tai cho spawn + doc trang thai
+static void SummonTick(void);
 
 static void ScanESP(float sw, float sh) {
     static double s_last_fault_t = -999.0;
@@ -1183,7 +1177,7 @@ static void ScanESPInner(float sw, float sh) {
         s_dbg_zoom = true;
         s_last_zx = zx;
         s_last_log_t = now_t;
-        LOGI("ESP v3.17: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
+        LOGI("ESP v3.19: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
              cam.x, cam.y, zx, sw, sh, pcx, pcy);
     }
 
@@ -1292,27 +1286,24 @@ static void ScanESPInner(float sw, float sh) {
     }
 }
 
-// ==================== SUMMON v3.13b ====================
+// ==================== SUMMON v3.19 ====================
 struct SummonEntry { const char* name; int32_t id; };
 
 static void* g_m_npc_newnpc = nullptr;
 static bool g_summon_init_tried = false;
 static int s_spawn_stagger = 0;
-// v3.16: field de an NPC town vao cho spawn (chong teleport ra mep map)
 static void* g_npc_homeless_field = nullptr;
 static void* g_npc_homedespawn_field = nullptr;
 static void* g_npc_hometilex_field = nullptr;
 static void* g_npc_hometiley_field = nullptr;
-// v3.16: dung de tim vi tri spawn HOP LE + source chuan
 static void* g_worldgen_class = nullptr;
-static void* g_m_solidtile = nullptr;    // WorldGen.SolidTile(int i, int j, bool noDoors)
-static void* g_m_src_town = nullptr;     // NPC.GetSpawnSourceForTownSpawn()
-static void* g_m_src_natural = nullptr;  // NPC.GetSpawnSourceForNaturalSpawn()
-static void* g_m_src_boss = nullptr;     // NPC.GetBossSpawnSource(int targetPlayerIndex)
-// v3.17: setter nha chuan cua game + PIN NPC tai cho spawn + dong debug tren menu
-static void* g_m_updatehome = nullptr;  // NPC.UpdateHomeTileState(bool,int,int)
-static void* g_f_npc_active = nullptr;  // NPC.active
-static void* g_f_npc_type = nullptr;    // NPC.type
+static void* g_m_solidtile = nullptr;
+static void* g_m_src_town = nullptr;
+static void* g_m_src_natural = nullptr;
+static void* g_m_src_boss = nullptr;
+static void* g_m_updatehome = nullptr;
+static void* g_f_npc_active = nullptr;
+static void* g_f_npc_type = nullptr;
 static volatile int32_t g_pin_idx = -1;
 static volatile int32_t g_pin_type = 0;
 static volatile float  g_pin_px = 0.0f, g_pin_py = 0.0f;
@@ -1321,10 +1312,14 @@ static volatile int    g_pin_active = 0;
 static int32_t g_off_pos = 0, g_off_act = 0, g_off_typ = 0, g_off_hl = 0, g_off_hdx = 0, g_off_hdy = 0, g_off_hdes = 0;
 static char g_dbg_line[192] = {0};
 static char g_summon_msg[96] = {0};
-static int32_t ReadStaticI32Field(void* field, int32_t def);  // khai bao truoc (dinh nghia duoi)
 
-// v3.14: ID chuan theo bang NPCID cua ban game 1.4.6 (trich tu dump.cs) —
-// rat nhieu ID da doi so voi wiki PC cu nen truoc day spawn nham quai
+static int32_t ReadStaticI32Field(void* field, int32_t def) {
+    if (!field || !il2::f_field_static_get) return def;
+    int32_t v = def;
+    il2::f_field_static_get(field, &v);
+    return (v > 0 && v < 1000000) ? v : def;
+}
+
 static const SummonEntry kSummonTown[] = {
     {"Merchant", 17}, {"Nurse", 18}, {"Arms Dealer", 19}, {"Dryad", 20},
     {"Guide", 22}, {"Demolitionist", 38}, {"Clothier", 54},
@@ -1391,7 +1386,6 @@ static bool EnsureSummonReady() {
         return false;
     }
 
-    // v3.16: WorldGen.SolidTile + cac factory IEntitySource chuan cua game
     void* img = il2::game_image();
     if (!g_worldgen_class && img) g_worldgen_class = il2::f_class_from_name(img, "Terraria", "WorldGen");
     if (!g_worldgen_class) g_worldgen_class = il2::find_class_any_image("Terraria", "WorldGen");
@@ -1400,7 +1394,6 @@ static bool EnsureSummonReady() {
     if (!g_m_src_town)    g_m_src_town    = il2::f_method_from_name(g_npc_class, "GetSpawnSourceForTownSpawn", 0);
     if (!g_m_src_natural) g_m_src_natural = il2::f_method_from_name(g_npc_class, "GetSpawnSourceForNaturalSpawn", 0);
     if (!g_m_src_boss)    g_m_src_boss    = il2::f_method_from_name(g_npc_class, "GetBossSpawnSource", 1);
-    // v3.17: setter nha chuan cua game + field active/type/position cho PIN
     if (!g_m_updatehome)  g_m_updatehome  = il2::f_method_from_name(g_npc_class, "UpdateHomeTileState", 3);
     if (!g_f_npc_active)  g_f_npc_active  = Field(g_npc_class, "active");
     if (!g_f_npc_type)    g_f_npc_type    = Field(g_npc_class, "type");
@@ -1447,15 +1440,6 @@ static bool StyledButton(const char* label, ImVec2 size, float fontSize = 20.0f)
     return pressed;
 }
 
-// v3.16: doc field static int (maxTilesX/maxTilesY/myPlayer...) an toan
-static int32_t ReadStaticI32Field(void* field, int32_t def) {
-    if (!field || !il2::f_field_static_get) return def;
-    int32_t v = def;
-    il2::f_field_static_get(field, &v);
-    return (v > 0 && v < 1000000) ? v : def;
-}
-
-// v3.17: offset field — il2cpp_field_get_offset, loi thi dung offset dump.cs
 static int32_t FieldOff(void* f, int32_t fb) {
     if (f && il2::f_field_get_offset) {
         int32_t o = il2::f_field_get_offset(f);
@@ -1468,7 +1452,6 @@ static void WriteI32Raw(void* obj, int32_t off, int32_t v) { if (obj && off > 0)
 static void WriteV2Raw(void* obj, int32_t off, float x, float y) {
     if (obj && off > 0) { float* p = (float*)((char*)obj + off); p[0] = x; p[1] = y; }
 }
-// v3.17: Main.npc[idx] doc tu mang static
 static void* GetNpcObjByIdx(int32_t idx) {
     if (idx < 0 || !g_main_npc_field || !il2::f_field_static_get) return nullptr;
     void* arr = nullptr;
@@ -1478,7 +1461,6 @@ static void* GetNpcObjByIdx(int32_t idx) {
     return ((void**)data)[idx];
 }
 
-// v3.16: goi WorldGen.SolidTile(i, j, false) qua runtime_invoke (3 tham so value type)
 static bool TileSolidAt(int32_t tx, int32_t ty) {
     if (!g_m_solidtile || !il2::f_runtime_invoke) return false;
     int32_t i = tx, j = ty;
@@ -1488,15 +1470,12 @@ static bool TileSolidAt(int32_t tx, int32_t ty) {
     void* ret = il2::f_runtime_invoke(g_m_solidtile, nullptr, args, &exc);
     if (exc || !ret) return false;
 #ifdef __LP64__
-    return *(volatile uint8_t*)((char*)ret + 0x10) != 0;   // bool boxed sau header
+    return *(volatile uint8_t*)((char*)ret + 0x10) != 0;
 #else
     return *(volatile uint8_t*)((char*)ret + 0x08) != 0;
 #endif
 }
 
-// v3.16: vung body (tu chan tro lên hUp o, rong 2*halfW+1 o) co trong khong?
-// NewNPC dat NPC theo BOTTOM-CENTER: X = tam ngang, Y = chan => chi can cac o
-// PHI TREN chan phai trong. O chan (fy) la dat hoac trong deu duoc (san nha).
 static bool SpawnBoxFree(int32_t centerX, int32_t feetY, int halfW, int hUp,
                          int32_t mtx, int32_t mty) {
     int32_t cx = centerX / 16;
@@ -1542,17 +1521,6 @@ static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
         if (ReadI32(player, g_player_direction_field, &d)) dir = (d >= 0) ? 1 : -1;
     }
 
-    // v3.16 FIX SPAWN SAI CHO — 3 nguyen nhan da xac nhan:
-    //  1) NewNPC 1.4.4 dat NPC theo BOTTOM-CENTER: X = tam ngang, Y = CHAN NPC
-    //     (trc day truyen Y = tam nguoi choi -> NPC noi lu lung 1 o)
-    //  2) Khong kiem tra o dat -> spawn vao tuong/ dat -> game day NPC bay len
-    //     mat dat (video: NPC xuat hien tren noc) hoac ra ngoai the gioi khi
-    //     dung o mep bien/quay ra ngoai map -> "titan ngoai map"
-    //  3) Nha cua town NPC = tile (0,0) -> dem/mua NPC offscreen teleport ve goc map
-    // Cach fix: chan = tam nguoi choi + nua chieu cao; thu lan luot cac vi tri
-    // ung vien (truoc/ sau/ tren), kiem tra vung body trong bang WorldGen.SolidTile,
-    // gioi han trong pham vi the gioi -> chi nhan vi tri dau tien trong sach.
-    // (player/dir da lay o tren; day chi them chieu cao nguoi choi -> chan)
     float phh = 21.0f;
     if (player && g_player_height_field) {
         int32_t ph = 42;
@@ -1564,8 +1532,8 @@ static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
     int32_t mtx = ReadStaticI32Field(g_main_maxtilesx_field, 8400);
     int32_t mty = ReadStaticI32Field(g_main_maxtilesy_field, 2400);
 
-    int hw = is_town ? 1 : 2;                       // ban rong check: town 3 o, boss/enemy 5 o
-    int hu = is_town ? 3 : (is_boss ? 5 : 4);       // so o body phia tren chan
+    int hw = is_town ? 1 : 2;
+    int hu = is_town ? 3 : (is_boss ? 5 : 4);
 
     int32_t cand[9][2];
     int32_t stag = (int32_t)(s_spawn_stagger % 5);
@@ -1586,7 +1554,8 @@ static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
         };
         memcpy(cand, C, sizeof(C));
     } else {
-        int32_t d0 = 192 + stag * 48;
+        // v3.19: d0 96-224px (truoc 192-1344px) — enemy luon trong tam nhin
+        int32_t d0 = 96 + (stag % 5) * 32;
         int32_t C[9][2] = {
             { d0, -96}, { d0 + 96, -96}, { -d0, -80},
             { d0, -192}, { 0, -160}, { d0, -32},
@@ -1603,8 +1572,6 @@ static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
         if (SpawnBoxFree(cx, fy, hw, hu, mtx, mty)) { X = cx; Y = fy; used = c; break; }
     }
     if (used < 0) {
-        // Fallback v3.17: DUNG TAI CHO NGUOI CHOI (chan = chan nguoi choi) —
-        // NPC xuat hien ngay truoc mat ke khi nha dong; game tu day no ra
         int32_t cx = (int32_t)(pcx);
         int32_t fy = (int32_t)(feetY);
         int32_t tcx = cx / 16, tfy = fy / 16;
@@ -1625,11 +1592,6 @@ static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
     float aiVal = 0.0f;
     int32_t targetVal = 255;
 
-    // v3.16: IEntitySource lay bang factory cua game (dump.cs co san):
-    //  - town : NPC.GetSpawnSourceForTownSpawn()
-    //  - boss : NPC.GetBossSpawnSource(myPlayer) ; enemy : GetSpawnSourceForNaturalSpawn()
-    // Trc day truyen &src (dia chi stack lam object rac) — sai quy uoc il2cpp
-    // (tham so reference phai truyen con tro object TRUC TIEP).
     void* src = nullptr;
     void* sexc = nullptr;
     if (is_town) {
@@ -1647,7 +1609,7 @@ static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
     if (sexc || !src) LOGI("Summon: dung null IEntitySource (factory loi/ khong co)");
 
     void* args[16] = {nullptr};
-    args[0] = src;          // reference param: truyen object truc tiep (NULL cung ok)
+    args[0] = src;
     args[1] = &X;
     args[2] = &Y;
     args[3] = &type;
@@ -1671,19 +1633,8 @@ static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
     }
     LOGI("Summon: OK type=%d at X=%d Y=%d", type, X, Y);
 
-    // v3.17: HAU-XU LY SAU SPAWN — chon dich chuyen ra ria map (nguyen nhan da
-    // xac nhan tu source PC 1.4.4.9): SetDefaults de homeTileX/Y = -1; dem/mua,
-    // AI_007 teleport town NPC ve "nha" (homeTile quet xuong dat); homeTile = -1
-    // -> TeleportToHome dat position = (-16,-16) NGOAI THE GIOI va AI_007 return
-    // som vi !InWorld -> NPC mac ket NGOAI RIA MAP vinh vien. Neu lop ghi field
-    // cu bi bo qua (f_field_set_value null) thi dung dung ke hoach do!
-    // Fix nha = tile spawn hop le bang 3 lop doc lap:
-    //   1) goi UpdateHomeTileState(false, tx, ty) — setter chuan cua game
-    //   2) ghi offset thuan (il2cpp_field_get_offset, fallback dump.cs)
-    //   3) f_field_set_value (du phong)
-    // + PIN 2 giay: bi keo di >400px thi keo ve cho spawn (SummonTick moi frame).
 #ifdef __LP64__
-    const int kBoxedOff = 0x10;   // boxed int32 sau Il2CppObject header
+    const int kBoxedOff = 0x10;
 #else
     const int kBoxedOff = 0x08;
 #endif
@@ -1711,9 +1662,13 @@ static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
         if (!g_npc_hometiley_field)   g_npc_hometiley_field   = Field(g_npc_class, "homeTileY");
     }
     if (!g_off_pos) {
-        g_off_pos  = FieldOff(g_f_pos, 0x14);            // Entity.position
-        g_off_act  = FieldOff(g_f_npc_active, 0x49);     // NPC.active
-        g_off_typ  = FieldOff(g_f_npc_type, 0x164);      // NPC.type
+        // v3.19: verify offsets — neu field_get_offset tra ve khac dump.cs, ta biet ngay
+        LOGI("Summon: field ptrs | pos=%p homeX=%p homeY=%p hl=%p hdes=%p",
+             g_f_pos, g_npc_hometilex_field, g_npc_hometiley_field,
+             g_npc_homeless_field, g_npc_homedespawn_field);
+        g_off_pos  = FieldOff(g_f_pos, 0x14);
+        g_off_act  = FieldOff(g_f_npc_active, 0x49);
+        g_off_typ  = FieldOff(g_f_npc_type, 0x164);
         g_off_hl   = FieldOff(g_npc_homeless_field, 0x248);
         g_off_hdx  = FieldOff(g_npc_hometilex_field, 0x250);
         g_off_hdy  = FieldOff(g_npc_hometiley_field, 0x254);
@@ -1722,41 +1677,20 @@ static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
              g_off_pos, g_off_act, g_off_typ, g_off_hl, g_off_hdx, g_off_hdy, g_off_hdes);
     }
 
-    // doc lai vi tri game vua dat (bottom-center tai X,Y) lam moc PIN
     float px = (float)X, py = (float)Y;
     if (g_f_pos) { V2 pv; pv.x = 0.0f; pv.y = 0.0f; ReadF2(npcObj, g_f_pos, &pv); if (pv.x != 0.0f || pv.y != 0.0f) { px = pv.x; py = pv.y; } }
     int32_t ntype = 0;
     if (g_f_npc_type) ReadI32(npcObj, g_f_npc_type, &ntype);
 
+    // v3.19: KHONG ghi home/homeless nua — nghi offset sai (field_get_offset khac
+    // dump.cs) gay NPC bay ra ria. De game default. PIN 30s aggressive keo ve.
     if (is_town) {
-        int32_t tx = X / 16;
-        int32_t ty = (Y + 4) / 16;   // tile duoi chan (+4 nhu vanilla AI_007)
-        uint8_t zero = 0;
-        // lop 1: setter chuan cua game (runtime_invoke, khong can field API)
-        if (g_m_updatehome) {
-            uint8_t hless0 = 0;
-            void* a2[3] = { &hless0, &tx, &ty };
-            void* exc2 = nullptr;
-            il2::f_runtime_invoke(g_m_updatehome, npcObj, a2, &exc2);
-        }
-        // lop 2: ghi offset thuan (khong phu thuoc bat ky API nao)
-        WriteU8Raw(npcObj, g_off_hl, 0);
-        WriteI32Raw(npcObj, g_off_hdx, tx);
-        WriteI32Raw(npcObj, g_off_hdy, ty);
-        WriteU8Raw(npcObj, g_off_hdes, 0);
-        // lop 3: il2cpp API du phong
-        if (il2::f_field_set_value) {
-            if (g_npc_homeless_field)    il2::f_field_set_value(npcObj, g_npc_homeless_field, &zero);
-            if (g_npc_homedespawn_field) il2::f_field_set_value(npcObj, g_npc_homedespawn_field, &zero);
-            if (g_npc_hometilex_field)   il2::f_field_set_value(npcObj, g_npc_hometilex_field, &tx);
-            if (g_npc_hometiley_field)   il2::f_field_set_value(npcObj, g_npc_hometiley_field, &ty);
-        }
-        // PIN 2 giay
         g_pin_idx = idx; g_pin_type = (ntype != 0) ? ntype : type;
         g_pin_px = px; g_pin_py = py;
-        g_pin_until = ImGui::GetTime() + 2.0;
+        g_pin_until = ImGui::GetTime() + 30.0;
         g_pin_active = 1;
-        LOGI("Summon: town #%d pos=(%.0f,%.0f) home=(%d,%d) PIN 2s", idx, px, py, tx, ty);
+        LOGI("Summon: town #%d pos=(%.0f,%.0f) spawn=(%d,%d) PIN 30s (no writes)",
+             idx, px, py, X, Y);
     } else {
         g_pin_active = 0; g_pin_idx = -1;
     }
@@ -1767,9 +1701,7 @@ static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
     return true;
 }
 
-// v3.17: chay MOI FRAME (sau RunESP) — giu NPC vua summon tai cho spawn trong
-// 2 giay dau: bi keo di >400px thi keo ve; nha bi reset ve <2 thi ghi lai.
-// Dong thoi doc trang thai NPC de hien dong DBG tren tab Summon.
+// v3.19: PIN aggressive — threshold 60px (truoc 400), log trang thai moi 0.5s
 static void SummonTick(void) {
     if (!g_pin_active || g_pin_idx < 0) return;
     if (sigsetjmp(g_esp_jmp, 1) != 0) {
@@ -1785,9 +1717,9 @@ static void SummonTick(void) {
         void* npcObj = GetNpcObjByIdx(g_pin_idx);
         if (!npcObj) { snprintf(g_summon_msg, sizeof(g_summon_msg), "NPC #%d khong ton tai", g_pin_idx); break; }
         uint8_t act = 1;
-        if (g_f_npc_active) { ReadU8(npcObj, g_f_npc_active, &act); if (!act) break; }   // da bien mat
+        if (g_f_npc_active) { ReadU8(npcObj, g_f_npc_active, &act); if (!act) break; }
         int32_t ty = 0;
-        if (g_f_npc_type) { ReadI32(npcObj, g_f_npc_type, &ty); if (ty != 0 && ty != g_pin_type) break; }  // slot bi dung lai
+        if (g_f_npc_type) { ReadI32(npcObj, g_f_npc_type, &ty); if (ty != 0 && ty != g_pin_type) break; }
         V2 pv; pv.x = 0.0f; pv.y = 0.0f;
         if (g_f_pos && il2::f_field_get_value) il2::f_field_get_value(npcObj, g_f_pos, &pv);
         int32_t hx = -1, hy = -1; uint8_t hl = 0;
@@ -1797,21 +1729,23 @@ static void SummonTick(void) {
         double now = ImGui::GetTime();
         float dx = pv.x - g_pin_px, dy = pv.y - g_pin_py;
         float d2 = dx * dx + dy * dy;
-        bool yanked = d2 > 400.0f * 400.0f;
+        // v3.19: threshold 60px (truoc 400) — bat drift ngay khi NPC di chuyen
+        bool yanked = d2 > 60.0f * 60.0f;
         if (now < g_pin_until && yanked) {
             WriteV2Raw(npcObj, g_off_pos, g_pin_px, g_pin_py);
-            LOGI("Summon: NPC #%d bi keo di %.0fpx -> keo ve (%.0f,%.0f)", g_pin_idx, sqrtf(d2), g_pin_px, g_pin_py);
+            LOGI("Summon: NPC #%d lech %.0fpx (pos=%.0f,%.0f -> target=%.0f,%.0f) -> keo ve",
+                 g_pin_idx, sqrtf(d2), pv.x, pv.y, g_pin_px, g_pin_py);
         }
-        if (now < g_pin_until && hx < 2) {
-            int32_t tx2 = (int32_t)(g_pin_px / 16.0f);
-            int32_t ty2 = (int32_t)((g_pin_py + 4.0f) / 16.0f);
-            WriteI32Raw(npcObj, g_off_hdx, tx2);
-            WriteI32Raw(npcObj, g_off_hdy, ty2);
-            WriteU8Raw(npcObj, g_off_hl, 0);
-            LOGI("Summon: nha NPC #%d bi reset (%d,%d) -> ghi lai (%d,%d)", g_pin_idx, hx, hy, tx2, ty2);
+        // v3.19: log trang thai moi 0.5s de Dot xem dien bien
+        static double s_last_state_log = 0.0;
+        if (now - s_last_state_log > 0.5) {
+            s_last_state_log = now;
+            LOGI("Summon state #%d | type=%d act=%d pos=(%.0f,%.0f) home=(%d,%d) hl=%d pin_target=(%.0f,%.0f) dt=%.2f",
+                 g_pin_idx, ty, (int)act, pv.x, pv.y, hx, hy, (int)hl,
+                 g_pin_px, g_pin_py, sqrtf(d2));
         }
-        snprintf(g_dbg_line, sizeof(g_dbg_line), "#%d type=%d pos=(%.0f,%.0f) home=(%d,%d) hless=%d %s lech=%.0f",
-                 g_pin_idx, ty, pv.x, pv.y, hx, hy, (int)hl, yanked ? "BI_KEO!" : "on-dinh", sqrtf(d2));
+        snprintf(g_dbg_line, sizeof(g_dbg_line), "#%d type=%d pos=(%.0f,%.0f) home=(%d,%d) hl=%d %s dt=%.0f",
+                 g_pin_idx, ty, pv.x, pv.y, hx, hy, (int)hl, yanked ? "BI_KEO" : "ok", sqrtf(d2));
         if (now > g_pin_until + 8.0) g_pin_active = 0;
     } while (0);
     g_in_esp_scan = 0;
@@ -1819,7 +1753,6 @@ static void SummonTick(void) {
 
 static void DrawSummonTab() {
     float avail = ImGui::GetContentRegionAvail().x;
-    // v3.17: trang thai summon xem NGAY tren menu — khong can doc modlog
     if (g_summon_msg[0]) ImGui::TextColored(ImVec4(0.45f, 1.0f, 0.55f, 1.0f), "%s", g_summon_msg);
     if (g_dbg_line[0])   ImGui::TextColored(ImVec4(0.72f, 0.80f, 1.0f, 1.0f), "DBG %s", g_dbg_line);
     float spacing = 6.0f;
@@ -2029,7 +1962,6 @@ static bool CustomCheckbox(const char* label, bool* v) {
         ImVec2 check_pos(check_bb.Min.x + square_sz * 0.22f, check_bb.Min.y + square_sz * 0.22f);
         ImGui::RenderCheckMark(window->DrawList, check_pos, IM_COL32(255, 255, 255, 255), square_sz * 0.56f);
     }
-    // v3.13b: text center via CalcTextSize
     if (label_size.x > 0.0f) {
         float fs = ImGui::GetFontSize();
         float ty = check_bb.Min.y + (square_sz - label_size.y) * 0.5f - fs * 0.08f;
@@ -2186,7 +2118,6 @@ static void DrawMenu() {
             bool isActive = (current == id); bool hovered = ImGui::IsItemHovered();
             ImU32 bg_col = isActive ? COL_ACCENT : (hovered ? COL_TAB_HOVER : COL_TAB_IDLE);
             ImGui::GetWindowDrawList()->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), bg_col, 7.0f);
-            // v3.14: center text chuan (cong thuc ImGui, khong hack)
             ImVec2 textSize = font->CalcTextSizeA(TAB_FONT_SIZE, 100000.0f, 0.0f, label);
             ImVec2 textPos(pos.x + (size.x - textSize.x) * 0.5f,
                            pos.y + (size.y - textSize.y) * 0.5f);
@@ -2201,7 +2132,6 @@ static void DrawMenu() {
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.045f, 0.055f, 0.095f, 1.00f));
     ImGui::SetCursorPos(ImVec2(166, body_y)); ImGui::BeginChild("RightContent", ImVec2(sz.x - 174.0f, body_h), true);
     {
-        // v3.14: giu vi tri cuon — luu theo tung tab, khoi phuc khi mo lai menu
         bool menu_reopened = !s_menu_was_open;
         s_menu_was_open = true;
         if (g_need_restore_scroll) {
@@ -2294,7 +2224,7 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
                 glViewport(0, 0, width, height);
                 ImGui_ImplOpenGL3_NewFrame(); ImGui::NewFrame();
                 RunESP();
-                SummonTick();   // v3.17: giu NPC vua summon + doc trang thai
+                SummonTick();
                 if (menu_open) DrawMenu();
                 else if (show_ball) DrawBall((float)width, (float)height);
                 ImGui::Render(); ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
@@ -2329,7 +2259,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v3.17 town-pin (2026-12-18)");
+    LOGI("=== native-lib v3.19 pin-no-writes (2026-12-19) ===");
     return JNI_VERSION_1_6;
 }
 
