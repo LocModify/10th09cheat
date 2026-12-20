@@ -198,7 +198,7 @@ static void EspTextClamped(ImDrawList* dl, ImFont* font, float size, float y, fl
 
 static void EspDrawCornerBox(ImDrawList* dl, float x, float y, float w, float h, ImU32 col) {
     const float lw = w * 0.25f, lh = h * 0.25f, th = 2.0f; const ImU32 sh = IM_COL32(0, 0, 0, 180);
-    auto corner = [&](<ImVec2 p1, ImVec2 p2, ImVec2 p3>) {
+    auto corner = [&](ImVec2 p1, ImVec2 p2, ImVec2 p3) {
         dl->AddLine(ImVec2(p1.x + 1, p1.y + 1), ImVec2(p2.x + 1, p2.y + 1), sh, th + 1.5f);
         dl->AddLine(ImVec2(p1.x + 1, p1.y + 1), ImVec2(p3.x + 1, p3.y + 1), sh, th + 1.5f);
         dl->AddLine(p1, p2, col, th); dl->AddLine(p1, p3, col, th);
@@ -208,7 +208,6 @@ static void EspDrawCornerBox(ImDrawList* dl, float x, float y, float w, float h,
     corner(ImVec2(x, y + h), ImVec2(x + lw, y + h), ImVec2(x, y + h - lh));
     corner(ImVec2(x + w, y + h), ImVec2(x + w - lw, y + h), ImVec2(x + w, y + h - lh));
 }
-
 static void EspDrawHPBar(ImDrawList* dl, float x, float y, float h, float hp, float maxhp) {
     float pct = (maxhp > 0.0f) ? hp / maxhp : 0.0f;
     if (pct < 0.0f) pct = 0.0f; if (pct > 1.0f) pct = 1.0f;
@@ -2702,7 +2701,7 @@ static void DrawMenu() {
     dl->AddRect(sb_min, sb_max, UI_BORDER, 16.0f, 0, 1.0f);
     float nav_y = sb_min.y + 10.0f;
     ImFont* bfont = g_font_bold ? g_font_bold : font;
-    auto NavItem = [&](<const char* label, int id, const char* group>) {
+        auto NavItem = [&](const char* label, int id, const char* group) {
         if (group && group[0]) {
             AddTextCrisp(dl, bfont, 15.0f, ImVec2(sb_min.x + 15, nav_y + 2), IM_COL32(205, 224, 255, 235), group, true);
             nav_y += 23.0f;
@@ -2729,7 +2728,7 @@ static void DrawMenu() {
         AddTextCrisp(dl, bfont, fs2, ImVec2(bmin.x + 42.0f, (bmin.y + bmax.y - tsz2.y) * 0.5f), text_col, label, true);
         nav_y = bmax.y + 5.0f;
         if (pressed) current_tab = id;
-    };
+    };    
     NavItem("ESP", 0, "VISUALS");
     NavItem("Aim", 1, "COMBAT");
     NavItem("Function", 2, "MISC");
