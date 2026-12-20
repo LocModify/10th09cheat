@@ -102,9 +102,9 @@ static const ImU32 UI_ACCENT      = IM_COL32(154, 163, 184, 255);   // Steel #9a
 static const ImU32 UI_ACCENT_CYAN = IM_COL32(25, 195, 255, 255);    // #19c3ff (orb demo)
 static const ImU32 UI_ACCENT_PINK = IM_COL32(255, 79, 154, 255);    // #ff4f9a (orb demo)
 static const ImU32 UI_TRACK_ON    = IM_COL32(214, 226, 248, 255);   // switch ON: trang-xanh sang nhu demo
-static const ImU32 UI_TEXT        = IM_COL32(244, 244, 251, 255);
-static const ImU32 UI_TEXT_MUTED  = IM_COL32(244, 244, 251, 150);
-static const ImU32 UI_TEXT_DIM    = IM_COL32(244, 244, 251, 100);
+static const ImU32 UI_TEXT        = IM_COL32(255, 255, 255, 255);  // v3.37: trang TINH — chu sang hon, ro hon
+static const ImU32 UI_TEXT_MUTED  = IM_COL32(255, 255, 255, 205);  // v3.37: 150 -> 205
+static const ImU32 UI_TEXT_DIM    = IM_COL32(255, 255, 255, 150);  // v3.37: 100 -> 150
 static const ImU32 UI_BORDER      = IM_COL32(255, 255, 255, 46);
 static const ImU32 UI_PANEL_BG    = IM_COL32(14, 17, 28, 64);    // v3.36: kinh toi rat nhe — game hien ro xuyen qua
 static const ImU32 UI_PANEL_BD    = IM_COL32(255, 255, 255, 32);
@@ -133,13 +133,19 @@ static std::vector<EspTarget> g_esp_targets;
 static ImFont* g_font_bold = nullptr;
 static std::vector<unsigned char> g_font_bold_data;
 
+// v3.37: bong chu mem — chu trang noi ro tren moi nen sang khi menu trong suot
+static void AddTextShadowed(ImDrawList* dl, ImFont* font, float fs, ImVec2 pos, ImU32 col, const char* txt) {
+    dl->AddText(font, fs, ImVec2(pos.x + 1.2f, pos.y + 1.2f), IM_COL32(0, 0, 0, 150), txt);
+    dl->AddText(font, fs, pos, col, txt);
+}
+
 static void DrawCenterText(ImDrawList* dl, ImVec2 boxMin, ImVec2 boxSize, float fontSize, const char* text, ImU32 col, ImFont* font_override = nullptr) {
     ImFont* font = font_override ? font_override : ImGui::GetFont();
     if (!font || !text || !text[0]) return;
     ImVec2 ts = font->CalcTextSizeA(fontSize, 100000.0f, 0.0f, text);
     ImVec2 tp(boxMin.x + (boxSize.x - ts.x) * 0.5f,
               boxMin.y + (boxSize.y - ts.y) * 0.5f);
-    dl->AddText(font, fontSize, tp, col, text);
+    AddTextShadowed(dl, font, fontSize, tp, col, text);
 }
 
 static void EspText(ImDrawList* dl, ImFont* font, float size, float y, float center_x, ImU32 col, const char* txt) {
@@ -1538,7 +1544,7 @@ static void BeginPanel(const char* title, ImU32 accent) {
     g_panel_w = ImGui::GetContentRegionAvail().x;
     float fs = 16.0f;
     dl->AddCircleFilled(ImVec2(g_panel_min.x + 17, g_panel_min.y + 21), 4.5f, accent, 12);
-    if (font) dl->AddText(font, fs, ImVec2(g_panel_min.x + 29, g_panel_min.y + 12), UI_TEXT, title);
+    if (font) AddTextShadowed(dl, font, fs, ImVec2(g_panel_min.x + 29, g_panel_min.y + 12), UI_TEXT, title);
     ImGui::Dummy(ImVec2(0, 33));
     ImGui::Indent(12);
 }
@@ -2474,7 +2480,9 @@ static bool CustomCheckbox(const char* label, bool* v) {
     if (label && label[0] && label[0] != '#') {
         float fs = ImGui::GetFontSize();
         float ty = total_bb.Min.y + (frame_h - ImGui::CalcTextSize(label).y) * 0.5f - fs * 0.08f;
-        dl->AddText(font, fs, ImVec2(total_bb.Min.x + 2.0f, ty), UI_TEXT, label);
+        // v3.37: chu o chuc nang = font DAM + bong mem de ro tren nen sang
+        ImFont* bfont = g_font_bold ? g_font_bold : font;
+        AddTextShadowed(dl, bfont, fs, ImVec2(total_bb.Min.x + 2.0f, ty), UI_TEXT, label);
     }
     // toggle track (pill) — v3.32: cach mep phai 16px, khong dam vao goc
     const float tw = 50.0f, th = 26.0f, pad = 3.5f;
@@ -2634,8 +2642,8 @@ static void DrawMenu() {
         ImVec2 s1 = bfont->CalcTextSizeA(logo_fs, 100000.0f, 0.0f, t1);
         float logo_y = p.y + (HDR_H - s1.y) * 0.5f;
         float tx = p.x + 24.0f;
-        dl->AddText(bfont, logo_fs, ImVec2(tx, logo_y), UI_TEXT, t1);
-        dl->AddText(bfont, logo_fs, ImVec2(tx + s1.x + 9.0f, logo_y), UI_ACCENT, t2);
+        AddTextShadowed(dl, bfont, logo_fs, ImVec2(tx, logo_y), UI_TEXT, t1);
+        AddTextShadowed(dl, bfont, logo_fs, ImVec2(tx + s1.x + 9.0f, logo_y), UI_ACCENT, t2);
     }
     // nut X (tat): o kinh 44x36, hover/held san sang mau hong
     ImGui::SetCursorPos(ImVec2(sz.x - 58.0f, 11.0f)); if (ImGui::InvisibleButton("##close", ImVec2(44, 36))) show_exit_confirm = true;
@@ -2677,7 +2685,7 @@ static void DrawMenu() {
     ImFont* bfont = g_font_bold ? g_font_bold : font;
     auto NavItem = [&](const char* label, int id, const char* group) {
         if (group && group[0]) {
-            dl->AddText(font, 14.0f, ImVec2(sb_min.x + 16, nav_y + 3), UI_TEXT_DIM, group);
+            AddTextShadowed(dl, font, 14.0f, ImVec2(sb_min.x + 16, nav_y + 3), UI_TEXT_DIM, group);
             nav_y += 24.0f;
         }
         ImVec2 bmin(sb_min.x + 8.0f, nav_y), bmax(sb_min.x + sidebar_w - 8.0f, nav_y + 44.0f);
@@ -2696,7 +2704,7 @@ static void DrawMenu() {
         DrawNavIcon(dl, ImVec2(bmin.x + 24.0f, (bmin.y + bmax.y) * 0.5f), id, on ? UI_TEXT : UI_TEXT_MUTED);
         float fs2 = 19.0f;
         ImVec2 tsz2 = bfont->CalcTextSizeA(fs2, 100000.0f, 0.0f, label);
-        dl->AddText(bfont, fs2, ImVec2(bmin.x + 44.0f, (bmin.y + bmax.y - tsz2.y) * 0.5f), on ? UI_TEXT : UI_TEXT_MUTED, label);
+        AddTextShadowed(dl, bfont, fs2, ImVec2(bmin.x + 44.0f, (bmin.y + bmax.y - tsz2.y) * 0.5f), on ? UI_TEXT : UI_TEXT_MUTED, label);
         nav_y = bmax.y + 6.0f;
         if (pressed) current_tab = id;
     };
@@ -2718,8 +2726,8 @@ static void DrawMenu() {
                 dl->AddRectFilled(ImVec2(ac.x - bw * 0.5f, ly - 1.5f), ImVec2(ac.x + bw * 0.5f, ly + 1.5f),
                                   IM_COL32(235, 240, 255, 235), 1.5f);
             }
-            dl->AddText(bfont, 16.0f, ImVec2(sb_min.x + 52.0f, fy + 4.0f), UI_TEXT, "Terraria");
-            dl->AddText(font, 13.0f, ImVec2(sb_min.x + 52.0f, fy + 25.0f), UI_TEXT_DIM, "Mod v3.36");
+            AddTextShadowed(dl, bfont, 16.0f, ImVec2(sb_min.x + 52.0f, fy + 4.0f), UI_TEXT, "Terraria");
+            AddTextShadowed(dl, font, 13.0f, ImVec2(sb_min.x + 52.0f, fy + 25.0f), UI_TEXT_DIM, "Mod v3.37");
         }
     }
 
@@ -2920,7 +2928,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v3.36 ui-ultra-transparent (2026-12-20) ===");
+    LOGI("=== native-lib v3.37 ui-bold-bright-text (2026-12-20) ===");
     return JNI_VERSION_1_6;
 }
 
