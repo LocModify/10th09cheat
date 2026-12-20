@@ -75,6 +75,11 @@ static const int item_count = sizeof(item_names) / sizeof(item_names[0]);
 static int esp_line_origin = 0;
 static float g_saved_scroll_y = 0.0f;
 static float s_tab_scroll[5] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+float g_dbg_scroll_y = -1.0f; // v3.34: debug scroll cho harness test
+float g_dbg_scroll_max = -1.0f;
+int g_dbg_swipe_dump = 0;     // v3.34: bat log chi tiet swipe cho harness
+// v3.34: trang thai vuot-de-cuon (file-scope de harness build gian static van on dinh)
+static bool s_swipe = false; static float s_swipe_y0 = 0.0f, s_swipe_last = 0.0f, s_swipe_was_down = 0.0f;
 static int   s_scroll_tab = 0;
 static bool  s_menu_was_open = false;
 static bool g_need_restore_scroll = false;
@@ -88,9 +93,9 @@ static const int npc_count = sizeof(npc_names) / sizeof(npc_names[0]);
 static bool npc_toggles[7] = {false};
 
 static const ImU32 COL_TEXT_WHITE = IM_COL32(255, 255, 255, 255);
-// v3.33 UI: ECSTACY glass — trong suot manh hon nua de thay game phia sau (giong demo)
-static const ImU32 UI_GLASS_TOP   = IM_COL32(28, 27, 48, 196);
-static const ImU32 UI_GLASS_BOT   = IM_COL32(13, 15, 30, 208);
+// v3.34 UI: ECSTACY glass — TRONG SUOT THUC SU (giong demo), bo het orb
+static const ImU32 UI_GLASS_TOP   = IM_COL32(28, 27, 48, 118);
+static const ImU32 UI_GLASS_BOT   = IM_COL32(13, 15, 30, 138);
 static const ImU32 UI_ACCENT      = IM_COL32(154, 163, 184, 255);   // Steel #9aa3b8
 static const ImU32 UI_ACCENT_CYAN = IM_COL32(25, 195, 255, 255);    // #19c3ff (orb demo)
 static const ImU32 UI_ACCENT_PINK = IM_COL32(255, 79, 154, 255);    // #ff4f9a (orb demo)
@@ -99,8 +104,8 @@ static const ImU32 UI_TEXT        = IM_COL32(244, 244, 251, 255);
 static const ImU32 UI_TEXT_MUTED  = IM_COL32(244, 244, 251, 150);
 static const ImU32 UI_TEXT_DIM    = IM_COL32(244, 244, 251, 100);
 static const ImU32 UI_BORDER      = IM_COL32(255, 255, 255, 46);
-static const ImU32 UI_PANEL_BG    = IM_COL32(255, 255, 255, 16);
-static const ImU32 UI_PANEL_BD    = IM_COL32(255, 255, 255, 42);
+static const ImU32 UI_PANEL_BG    = IM_COL32(255, 255, 255, 26);   // v3.34: sang hon de chu doc duoc tren kinh rat trong
+static const ImU32 UI_PANEL_BD    = IM_COL32(255, 255, 255, 46);
 
 static const ImU32 COL_LINE        = IM_COL32(255, 255, 255, 110);
 static const ImU32 COL_DIST        = IM_COL32(255, 255, 255, 255);
@@ -2497,31 +2502,7 @@ static bool CustomCheckbox(const char* label, bool* v) {
     return pressed;
 }
 
-// v3.33 UI: orb mau duoi mat kinh (signature cua demo ECSTACY) — TINH, khong
-// chuyen dong (da bo animation theo yeu cau); chi con bo tui mau mo vang
-static void DrawGlassOrbs(ImDrawList* dl, const ImVec2& pos, const ImVec2& size) {
-    if (!dl || size.x <= 0 || size.y <= 0) return;
-    struct Orb { float cx, cy, r; ImU32 col; };
-    const Orb orbs[3] = {
-        { 0.12f, 0.15f, 0.46f, UI_ACCENT      },
-        { 0.95f, 0.85f, 0.40f, UI_ACCENT_CYAN },
-        { 0.55f, 0.62f, 0.30f, UI_ACCENT_PINK },
-    };
-    ImVec2 clip_min = dl->GetClipRectMin(), clip_max = dl->GetClipRectMax();
-    dl->PushClipRect(clip_min, clip_max, false);
-    for (const Orb& o : orbs) {
-        float cx = pos.x + o.cx * size.x;
-        float cy = pos.y + o.cy * size.y;
-        float R  = o.r * ImMin(size.x, size.y);
-        for (int layer = 5; layer >= 1; layer--) {
-            float rr = R * (float)layer / 5.0f;
-            int a = (int)(32.0f * (1.0f - (float)layer / 6.0f));
-            if (a < 2) continue;
-            dl->AddCircleFilled(ImVec2(cx, cy), rr, (o.col & 0x00FFFFFFu) | ((ImU32)a << 24), 48);
-        }
-    }
-    dl->PopClipRect();
-}
+// v3.34 UI: DA BO HOAN TOAN orb mau (vong hao quang xanh-do-trang) theo yeu cau
 
 static bool CustomComboBox(const char* label, int* current_item, const char* const items[], int items_count, float width) {
     ImGuiWindow* window = ImGui::GetCurrentWindow();
@@ -2550,7 +2531,6 @@ static bool CustomComboBox(const char* label, int* current_item, const char* con
     bool value_changed = false;
     if (ImGui::BeginPopup(label)) {
         ImGui::SetWindowPos(ImVec2(pos.x, pos.y + size.y + 2.0f)); ImGui::SetWindowSize(ImVec2(width, 0));
-        DrawGlassOrbs(ImGui::GetWindowDrawList(), ImGui::GetWindowPos(), ImGui::GetWindowSize());
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10, 8));
         for (int i = 0; i < items_count; i++) {
             ImGui::PushID(i);
@@ -2611,7 +2591,7 @@ static void DrawMenu() {
     ImDrawList* dl = ImGui::GetWindowDrawList(); ImFont* font = ImGui::GetFont();
     if (!font) { ImGui::End(); return; }
 
-    // ---- v3.33 UI: ECSTACY glass window — trong suot manh + orb mau TINH duoi kinh ----
+    // ---- v3.34 UI: kinh TRONG SUOT thuc su, khong orb, goc sach se khong trung net ----
     const float RND = 24.0f;
     dl->AddRectFilled(ImVec2(p.x - 5, p.y - 2), ImVec2(p.x + sz.x + 5, p.y + sz.y + 9), IM_COL32(0, 0, 0, 105), RND + 6);
     const int NSEG = 12; const float seg_h = sz.y / (float)NSEG;
@@ -2621,10 +2601,10 @@ static void DrawMenu() {
         ImDrawFlags fl = (i == 0) ? ImDrawFlags_RoundCornersTop : ((i == NSEG - 1) ? ImDrawFlags_RoundCornersBottom : 0);
         dl->AddRectFilled(ImVec2(p.x, y0), ImVec2(p.x + sz.x, y1), c, (i == 0 || i == NSEG - 1) ? RND : 0.0f, fl);
     }
-    DrawGlassOrbs(dl, p, sz);
-    dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + 58), IM_COL32(255, 255, 255, 12), RND, ImDrawFlags_RoundCornersTop);
+    // thanh tieu de: lat kinh sang can BEN TRONG vien -> khong con net duoi cham goc
+    dl->AddRectFilled(ImVec2(p.x + 1.5f, p.y + 1.5f), ImVec2(p.x + sz.x - 1.5f, p.y + 58.0f),
+                      IM_COL32(255, 255, 255, 18), RND - 1.5f, ImDrawFlags_RoundCornersTop);
     dl->AddRect(p, ImVec2(p.x + sz.x, p.y + sz.y), UI_BORDER, RND, 0, 1.2f);
-    dl->AddLine(ImVec2(p.x + RND, p.y + 0.75f), ImVec2(p.x + sz.x - RND, p.y + 0.75f), IM_COL32(255, 255, 255, 70), 1.2f);
 
     // ---- top bar: badge logo + chu dam gia-bold + 2 nut to de bam ----
     // (chi keo menu tu thanh tieu de nay, hanh vi giu nhu cu)
@@ -2678,7 +2658,7 @@ static void DrawMenu() {
     const float sidebar_w = 168.0f;
     ImVec2 sb_min(p.x + pad, p.y + body_top);
     ImVec2 sb_max(p.x + pad + sidebar_w, p.y + sz.y - pad);
-    dl->AddRectFilled(sb_min, sb_max, IM_COL32(255, 255, 255, 12), 16.0f);
+    dl->AddRectFilled(sb_min, sb_max, IM_COL32(255, 255, 255, 18), 16.0f);
     dl->AddRect(sb_min, sb_max, UI_BORDER, 16.0f, 0, 1.0f);
     float nav_y = sb_min.y + 10.0f;
     ImFont* bfont = g_font_bold ? g_font_bold : font;
@@ -2726,7 +2706,7 @@ static void DrawMenu() {
                                   IM_COL32(235, 240, 255, 235), 1.5f);
             }
             dl->AddText(bfont, 16.0f, ImVec2(sb_min.x + 52.0f, fy + 4.0f), UI_TEXT, "Terraria");
-            dl->AddText(font, 13.0f, ImVec2(sb_min.x + 52.0f, fy + 25.0f), UI_TEXT_DIM, "Mod v3.33");
+            dl->AddText(font, 13.0f, ImVec2(sb_min.x + 52.0f, fy + 25.0f), UI_TEXT_DIM, "Mod v3.34");
         }
     }
 
@@ -2746,6 +2726,41 @@ static void DrawMenu() {
         } else {
             s_tab_scroll[current_tab] = ImGui::GetScrollY();
             g_saved_scroll_y = s_tab_scroll[current_tab];
+        }
+        g_dbg_scroll_y = ImGui::GetScrollY();
+        g_dbg_scroll_max = ImGui::GetScrollMaxY();
+        // v3.34: VUOT DE CUON THAT — keo tay len/xuong trong vung noi dung de cuon
+        // menu (ke ca khi bat dau tay tren 1 dong toggle); tap nhe <6px van la bam.
+        // v3.34 fix: DUNG rect test thay IsWindowHovered — khi bat dau vuot tren 1
+        // dong toggle, item do giu ActiveId lam IsWindowHovered() = false (day chinh
+        // la ly do menu KHONG CUON DUOC o cac ban truoc)
+        {
+            ImGuiIO& io_s = ImGui::GetIO();
+            ImVec2 cmin = ImGui::GetWindowPos();
+            ImVec2 csz = ImGui::GetWindowSize();
+            bool in_child = io_s.MousePos.x >= cmin.x && io_s.MousePos.x < cmin.x + csz.x &&
+                            io_s.MousePos.y >= cmin.y && io_s.MousePos.y < cmin.y + csz.y;
+            bool modal_open = ImGui::GetTopMostPopupModal() != nullptr;
+            bool down = ImGui::IsMouseDown(0);
+            if (down && !s_swipe_was_down) { s_swipe = false; s_swipe_y0 = io_s.MousePos.y; s_swipe_last = io_s.MousePos.y; } // frame vua cham xuong
+            s_swipe_was_down = down ? 1.0f : 0.0f;
+            if (in_child && !modal_open) {
+                if (down) {
+                    if (!s_swipe && ImFabs(io_s.MousePos.y - s_swipe_y0) > 6.0f) s_swipe = true;
+                    if (s_swipe) {
+                        float dy = io_s.MousePos.y - s_swipe_last;
+                        if (dy != 0.0f) ImGui::SetScrollY(ImGui::GetScrollY() - dy);
+                        s_swipe_last = io_s.MousePos.y;
+                    }
+                } else s_swipe = false;
+            } else if (!down) s_swipe = false;
+            if (g_dbg_swipe_dump) {
+                ImGuiContext& gc = *GImGui;
+                ImGuiWindow* dw = ImGui::GetCurrentWindow();
+                fprintf(stderr, "[swipe] in_child=%d modal=%d down=%d pos=%.0f y0=%.0f last=%.0f scroll=%.1f max=%.1f swipe=%d\n",
+                        (int)in_child, (int)modal_open, (int)down, io_s.MousePos.y, s_swipe_y0, s_swipe_last,
+                        dw->Scroll.y, dw->ScrollMax.y, (int)s_swipe);
+            }
         }
         ImGui::Indent(4); ImGui::Dummy(ImVec2(0, 2));
         if (current_tab == 0) {
@@ -2892,7 +2907,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v3.33 ui-ecstacy-polish2 (2026-12-20) ===");
+    LOGI("=== native-lib v3.34 ui-transparent-clean (2026-12-20) ===");
     return JNI_VERSION_1_6;
 }
 
