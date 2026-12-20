@@ -93,10 +93,11 @@ static const int npc_count = sizeof(npc_names) / sizeof(npc_names[0]);
 static bool npc_toggles[7] = {false};
 
 static const ImU32 COL_TEXT_WHITE = IM_COL32(255, 255, 255, 255);
-// v3.35 UI: DAO NGUOC he mau giong dung demo — vhoa BOM NGOAI = khoi mong GAN
-// TRONG SUOT hoan toan; cac O CHUC NANG ben trong = kinh TOI dam hon (dark nhe)
-static const ImU32 UI_GLASS_TOP   = IM_COL32(22, 26, 40, 72);
-static const ImU32 UI_GLASS_BOT   = IM_COL32(10, 12, 22, 92);
+// v3.36 UI: TRONG SUOT THAT SU — giam toan bo cac lop chong (bong do 105 +
+// vo 72/92 + panel 150 cong don thanh ~70% do qua toi). Gio: bong 42, vo 44/58,
+// panel kinh toi nhe 88 — game hien ro phia sau giong demo.
+static const ImU32 UI_GLASS_TOP   = IM_COL32(22, 26, 40, 30);
+static const ImU32 UI_GLASS_BOT   = IM_COL32(10, 12, 22, 40);
 static const ImU32 UI_ACCENT      = IM_COL32(154, 163, 184, 255);   // Steel #9aa3b8
 static const ImU32 UI_ACCENT_CYAN = IM_COL32(25, 195, 255, 255);    // #19c3ff (orb demo)
 static const ImU32 UI_ACCENT_PINK = IM_COL32(255, 79, 154, 255);    // #ff4f9a (orb demo)
@@ -105,8 +106,8 @@ static const ImU32 UI_TEXT        = IM_COL32(244, 244, 251, 255);
 static const ImU32 UI_TEXT_MUTED  = IM_COL32(244, 244, 251, 150);
 static const ImU32 UI_TEXT_DIM    = IM_COL32(244, 244, 251, 100);
 static const ImU32 UI_BORDER      = IM_COL32(255, 255, 255, 46);
-static const ImU32 UI_PANEL_BG    = IM_COL32(8, 10, 18, 150);    // v3.35: O CHUC NANG = kinh TOI nhe (dao nguoc theo demo)
-static const ImU32 UI_PANEL_BD    = IM_COL32(255, 255, 255, 38);
+static const ImU32 UI_PANEL_BG    = IM_COL32(14, 17, 28, 64);    // v3.36: kinh toi rat nhe — game hien ro xuyen qua
+static const ImU32 UI_PANEL_BD    = IM_COL32(255, 255, 255, 32);
 // v3.35: mau kinh long DUY NHAT cho tat ca nut summon (bo 4 mau phan nhom)
 static const ImU32 UI_SUMMON_BTN  = IM_COL32(150, 162, 185, 255);
 
@@ -2601,7 +2602,12 @@ static void DrawMenu() {
 
     // ---- v3.34 UI: kinh TRONG SUOT thuc su, khong orb, goc sach se khong trung net ----
     const float RND = 24.0f;
-    dl->AddRectFilled(ImVec2(p.x - 5, p.y - 2), ImVec2(p.x + sz.x + 5, p.y + sz.y + 9), IM_COL32(0, 0, 0, 105), RND + 6);
+    // v3.36: bong do CHI QUANH MEP (4 dai ngoai cua so) — khong con lop den
+    // phu duoi toan bo cua so nhu truoc (nguyen nhan lam menu qua toi)
+    dl->AddRectFilled(ImVec2(p.x - 8, p.y - 8), ImVec2(p.x + sz.x + 8, p.y), IM_COL32(0, 0, 0, 42), 10.0f);
+    dl->AddRectFilled(ImVec2(p.x - 8, p.y + sz.y), ImVec2(p.x + sz.x + 8, p.y + sz.y + 8), IM_COL32(0, 0, 0, 42), 10.0f);
+    dl->AddRectFilled(ImVec2(p.x - 8, p.y - 4), ImVec2(p.x, p.y + sz.y + 4), IM_COL32(0, 0, 0, 42), 8.0f);
+    dl->AddRectFilled(ImVec2(p.x + sz.x, p.y - 4), ImVec2(p.x + sz.x + 8, p.y + sz.y + 4), IM_COL32(0, 0, 0, 42), 8.0f);
     const int NSEG = 12; const float seg_h = sz.y / (float)NSEG;
     for (int i = 0; i < NSEG; i++) {
         ImU32 c = LerpCol(UI_GLASS_TOP, UI_GLASS_BOT, (float)i / (float)(NSEG - 1));
@@ -2609,9 +2615,9 @@ static void DrawMenu() {
         ImDrawFlags fl = (i == 0) ? ImDrawFlags_RoundCornersTop : ((i == NSEG - 1) ? ImDrawFlags_RoundCornersBottom : 0);
         dl->AddRectFilled(ImVec2(p.x, y0), ImVec2(p.x + sz.x, y1), c, (i == 0 || i == NSEG - 1) ? RND : 0.0f, fl);
     }
-    // thanh tieu de: lat kinh TOI can ben trong vien (giong vung noi dung, goc sach)
+    // thanh tieu de: lat kinh toi rat mong (62) — gan trong suot
     dl->AddRectFilled(ImVec2(p.x + 1.5f, p.y + 1.5f), ImVec2(p.x + sz.x - 1.5f, p.y + 58.0f),
-                      IM_COL32(8, 10, 18, 105), RND - 1.5f, ImDrawFlags_RoundCornersTop);
+                      IM_COL32(14, 17, 28, 46), RND - 1.5f, ImDrawFlags_RoundCornersTop);
     dl->AddRect(p, ImVec2(p.x + sz.x, p.y + sz.y), UI_BORDER, RND, 0, 1.2f);
 
     // ---- top bar: badge logo + chu dam gia-bold + 2 nut to de bam ----
@@ -2665,7 +2671,7 @@ static void DrawMenu() {
     const float sidebar_w = 168.0f;
     ImVec2 sb_min(p.x + pad, p.y + body_top);
     ImVec2 sb_max(p.x + pad + sidebar_w, p.y + sz.y - pad);
-    dl->AddRectFilled(sb_min, sb_max, IM_COL32(8, 10, 18, 115), 16.0f);
+    dl->AddRectFilled(sb_min, sb_max, IM_COL32(14, 17, 28, 56), 16.0f);
     dl->AddRect(sb_min, sb_max, UI_BORDER, 16.0f, 0, 1.0f);
     float nav_y = sb_min.y + 10.0f;
     ImFont* bfont = g_font_bold ? g_font_bold : font;
@@ -2713,7 +2719,7 @@ static void DrawMenu() {
                                   IM_COL32(235, 240, 255, 235), 1.5f);
             }
             dl->AddText(bfont, 16.0f, ImVec2(sb_min.x + 52.0f, fy + 4.0f), UI_TEXT, "Terraria");
-            dl->AddText(font, 13.0f, ImVec2(sb_min.x + 52.0f, fy + 25.0f), UI_TEXT_DIM, "Mod v3.35");
+            dl->AddText(font, 13.0f, ImVec2(sb_min.x + 52.0f, fy + 25.0f), UI_TEXT_DIM, "Mod v3.36");
         }
     }
 
@@ -2914,7 +2920,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v3.35 ui-dark-invert-fixed (2026-12-20) ===");
+    LOGI("=== native-lib v3.36 ui-ultra-transparent (2026-12-20) ===");
     return JNI_VERSION_1_6;
 }
 
