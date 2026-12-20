@@ -139,6 +139,21 @@ static void AddTextShadowed(ImDrawList* dl, ImFont* font, float fs, ImVec2 pos, 
     dl->AddText(font, fs, pos, col, txt);
 }
 
+static void AddTextCrisp(ImDrawList* dl, ImFont* font, float fs, ImVec2 pos, ImU32 col, const char* txt, bool extra_bold = false) {
+    if (!dl || !font || !txt || !txt[0]) return;
+    const ImU32 out = IM_COL32(0, 0, 0, 225);
+    const ImU32 shd = IM_COL32(0, 0, 0, 185);
+    dl->AddText(font, fs, ImVec2(pos.x + 1.4f, pos.y + 1.6f), shd, txt);
+    dl->AddText(font, fs, ImVec2(pos.x - 1.0f, pos.y), out, txt);
+    dl->AddText(font, fs, ImVec2(pos.x + 1.0f, pos.y), out, txt);
+    dl->AddText(font, fs, ImVec2(pos.x, pos.y - 1.0f), out, txt);
+    dl->AddText(font, fs, ImVec2(pos.x, pos.y + 1.0f), out, txt);
+    dl->AddText(font, fs, pos, col, txt);
+    if (extra_bold || !g_font_bold) {
+        dl->AddText(font, fs, ImVec2(pos.x + 0.8f, pos.y), col, txt);
+    }
+}
+
 static void DrawCenterText(ImDrawList* dl, ImVec2 boxMin, ImVec2 boxSize, float fontSize, const char* text, ImU32 col, ImFont* font_override = nullptr) {
     ImFont* font = font_override ? font_override : ImGui::GetFont();
     if (!font || !text || !text[0]) return;
@@ -183,7 +198,7 @@ static void EspTextClamped(ImDrawList* dl, ImFont* font, float size, float y, fl
 
 static void EspDrawCornerBox(ImDrawList* dl, float x, float y, float w, float h, ImU32 col) {
     const float lw = w * 0.25f, lh = h * 0.25f, th = 2.0f; const ImU32 sh = IM_COL32(0, 0, 0, 180);
-    auto corner = [&](ImVec2 p1, ImVec2 p2, ImVec2 p3) {
+    auto corner = [&](<ImVec2 p1, ImVec2 p2, ImVec2 p3>) {
         dl->AddLine(ImVec2(p1.x + 1, p1.y + 1), ImVec2(p2.x + 1, p2.y + 1), sh, th + 1.5f);
         dl->AddLine(ImVec2(p1.x + 1, p1.y + 1), ImVec2(p3.x + 1, p3.y + 1), sh, th + 1.5f);
         dl->AddLine(p1, p2, col, th); dl->AddLine(p1, p3, col, th);
@@ -1565,32 +1580,32 @@ static void DrawNavIcon(ImDrawList* dl, const ImVec2& c, int id, ImU32 col) {
     if (!dl) return;
     switch (id) {
     case 0: // ESP: eye
-        dl->AddCircle(c, 6.2f, col, 24, 1.5f);
-        dl->AddCircleFilled(c, 2.4f, col, 12);
+        dl->AddCircle(c, 6.5f, col, 24, 2.0f);
+        dl->AddCircleFilled(c, 2.7f, col, 12);
         break;
     case 1: // Aim: crosshair
-        dl->AddCircle(c, 5.8f, col, 24, 1.5f);
-        dl->AddLine(ImVec2(c.x - 9.0f, c.y), ImVec2(c.x - 4.5f, c.y), col, 1.5f);
-        dl->AddLine(ImVec2(c.x + 4.5f, c.y), ImVec2(c.x + 9.0f, c.y), col, 1.5f);
-        dl->AddLine(ImVec2(c.x, c.y - 9.0f), ImVec2(c.x, c.y - 4.5f), col, 1.5f);
-        dl->AddLine(ImVec2(c.x, c.y + 4.5f), ImVec2(c.x, c.y + 9.0f), col, 1.5f);
+        dl->AddCircle(c, 6.0f, col, 24, 2.0f);
+        dl->AddLine(ImVec2(c.x - 9.5f, c.y), ImVec2(c.x - 4.5f, c.y), col, 2.0f);
+        dl->AddLine(ImVec2(c.x + 4.5f, c.y), ImVec2(c.x + 9.5f, c.y), col, 2.0f);
+        dl->AddLine(ImVec2(c.x, c.y - 9.5f), ImVec2(c.x, c.y - 4.5f), col, 2.0f);
+        dl->AddLine(ImVec2(c.x, c.y + 4.5f), ImVec2(c.x, c.y + 9.5f), col, 2.0f);
         break;
     case 2: // Function: sliders
-        dl->AddLine(ImVec2(c.x - 8.0f, c.y - 4.0f), ImVec2(c.x + 8.0f, c.y - 4.0f), col, 1.6f);
-        dl->AddLine(ImVec2(c.x - 8.0f, c.y + 4.0f), ImVec2(c.x + 8.0f, c.y + 4.0f), col, 1.6f);
-        dl->AddCircleFilled(ImVec2(c.x + 2.5f, c.y - 4.0f), 2.8f, col, 10);
-        dl->AddCircleFilled(ImVec2(c.x - 3.5f, c.y + 4.0f), 2.8f, col, 10);
+        dl->AddLine(ImVec2(c.x - 8.5f, c.y - 4.0f), ImVec2(c.x + 8.5f, c.y - 4.0f), col, 2.0f);
+        dl->AddLine(ImVec2(c.x - 8.5f, c.y + 4.0f), ImVec2(c.x + 8.5f, c.y + 4.0f), col, 2.0f);
+        dl->AddCircleFilled(ImVec2(c.x + 2.5f, c.y - 4.0f), 3.1f, col, 10);
+        dl->AddCircleFilled(ImVec2(c.x - 3.5f, c.y + 4.0f), 3.1f, col, 10);
         break;
     case 3: // Item: box
-        dl->AddRect(ImVec2(c.x - 6.5f, c.y - 6.5f), ImVec2(c.x + 6.5f, c.y + 6.5f), col, 2.0f, 0, 1.5f);
-        dl->AddLine(ImVec2(c.x - 6.5f, c.y - 2.0f), ImVec2(c.x + 6.5f, c.y - 2.0f), col, 1.3f);
-        dl->AddLine(ImVec2(c.x - 2.0f, c.y - 6.5f), ImVec2(c.x - 2.0f, c.y - 2.0f), col, 1.3f);
+        dl->AddRect(ImVec2(c.x - 6.8f, c.y - 6.8f), ImVec2(c.x + 6.8f, c.y + 6.8f), col, 2.0f, 0, 2.0f);
+        dl->AddLine(ImVec2(c.x - 6.8f, c.y - 2.0f), ImVec2(c.x + 6.8f, c.y - 2.0f), col, 1.7f);
+        dl->AddLine(ImVec2(c.x - 2.0f, c.y - 6.8f), ImVec2(c.x - 2.0f, c.y - 2.0f), col, 1.7f);
         break;
     case 4: // Summon: sparkle
-        dl->AddLine(ImVec2(c.x, c.y - 8.0f), ImVec2(c.x, c.y + 8.0f), col, 1.6f);
-        dl->AddLine(ImVec2(c.x - 8.0f, c.y), ImVec2(c.x + 8.0f, c.y), col, 1.6f);
-        dl->AddLine(ImVec2(c.x - 4.0f, c.y - 4.0f), ImVec2(c.x + 4.0f, c.y + 4.0f), col, 1.2f);
-        dl->AddLine(ImVec2(c.x + 4.0f, c.y - 4.0f), ImVec2(c.x - 4.0f, c.y + 4.0f), col, 1.2f);
+        dl->AddLine(ImVec2(c.x, c.y - 8.5f), ImVec2(c.x, c.y + 8.5f), col, 2.0f);
+        dl->AddLine(ImVec2(c.x - 8.5f, c.y), ImVec2(c.x + 8.5f, c.y), col, 2.0f);
+        dl->AddLine(ImVec2(c.x - 4.5f, c.y - 4.5f), ImVec2(c.x + 4.5f, c.y + 4.5f), col, 1.5f);
+        dl->AddLine(ImVec2(c.x + 4.5f, c.y - 4.5f), ImVec2(c.x - 4.5f, c.y + 4.5f), col, 1.5f);
         break;
     }
 }
@@ -2360,12 +2375,16 @@ static bool LoadSystemFont() {
     return true;
 }
 
-// v3.33 UI: font dam cho title/nav/button — uu tien Roboto-Bold (Android),
-// roi Roboto-Medium; o may test (Linux) dung Liberation/DejaVu Bold
+// v3.33 UI: font dam cho title/nav/button — uu tien RobotoStatic-Bold / Roboto-Bold (Android),
+// roi NotoSans-Bold / Roboto-Black / Roboto-Medium; o may test (Linux) dung Liberation/DejaVu Bold
 static bool LoadBoldFont() {
     if (!g_font_bold_data.empty()) return true;
     const char* paths[] = {
-        "/system/fonts/Roboto-Bold.ttf", "/system/fonts/Roboto-Medium.ttf",
+        "/system/fonts/RobotoStatic-Bold.ttf",
+        "/system/fonts/Roboto-Bold.ttf",
+        "/system/fonts/NotoSans-Bold.ttf",
+        "/system/fonts/Roboto-Black.ttf",
+        "/system/fonts/Roboto-Medium.ttf",
         "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
     };
@@ -2683,10 +2702,10 @@ static void DrawMenu() {
     dl->AddRect(sb_min, sb_max, UI_BORDER, 16.0f, 0, 1.0f);
     float nav_y = sb_min.y + 10.0f;
     ImFont* bfont = g_font_bold ? g_font_bold : font;
-    auto NavItem = [&](const char* label, int id, const char* group) {
+    auto NavItem = [&](<const char* label, int id, const char* group>) {
         if (group && group[0]) {
-            AddTextShadowed(dl, font, 14.0f, ImVec2(sb_min.x + 16, nav_y + 3), UI_TEXT_DIM, group);
-            nav_y += 24.0f;
+            AddTextCrisp(dl, bfont, 15.0f, ImVec2(sb_min.x + 15, nav_y + 2), IM_COL32(205, 224, 255, 235), group, true);
+            nav_y += 23.0f;
         }
         ImVec2 bmin(sb_min.x + 8.0f, nav_y), bmax(sb_min.x + sidebar_w - 8.0f, nav_y + 44.0f);
         ImGui::SetCursorPos(ImVec2(bmin.x - p.x, bmin.y - p.y));
@@ -2696,16 +2715,19 @@ static void DrawMenu() {
         bool hov = ImGui::IsItemHovered();
         bool on = (current_tab == id);
         if (on) {
-            dl->AddRectFilled(bmin, bmax, IM_COL32(255, 255, 255, 30), 12.0f);
-            dl->AddRectFilled(ImVec2(bmin.x + 2.0f, bmin.y + 8.0f), ImVec2(bmin.x + 5.0f, bmax.y - 8.0f), UI_TRACK_ON, 3.0f);
+            dl->AddRectFilled(bmin, bmax, IM_COL32(255, 255, 255, 48), 12.0f);
+            dl->AddRect(bmin, bmax, IM_COL32(255, 255, 255, 85), 12.0f, 0, 1.1f);
+            dl->AddRectFilled(ImVec2(bmin.x + 2.0f, bmin.y + 8.0f), ImVec2(bmin.x + 5.5f, bmax.y - 8.0f), UI_TRACK_ON, 3.0f);
         } else if (hov) {
-            dl->AddRectFilled(bmin, bmax, IM_COL32(255, 255, 255, 12), 12.0f);
+            dl->AddRectFilled(bmin, bmax, IM_COL32(255, 255, 255, 20), 12.0f);
         }
-        DrawNavIcon(dl, ImVec2(bmin.x + 24.0f, (bmin.y + bmax.y) * 0.5f), id, on ? UI_TEXT : UI_TEXT_MUTED);
-        float fs2 = 19.0f;
+        ImU32 icon_col = on ? IM_COL32(255, 255, 255, 255) : IM_COL32(232, 240, 255, 235);
+        ImU32 text_col = on ? IM_COL32(255, 255, 255, 255) : IM_COL32(242, 247, 255, 242);
+        DrawNavIcon(dl, ImVec2(bmin.x + 23.0f, (bmin.y + bmax.y) * 0.5f), id, icon_col);
+        float fs2 = 21.5f;
         ImVec2 tsz2 = bfont->CalcTextSizeA(fs2, 100000.0f, 0.0f, label);
-        AddTextShadowed(dl, bfont, fs2, ImVec2(bmin.x + 44.0f, (bmin.y + bmax.y - tsz2.y) * 0.5f), on ? UI_TEXT : UI_TEXT_MUTED, label);
-        nav_y = bmax.y + 6.0f;
+        AddTextCrisp(dl, bfont, fs2, ImVec2(bmin.x + 42.0f, (bmin.y + bmax.y - tsz2.y) * 0.5f), text_col, label, true);
+        nav_y = bmax.y + 5.0f;
         if (pressed) current_tab = id;
     };
     NavItem("ESP", 0, "VISUALS");
