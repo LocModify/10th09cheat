@@ -84,13 +84,17 @@ static int   s_scroll_tab = 0;
 static bool  s_menu_was_open = false;
 static bool g_need_restore_scroll = false;
 
-// v3.30: Wizard -> Bound Wizard (ID 106 thay vì 108)
 static const char* npc_names[] = {
+    // Town NPCs (giữ nguyên)
     "Golfer", "Bound Wizard", "Tortured Soul", "Skeleton Merchant",
-    "Mechanic", "Tavernkeep", "Bound Goblin"
+    "Mechanic", "Tavernkeep", "Bound Goblin",
+    // v3.38: bound NPCs còn thiếu
+    "Bound Mechanic", "Webbed Stylist", "Sleeping Angler",
+    "Unconscious Man", "Old Shaking Chest", "Clumsy Balloon Slime",
+    "Mystic Frog"
 };
 static const int npc_count = sizeof(npc_names) / sizeof(npc_names[0]);
-static bool npc_toggles[7] = {false};
+static bool npc_toggles[14] = {false};
 
 static const ImU32 COL_TEXT_WHITE = IM_COL32(255, 255, 255, 255);
 // v3.36 UI: TRONG SUOT THAT SU — giam toan bo cac lop chong (bong do 105 +
@@ -1271,14 +1275,17 @@ static void ScanESPInner(float sw, float sh) {
             LOGI("ESP: name test | type=%d netID=%d idx=%d got=%d nm='%s'", type, netID, nameIdx, got_name, nm);
         }
 
-        if (town) {
-            if (!npcFilterOn || !got_name || !NameMatchesToggled(nm)) continue;
-        } else {
-            if (isCritter || isProjNpc) continue;
-            if (esp_enemies && !isBoss) { }
-            else if (esp_boss && isBoss) { }
-            else continue;
-        }
+        bool nameHit = npcFilterOn && got_name && NameMatchesToggled(nm);
+if (town) {
+    if (!nameHit) continue;
+} else if (nameHit) {
+    // Bound NPC được toggle tên → hiển thị (kể cả Sleeping Angler/Mystic Frog là critter)
+} else {
+    if (isCritter || isProjNpc) continue;
+    if (esp_enemies && !isBoss) { }
+    else if (esp_boss && isBoss) { }
+    else continue;
+}
 
         V2 pos = {0.0f, 0.0f};
         if (!ReadF2(npc, g_f_pos, &pos)) continue;
@@ -1384,10 +1391,18 @@ static const SummonEntry kSummonTown[] = {
 };
 static const int kSummonTownCount = sizeof(kSummonTown) / sizeof(SummonEntry);
 
-// v3.30: BOUND NPCs — rescue-able versions (is_town=false, direct NewNPC)
 static const SummonEntry kSummonBound[] = {
-    {"Unconscious Man", 354}, {"Bound Goblin", 105},
-    {"Bound Wizard", 106}, {"Tortured Soul", 355}
+    {"Unconscious Man", 579},
+    {"Webbed Stylist", 354},
+    {"Bound Goblin", 105},
+    {"Bound Wizard", 106},
+    {"Bound Mechanic", 123},
+    {"Sleeping Angler", 376},
+    {"Tortured Soul", 534},
+    {"Bound Golfer", 589},
+    {"Old Shaking Chest", 685},
+    {"Clumsy Balloon Slime", 686},
+    {"Mystic Frog", 687}
 };
 static const int kSummonBoundCount = sizeof(kSummonBound) / sizeof(SummonEntry);
 
@@ -2249,7 +2264,7 @@ static void DrawSummonTab() {
                     if (now >= hs->next_t) {
                         hs->fired = true;
                         hs->next_t = now + 0.12;
-                        if (!UiTapBlocked()) SummonNpc(entries[i].id, is_town, is_boss); // v3.32: keo cuon thi khong ban
+                        if (!UiTapBlocked() && !s_swipe) SummonNpc(entries[i].id, is_town, is_boss); // v3.32: keo cuon thi khong ban
                     }
                 } else if (!clicked) {
                     hs->next_t = 0.0;
