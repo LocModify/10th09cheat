@@ -79,8 +79,9 @@ static int   s_scroll_tab = 0;
 static bool  s_menu_was_open = false;
 static bool g_need_restore_scroll = false;
 
+// v3.30: Wizard -> Bound Wizard (ID 106 thay vì 108)
 static const char* npc_names[] = {
-    "Golfer", "Wizard", "Tortured Soul", "Skeleton Merchant",
+    "Golfer", "Bound Wizard", "Tortured Soul", "Skeleton Merchant",
     "Mechanic", "Tavernkeep", "Bound Goblin"
 };
 static const int npc_count = sizeof(npc_names) / sizeof(npc_names[0]);
@@ -92,7 +93,7 @@ static const ImU32 COL_ACCENT     = IM_COL32(74, 118, 224, 255);
 static const ImU32 COL_TAB_IDLE   = IM_COL32(20, 24, 38, 255);
 static const ImU32 COL_TAB_HOVER  = IM_COL32(34, 42, 64, 255);
 static const ImU32 COL_TEXT_WHITE = IM_COL32(255, 255, 255, 255);
-static const char* MENU_TITLE     = "Terraria Mod Menu v3.29";
+static const char* MENU_TITLE     = "Terraria Mod Menu v3.30";
 static const float TAB_FONT_SIZE  = 22.0f;
 
 static const ImU32 COL_LINE        = IM_COL32(255, 255, 255, 110);
@@ -883,7 +884,7 @@ static bool EspInitRuntime() {
     g_rt_ok = g_main_npc_field && g_npc_class
         && g_f_active && g_f_life && g_f_pos && haveCam;
     if (g_rt_ok) {
-        LOGI("ESP: Runtime ready! v3.29 | luCls=%d lugSP=%d gvm=%d sw=%d sh=%d dir=%d",
+        LOGI("ESP: Runtime ready! v3.30 | luCls=%d lugSP=%d gvm=%d sw=%d sh=%d dir=%d",
              g_localuser_class != nullptr, g_lugs_screenpos_field != nullptr,
              g_main_gvm_field != nullptr, g_main_screenwidth_field != nullptr,
              g_main_screenheight_field != nullptr, g_player_direction_field != nullptr);
@@ -1179,7 +1180,7 @@ static void ScanESPInner(float sw, float sh) {
         s_dbg_zoom = true;
         s_last_zx = zx;
         s_last_log_t = now_t;
-        LOGI("ESP v3.29: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
+        LOGI("ESP v3.30: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
              cam.x, cam.y, zx, sw, sh, pcx, pcy);
     }
 
@@ -1288,7 +1289,7 @@ static void ScanESPInner(float sw, float sh) {
     }
 }
 
-// ==================== SUMMON v3.29 ====================
+// ==================== SUMMON v3.30 ====================
 struct SummonEntry { const char* name; int32_t id; };
 
 static void* g_m_npc_newnpc = nullptr;
@@ -1309,7 +1310,6 @@ static void* g_m_npc_setgivenname = nullptr;
 static void* g_m_npc_townuniq = nullptr;
 static void* g_f_npc_active = nullptr;
 static void* g_f_npc_type = nullptr;
-// v3.29: whoAmI/variation/GivenName/shop — whoAmI fix crash talk/shop
 static void* g_f_npc_whoami = nullptr;
 static void* g_f_npc_variation = nullptr;
 static void* g_f_npc_givenname = nullptr;
@@ -1344,6 +1344,13 @@ static const SummonEntry kSummonTown[] = {
     {"Golfer", 588}, {"Zoologist", 633}, {"Princess", 663}, {"Old Man", 37}
 };
 static const int kSummonTownCount = sizeof(kSummonTown) / sizeof(SummonEntry);
+
+// v3.30: BOUND NPCs — rescue-able versions (is_town=false, direct NewNPC)
+static const SummonEntry kSummonBound[] = {
+    {"Unconscious Man", 354}, {"Bound Goblin", 105},
+    {"Bound Wizard", 106}, {"Tortured Soul", 355}
+};
+static const int kSummonBoundCount = sizeof(kSummonBound) / sizeof(SummonEntry);
 
 static const SummonEntry kSummonBoss[] = {
     {"King Slime", 50}, {"Eye of Cthulhu", 4}, {"Eater of Worlds", 13},
@@ -1428,60 +1435,45 @@ static bool EnsureSummonReady() {
 static bool StyledButton(const char* label, ImVec2 size, float fontSize = 20.0f) {
     ImGuiWindow* window = ImGui::GetCurrentWindow();
     if (window->SkipItems) return false;
-
     ImGuiContext& g = *GImGui;
     const ImGuiID id = window->GetID(label);
     const ImVec2 pos = window->DC.CursorPos;
     const ImRect bb(pos, ImVec2(pos.x + size.x, pos.y + size.y));
-
     ImGui::ItemSize(bb, 0.0f);
     if (!ImGui::ItemAdd(bb, id)) return false;
-
     bool hovered = false, held = false;
     bool pressed = ImGui::ButtonBehavior(bb, id, &hovered, &held);
-
     ImDrawList* dl = window->DrawList;
-
     ImU32 bg = IM_COL32(22, 32, 54, 255);
     if (held) bg = IM_COL32(74, 118, 224, 255);
     else if (hovered) bg = IM_COL32(42, 60, 96, 255);
-
     ImU32 border = held ? IM_COL32(160, 200, 255, 255)
                  : hovered ? IM_COL32(110, 150, 220, 255)
                  : IM_COL32(60, 82, 128, 255);
-
     dl->AddRectFilled(bb.Min, bb.Max, bg, 6.0f);
     dl->AddRect(bb.Min, bb.Max, border, 6.0f, 0, hovered || held ? 1.6f : 1.0f);
-
     DrawCenterText(dl, bb.Min, size, fontSize, label, IM_COL32(255, 255, 255, 255));
-
     return pressed;
 }
 
 static bool SummonButton(const char* label, ImVec2 size, float fontSize, ImU32 base_col) {
     ImGuiWindow* window = ImGui::GetCurrentWindow();
     if (window->SkipItems) return false;
-
     ImGuiContext& g = *GImGui;
     const ImGuiID id = window->GetID(label);
     const ImVec2 pos = window->DC.CursorPos;
     const ImRect bb(pos, ImVec2(pos.x + size.x, pos.y + size.y));
-
     ImGui::ItemSize(bb, 0.0f);
     if (!ImGui::ItemAdd(bb, id)) return false;
-
     bool hovered = false, held = false;
     bool pressed = ImGui::ButtonBehavior(bb, id, &hovered, &held);
-
     ImDrawList* dl = window->DrawList;
-
     const float r = 10.0f;
     ImU32 rgb = base_col & 0x00FFFFFFu;
     ImU32 a_fill = held ? 0xC8u : (hovered ? 0x8Cu : 0x5Au);
     ImU32 a_bord = held ? 0xE6u : (hovered ? 0xC8u : 0xA0u);
     ImU32 fill  = rgb | (a_fill << 24);
     ImU32 bord  = rgb | (a_bord << 24);
-
     dl->AddRectFilled(ImVec2(bb.Min.x + 2, bb.Min.y + 4), ImVec2(bb.Max.x + 2, bb.Max.y + 4),
                       IM_COL32(0, 0, 0, 110), r);
     dl->AddRectFilled(bb.Min, bb.Max, IM_COL32(15, 19, 33, 235), r);
@@ -1489,9 +1481,7 @@ static bool SummonButton(const char* label, ImVec2 size, float fontSize, ImU32 b
     dl->AddRect(bb.Min, bb.Max, bord, r, 0, (hovered || held) ? 2.0f : 1.2f);
     dl->AddRectFilled(ImVec2(bb.Min.x + 10, bb.Min.y + 2), ImVec2(bb.Max.x - 10, bb.Min.y + 4),
                       rgb | 0x90000000u, 2.0f);
-
     DrawCenterText(dl, bb.Min, size, fontSize, label, IM_COL32(255, 255, 255, 255));
-
     return pressed;
 }
 
@@ -1563,16 +1553,17 @@ static bool SpawnBoxFree(int32_t centerX, int32_t feetY, int halfW, int hUp,
     return true;
 }
 
-static bool TownNPCTypeAlive(int32_t type) {
-    if (!EspInitRuntime()) return false;
-    if (!g_main_npc_field || !il2::f_field_static_get) return false;
+// v3.30: tìm NPC hiện có theo type (dùng cho teleport)
+static void* FindTownNpc(int32_t type, int32_t* outIdx) {
+    if (!EspInitRuntime()) return nullptr;
+    if (!g_main_npc_field || !il2::f_field_static_get) return nullptr;
     if (!g_f_npc_active) g_f_npc_active = Field(g_npc_class, "active");
     if (!g_f_npc_type)   g_f_npc_type   = Field(g_npc_class, "type");
-    if (!g_f_npc_active || !g_f_npc_type) return false;
+    if (!g_f_npc_active || !g_f_npc_type) return nullptr;
     void* arr = nullptr;
     il2::f_field_static_get(g_main_npc_field, &arr);
     void* data = nullptr; int len = 0;
-    if (!ReadArrayHeader(arr, nullptr, &data, &len)) return false;
+    if (!ReadArrayHeader(arr, nullptr, &data, &len)) return nullptr;
     int lim = (len < 200) ? len : 200;
     for (int i = 0; i < lim; i++) {
         void* o = ((void**)data)[i];
@@ -1580,9 +1571,86 @@ static bool TownNPCTypeAlive(int32_t type) {
         uint8_t act = 0;
         if (!ReadU8(o, g_f_npc_active, &act) || !act) continue;
         int32_t t = 0;
-        if (ReadI32(o, g_f_npc_type, &t) && t == type) return true;
+        if (ReadI32(o, g_f_npc_type, &t) && t == type) {
+            if (outIdx) *outIdx = i;
+            return o;
+        }
     }
-    return false;
+    return nullptr;
+}
+
+// v3.30: teleport NPC hiện có về trước mặt player + update home
+static bool TeleportExistingTownNpc(int32_t type) {
+    int32_t existIdx = -1;
+    void* existObj = FindTownNpc(type, &existIdx);
+    if (!existObj || existIdx < 0) return false;
+
+    float pcx = 0.0f, pcy = 0.0f;
+    if (!GetPlayerCenter(&pcx, &pcy)) return false;
+
+    int dir = 1;
+    void* player = GetLocalPlayer();
+    if (player && g_player_direction_field) {
+        int32_t d = 1;
+        if (ReadI32(player, g_player_direction_field, &d)) dir = (d >= 0) ? 1 : -1;
+    }
+    float phh = 21.0f;
+    if (player && g_player_height_field) {
+        int32_t ph = 42;
+        if (ReadI32(player, g_player_height_field, &ph) && ph > 0 && ph < 1000)
+            phh = ph * 0.5f;
+    }
+    float feetY = pcy + phh;
+
+    int32_t targetX = (int32_t)(pcx + dir * 64);
+    int32_t targetY = (int32_t)(feetY);
+
+    int32_t wv = 20, hv = 42;
+    if (!g_f_width)  g_f_width  = Field(g_npc_class, "width");
+    if (!g_f_height) g_f_height = Field(g_npc_class, "height");
+    if (g_f_width)  ReadI32(existObj, g_f_width, &wv);
+    if (g_f_height) ReadI32(existObj, g_f_height, &hv);
+    if (wv <= 0) wv = 20;
+    if (hv <= 0) hv = 42;
+
+    float nx = (float)targetX - (float)wv * 0.5f;
+    float ny = (float)targetY - (float)hv;
+
+    if (!g_off_pos) g_off_pos = FieldOff(g_f_pos, 0x14);
+    WriteV2Raw(existObj, g_off_pos, nx, ny);
+
+    // Update home tile về vị trí mới
+    int32_t tx = targetX / 16;
+    int32_t ty = (targetY + 4) / 16;
+    if (g_m_updatehome) {
+        uint8_t hless0 = 0;
+        void* a2[3] = { &hless0, &tx, &ty };
+        void* exc2 = nullptr;
+        il2::f_runtime_invoke(g_m_updatehome, existObj, a2, &exc2);
+    }
+    if (!g_npc_homeless_field)    g_npc_homeless_field    = Field(g_npc_class, "homeless");
+    if (!g_npc_homedespawn_field) g_npc_homedespawn_field = Field(g_npc_class, "homelessDespawn");
+    if (!g_npc_hometilex_field)   g_npc_hometilex_field   = Field(g_npc_class, "homeTileX");
+    if (!g_npc_hometiley_field)   g_npc_hometiley_field   = Field(g_npc_class, "homeTileY");
+    if (!g_off_hl && g_npc_homeless_field)     g_off_hl  = FieldOff(g_npc_homeless_field, 0x248);
+    if (!g_off_hdx && g_npc_hometilex_field)   g_off_hdx = FieldOff(g_npc_hometilex_field, 0x250);
+    if (!g_off_hdy && g_npc_hometiley_field)   g_off_hdy = FieldOff(g_npc_hometiley_field, 0x254);
+    if (!g_off_hdes && g_npc_homedespawn_field) g_off_hdes = FieldOff(g_npc_homedespawn_field, 0x249);
+    WriteU8Raw(existObj, g_off_hl, 0);
+    WriteI32Raw(existObj, g_off_hdx, tx);
+    WriteI32Raw(existObj, g_off_hdy, ty);
+    WriteU8Raw(existObj, g_off_hdes, 0);
+    if (il2::f_field_set_value) {
+        if (g_npc_homeless_field)    { uint8_t z=0; il2::f_field_set_value(existObj, g_npc_homeless_field, &z); }
+        if (g_npc_homedespawn_field) { uint8_t z=0; il2::f_field_set_value(existObj, g_npc_homedespawn_field, &z); }
+        if (g_npc_hometilex_field)   il2::f_field_set_value(existObj, g_npc_hometilex_field, &tx);
+        if (g_npc_hometiley_field)   il2::f_field_set_value(existObj, g_npc_hometiley_field, &ty);
+    }
+
+    LOGI("Summon: TELEPORT existing #%d type=%d -> (%.0f,%.0f) home=(%d,%d)",
+         existIdx, type, nx, ny, tx, ty);
+    snprintf(g_summon_msg, sizeof(g_summon_msg), "Teleport #%d type=%d", existIdx, type);
+    return true;
 }
 
 static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
@@ -1609,10 +1677,14 @@ static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
     if (!EnsureSummonReady()) { g_in_esp_scan = 0; return false; }
     if (!il2::f_runtime_invoke) { g_in_esp_scan = 0; return false; }
 
-    if (is_town && TownNPCTypeAlive(type)) {
-        LOGI("Summon: bo qua type=%d — da co town NPC cung loai dang song", type);
-        g_in_esp_scan = 0;
-        return false;
+    // v3.30: town NPC đã tồn tại → TELEPORT thay vì skip
+    if (is_town) {
+        int32_t chkIdx = -1;
+        if (FindTownNpc(type, &chkIdx) != nullptr) {
+            bool ok = TeleportExistingTownNpc(type);
+            g_in_esp_scan = 0;
+            return ok;
+        }
     }
 
     float pcx = 0.0f, pcy = 0.0f;
@@ -1750,8 +1822,8 @@ static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
     for (int i = 10; i < pc; i++) args[i] = &aiVal;
 
     void* exc = nullptr;
-    LOGI("Summon: calling NewNPC type=%d (town->seed slime -> type=%d) tile=(%d,%d) src=%s",
-         npcTypeForNew, is_town ? type : 0, TX, TY, src_name);
+    LOGI("Summon: calling NewNPC type=%d tile=(%d,%d) src=%s",
+         npcTypeForNew, TX, TY, src_name);
     void* retobj = il2::f_runtime_invoke(g_m_npc_newnpc, nullptr, args, &exc);
 
     int32_t idx = -1;
@@ -1762,8 +1834,7 @@ static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
             if (ek) { const char* en = il2::f_class_get_name(ek); if (en) exc_cls = en; }
         }
         LOGE("Summon: NewNPC exception type=%d exc=%s", type, exc_cls);
-        snprintf(g_summon_msg, sizeof(g_summon_msg),
-                 "LOI NewNPC (%s)", exc_cls);
+        snprintf(g_summon_msg, sizeof(g_summon_msg), "LOI NewNPC (%s)", exc_cls);
         g_in_esp_scan = 0;
         return false;
     }
@@ -1775,10 +1846,8 @@ static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
 #endif
         idx = retobj ? *(volatile int32_t*)((char*)retobj + kBoxedOff) : -1;
         if (idx < 0 || idx >= 195) {
-            LOGE("Summon: het slot NPC (NewNPC tra ve %d) — v3.29 refu se >=195", idx);
-            snprintf(g_summon_msg, sizeof(g_summon_msg),
-                     "HET SLOT NPC (idx=%d, chan >=195)", idx);
-            // Kill seed slime neu co
+            LOGE("Summon: het slot NPC (idx=%d)", idx);
+            snprintf(g_summon_msg, sizeof(g_summon_msg), "HET SLOT NPC (idx=%d)", idx);
             if (idx >= 0 && idx < 200) {
                 void* nbo = GetNpcObjByIdx(idx);
                 if (nbo) {
@@ -1799,7 +1868,6 @@ static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
         return false;
     }
 
-    // Resolve fields TRUOC khi SetDefaults (error path kill slime can chung)
     if (!g_f_npc_active) g_f_npc_active = Field(g_npc_class, "active");
     if (!g_f_npc_type)   g_f_npc_type   = Field(g_npc_class, "type");
     if (!g_f_life)       g_f_life       = Field(g_npc_class, "life");
@@ -1823,15 +1891,10 @@ static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
         g_off_hdx  = FieldOff(g_npc_hometilex_field, 0x250);
         g_off_hdy  = FieldOff(g_npc_hometiley_field, 0x254);
         g_off_hdes = FieldOff(g_npc_homedespawn_field, 0x249);
-        LOGI("Summon: offsets pos=0x%x act=0x%x typ=0x%x hl=0x%x htx=0x%x hty=0x%x hdes=0x%x",
-             g_off_pos, g_off_act, g_off_typ, g_off_hl, g_off_hdx, g_off_hdy, g_off_hdes);
     }
-    if (!g_off_whoami && g_f_npc_whoami)
-        g_off_whoami = FieldOff(g_f_npc_whoami, 0x4C);
-    if (!g_off_variation && g_f_npc_variation)
-        g_off_variation = FieldOff(g_f_npc_variation, 0xAC);
+    if (!g_off_whoami && g_f_npc_whoami) g_off_whoami = FieldOff(g_f_npc_whoami, 0x4C);
+    if (!g_off_variation && g_f_npc_variation) g_off_variation = FieldOff(g_f_npc_variation, 0xAC);
 
-    // v3.29: TOWN SETUP DETERMINISTIC
     if (is_town) {
         if (!g_m_npc_setdefaults)
             g_m_npc_setdefaults = il2::f_method_from_name(g_npc_class, "SetDefaults", 2);
@@ -1848,24 +1911,16 @@ static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
                     if (ek) { const char* en = il2::f_class_get_name(ek); if (en) exc_cls = en; }
                 }
                 LOGE("Summon: SetDefaults(%d) exception %s", type, exc_cls);
-                snprintf(g_summon_msg, sizeof(g_summon_msg),
-                         "SetDefaults loi (%s)", exc_cls);
-                // v3.29: KILL SLIME MẠNH — life=0 + active=false + move off-world
-                if (g_f_life && il2::f_field_set_value) {
-                    int32_t z = 0;
-                    il2::f_field_set_value(npcObj, g_f_life, &z);
-                }
-                if (g_f_npc_active && il2::f_field_set_value) {
-                    uint8_t z = 0;
-                    il2::f_field_set_value(npcObj, g_f_npc_active, &z);
-                }
+                snprintf(g_summon_msg, sizeof(g_summon_msg), "SetDefaults loi (%s)", exc_cls);
+                if (g_f_life && il2::f_field_set_value) { int32_t z=0; il2::f_field_set_value(npcObj, g_f_life, &z); }
+                if (g_f_npc_active && il2::f_field_set_value) { uint8_t z=0; il2::f_field_set_value(npcObj, g_f_npc_active, &z); }
                 if (g_off_pos > 0) WriteV2Raw(npcObj, g_off_pos, -99999.0f, -99999.0f);
                 g_in_esp_scan = 0;
                 return false;
             }
             LOGI("Summon: SetDefaults OK seed slime -> type=%d slot=%d", type, idx);
 
-            // 1) whoAmI = idx (CRITICAL — SetDefaults reset về -1)
+            // 1) whoAmI = idx
             {
                 int32_t cur_who = -1;
                 if (g_f_npc_whoami) ReadI32(npcObj, g_f_npc_whoami, &cur_who);
@@ -1874,15 +1929,12 @@ static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
                     il2::f_field_set_value(npcObj, g_f_npc_whoami, &widx);
                 }
                 if (g_off_whoami > 0) WriteI32Raw(npcObj, g_off_whoami, idx);
-                LOGI("Summon: whoAmI %d -> %d (v3.29)", cur_who, idx);
+                LOGI("Summon: whoAmI %d -> %d", cur_who, idx);
             }
             // 2) active = 1
-            if (g_f_npc_active && il2::f_field_set_value) {
-                uint8_t one = 1;
-                il2::f_field_set_value(npcObj, g_f_npc_active, &one);
-            }
+            if (g_f_npc_active && il2::f_field_set_value) { uint8_t one = 1; il2::f_field_set_value(npcObj, g_f_npc_active, &one); }
             if (g_off_act > 0) WriteU8Raw(npcObj, g_off_act, 1);
-            // 3) GivenName deterministic (không RNG)
+            // 3) GivenName deterministic
             if (g_f_npc_givenname && il2::f_string_new && il2::f_field_set_value) {
                 const char* nm = "NPC";
                 for (int i = 0; i < kSummonTownCount; i++)
@@ -1891,41 +1943,18 @@ static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
                 void* strobj = il2::f_string_new(nm);
                 if (strobj) {
                     il2::f_field_set_value(npcObj, g_f_npc_givenname, &strobj);
-                    LOGI("Summon: GivenName='%s' (deterministic)", nm);
-                } else if (g_m_npc_setgivenname) {
-                    void* gexc = nullptr;
-                    il2::f_runtime_invoke(g_m_npc_setgivenname, npcObj, nullptr, &gexc);
+                    LOGI("Summon: GivenName='%s'", nm);
                 }
             }
-            // 4) variation = 0 (deterministic)
-            if (g_f_npc_variation && il2::f_field_set_value) {
-                int32_t v = 0;
-                il2::f_field_set_value(npcObj, g_f_npc_variation, &v);
-            }
+            // 4) variation = 0
+            if (g_f_npc_variation && il2::f_field_set_value) { int32_t v = 0; il2::f_field_set_value(npcObj, g_f_npc_variation, &v); }
             if (g_off_variation > 0) WriteI32Raw(npcObj, g_off_variation, 0);
-
-            // 5) verify FINAL
-            {
-                int32_t v_who = -1, v_type = -1, v_var = -1;
-                uint8_t v_act = 0;
-                if (g_f_npc_whoami)     ReadI32(npcObj, g_f_npc_whoami, &v_who);
-                if (g_f_npc_type)       ReadI32(npcObj, g_f_npc_type, &v_type);
-                if (g_f_npc_variation)  ReadI32(npcObj, g_f_npc_variation, &v_var);
-                if (g_f_npc_active)     ReadU8(npcObj, g_f_npc_active, &v_act);
-                bool has_gn = false, has_shop = false;
-                if (g_f_npc_givenname) { void* o=nullptr; if (ReadRef(npcObj, g_f_npc_givenname, &o)) has_gn = true; }
-                if (g_f_npc_shop)      { void* o=nullptr; if (ReadRef(npcObj, g_f_npc_shop, &o)) has_shop = true; }
-                LOGI("Summon: town FINAL | slot=%d whoAmI=%d type=%d var=%d act=%d gn=%d shop=%d",
-                     idx, v_who, v_type, v_var, (int)v_act, (int)has_gn, (int)has_shop);
-            }
-            // SKIP GiveTownUniqueData — RNG + race → crash lúc có lúc không
-            // Thay bằng deterministic data phía trên
         } else {
-            LOGE("Summon: khong tim thay NPC.SetDefaults(int, NPCSpawnParams)");
+            LOGE("Summon: khong tim thay SetDefaults");
         }
     }
 
-    // Teleport về đúng chỗ spawn (game có thể đặt chỗ khác)
+    // Teleport về vị trí X/Y đã chọn
     float px = (float)X, py = (float)Y;
     {
         int32_t wv = 0, hv = 0;
@@ -1946,7 +1975,6 @@ static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
     int32_t ntype = 0;
     if (g_f_npc_type) ReadI32(npcObj, g_f_npc_type, &ntype);
 
-    // Set home (cho town) — updatehome + raw + set_value
     if (is_town) {
         int32_t tx = X / 16;
         int32_t ty = (Y + 4) / 16;
@@ -1971,15 +1999,13 @@ static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
         g_pin_px = px; g_pin_py = py;
         g_pin_until = ImGui::GetTime() + 2.0;
         g_pin_active = 1;
-        LOGI("Summon: town #%d pos=(%.0f,%.0f) home=(%d,%d) PIN 2s", idx, px, py, tx, ty);
+        LOGI("Summon: town #%d pos=(%.0f,%.0f) home=(%d,%d)", idx, px, py, tx, ty);
     } else {
         g_pin_active = 0; g_pin_idx = -1;
     }
 
-    snprintf(g_summon_msg, sizeof(g_summon_msg), "OK #%d type=%d (%s)", idx, type,
-             is_town ? "town" : (is_boss ? "boss" : "enemy"));
-    snprintf(g_dbg_line, sizeof(g_dbg_line), "#%d pos=(%.0f,%.0f) chon=(%d,%d)",
-             idx, px, py, X, Y);
+    snprintf(g_summon_msg, sizeof(g_summon_msg), "OK #%d type=%d", idx, type);
+    snprintf(g_dbg_line, sizeof(g_dbg_line), "#%d pos=(%.0f,%.0f)", idx, px, py);
     g_in_esp_scan = 0;
     return true;
 }
@@ -1991,7 +2017,6 @@ static void SummonTick(void) {
         g_esp_fault_count++;
         g_fault_sig = 0;
         g_pin_active = 0;
-        LOGE("Summon: pin fault -> bo theo doi NPC #%d", g_pin_idx);
         return;
     }
     g_in_esp_scan = 1;
@@ -2010,7 +2035,6 @@ static void SummonTick(void) {
         bool yanked = d2 > 400.0f * 400.0f;
         if (now < g_pin_until && yanked) {
             WriteV2Raw(npcObj, g_off_pos, g_pin_px, g_pin_py);
-            LOGI("Summon: NPC #%d lech %.0fpx -> keo ve", g_pin_idx, sqrtf(d2));
         }
         if (now > g_pin_until + 8.0) g_pin_active = 0;
     } while (0);
@@ -2022,7 +2046,6 @@ static void RescueStuckTownNpcs(void) {
         g_in_esp_scan = 0;
         g_esp_fault_count++;
         g_fault_sig = 0;
-        LOGE("Summon: rescue fault");
         return;
     }
     g_in_esp_scan = 1;
@@ -2064,8 +2087,7 @@ static void RescueStuckTownNpcs(void) {
             if (!ReadU8(o, f_town, &town) || !town) continue;
             V2 pv; pv.x = 0.0f; pv.y = 0.0f;
             ReadF2(o, g_f_pos, &pv);
-            bool outside = (pv.x < 0.0f || pv.y < 0.0f ||
-                            pv.x > worldW || pv.y > worldH);
+            bool outside = (pv.x < 0.0f || pv.y < 0.0f || pv.x > worldW || pv.y > worldH);
             if (!outside) continue;
             int32_t wv = 0, hv = 0;
             if (g_f_width)  ReadI32(o, g_f_width, &wv);
@@ -2086,10 +2108,6 @@ static void RescueStuckTownNpcs(void) {
                 il2::f_field_set_value(o, f_htx, &ptx);
                 il2::f_field_set_value(o, f_hty, &pty);
             }
-            int32_t ntype = 0;
-            if (g_f_npc_type) ReadI32(o, g_f_npc_type, &ntype);
-            LOGI("Summon: CUU NPC town #%d (type=%d) tu (%.0f,%.0f) -> (%.0f,%.0f)",
-                 i, ntype, pv.x, pv.y, nx, ny);
         }
     } while (0);
     g_in_esp_scan = 0;
@@ -2109,10 +2127,7 @@ static void DrawSummonTab() {
     struct HoldState { ImGuiID id; double next_t; bool fired; };
     static HoldState s_holds[96];
     static int s_hold_n = 0;
-    auto Grid = [col_w, spacing](const SummonEntry* entries, int count, bool is_town, bool is_boss) {
-        ImU32 theme = is_town ? IM_COL32(0, 210, 160, 255)
-                    : is_boss ? IM_COL32(240, 90, 140, 255)
-                              : IM_COL32(255, 150, 50, 255);
+    auto Grid = [col_w, spacing](const SummonEntry* entries, int count, bool is_town, bool is_boss, ImU32 theme) {
         for (int i = 0; i < count; i++) {
             ImGui::PushID(i);
             bool clicked = SummonButton(entries[i].name, ImVec2(col_w, 58), 22.0f, theme);
@@ -2149,15 +2164,19 @@ static void DrawSummonTab() {
     };
 
     SummonSectionHeader("TOWN NPCs", IM_COL32(0, 220, 170, 255));
-    Grid(kSummonTown, kSummonTownCount, true, false);
+    Grid(kSummonTown, kSummonTownCount, true, false, IM_COL32(0, 210, 160, 255));
+    ImGui::Dummy(ImVec2(0, 6));
+
+    SummonSectionHeader("BOUND NPCs", IM_COL32(180, 220, 120, 255));
+    Grid(kSummonBound, kSummonBoundCount, false, false, IM_COL32(160, 200, 100, 255));
     ImGui::Dummy(ImVec2(0, 6));
 
     SummonSectionHeader("BOSSES", IM_COL32(255, 100, 150, 255));
-    Grid(kSummonBoss, kSummonBossCount, false, true);
+    Grid(kSummonBoss, kSummonBossCount, false, true, IM_COL32(240, 90, 140, 255));
     ImGui::Dummy(ImVec2(0, 6));
 
     SummonSectionHeader("ENEMIES", IM_COL32(255, 165, 70, 255));
-    Grid(kSummonEnemy, kSummonEnemyCount, false, false);
+    Grid(kSummonEnemy, kSummonEnemyCount, false, false, IM_COL32(255, 150, 50, 255));
     ImGui::Dummy(ImVec2(0, 8));
 }
 
@@ -2257,6 +2276,9 @@ static void init_imgui() {
     if (imgui_ready) return;
     if (ImGui::GetCurrentContext() == nullptr) {
         IMGUI_CHECKVERSION(); ImGui::CreateContext(); ImGuiIO& io = ImGui::GetIO(); io.IniFilename = nullptr;
+        // v3.30: tang drag threshold 6->5 (truoc day default 6) — giam click nham
+        // khi scroll: can di chuyen >5px moi tinh la drag (scroll), <5px la tap button
+        io.MouseDragThreshold = 5.0f;
         ImFontConfig font_config;
         font_config.OversampleH = 3; font_config.OversampleV = 3;
         font_config.PixelSnapH = true; font_config.FontDataOwnedByAtlas = false;
@@ -2634,7 +2656,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v3.29 skip-townuniq-deterministic (2026-12-20) ===");
+    LOGI("=== native-lib v3.30 bound-npcs-teleport-drag (2026-12-20) ===");
     return JNI_VERSION_1_6;
 }
 
