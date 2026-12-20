@@ -88,12 +88,13 @@ static const int npc_count = sizeof(npc_names) / sizeof(npc_names[0]);
 static bool npc_toggles[7] = {false};
 
 static const ImU32 COL_TEXT_WHITE = IM_COL32(255, 255, 255, 255);
-// v3.32 UI: ECSTACY glass — kinh trong hon (alpha thap hon) de thay orb mau ben duoi
-static const ImU32 UI_GLASS_TOP   = IM_COL32(28, 27, 48, 222);
-static const ImU32 UI_GLASS_BOT   = IM_COL32(13, 15, 30, 230);
+// v3.33 UI: ECSTACY glass — trong suot manh hon nua de thay game phia sau (giong demo)
+static const ImU32 UI_GLASS_TOP   = IM_COL32(28, 27, 48, 196);
+static const ImU32 UI_GLASS_BOT   = IM_COL32(13, 15, 30, 208);
 static const ImU32 UI_ACCENT      = IM_COL32(154, 163, 184, 255);   // Steel #9aa3b8
 static const ImU32 UI_ACCENT_CYAN = IM_COL32(25, 195, 255, 255);    // #19c3ff (orb demo)
 static const ImU32 UI_ACCENT_PINK = IM_COL32(255, 79, 154, 255);    // #ff4f9a (orb demo)
+static const ImU32 UI_TRACK_ON    = IM_COL32(214, 226, 248, 255);   // switch ON: trang-xanh sang nhu demo
 static const ImU32 UI_TEXT        = IM_COL32(244, 244, 251, 255);
 static const ImU32 UI_TEXT_MUTED  = IM_COL32(244, 244, 251, 150);
 static const ImU32 UI_TEXT_DIM    = IM_COL32(244, 244, 251, 100);
@@ -119,8 +120,12 @@ struct EspTarget {
 
 static std::vector<EspTarget> g_esp_targets;
 
-static void DrawCenterText(ImDrawList* dl, ImVec2 boxMin, ImVec2 boxSize, float fontSize, const char* text, ImU32 col) {
-    ImFont* font = ImGui::GetFont();
+// v3.33 UI: font dam that (Roboto-Bold tren Android / LiberationSans-Bold o may test)
+static ImFont* g_font_bold = nullptr;
+static std::vector<unsigned char> g_font_bold_data;
+
+static void DrawCenterText(ImDrawList* dl, ImVec2 boxMin, ImVec2 boxSize, float fontSize, const char* text, ImU32 col, ImFont* font_override = nullptr) {
+    ImFont* font = font_override ? font_override : ImGui::GetFont();
     if (!font || !text || !text[0]) return;
     ImVec2 ts = font->CalcTextSizeA(fontSize, 100000.0f, 0.0f, text);
     ImVec2 tp(boxMin.x + (boxSize.x - ts.x) * 0.5f,
@@ -1438,10 +1443,10 @@ static bool EnsureSummonReady() {
 }
 
 // v3.32 UI: vuot de cuon menu thi KHONG tinh la bam nut (chan bam nham khi cuon)
-// Y tuong: khi nha ra, neu tay da keo xa vi tri bam (>8px) -> do la hanh dong cuon
+// Y tuong: khi nha ra, neu tay da keo xa vi tri bam (>10px) -> do la hanh dong cuon
 static bool UiTapBlocked() {
     ImVec2 d = ImGui::GetMouseDragDelta(0, 0.0f);
-    return (d.x * d.x + d.y * d.y) > 64.0f;
+    return (d.x * d.x + d.y * d.y) > 100.0f;
 }
 
 static bool StyledButton(const char* label, ImVec2 size, float fontSize = 20.0f) {
@@ -1456,11 +1461,11 @@ static bool StyledButton(const char* label, ImVec2 size, float fontSize = 20.0f)
     bool pressed = ImGui::ButtonBehavior(bb, id, &hovered, &held);
     if (pressed && UiTapBlocked()) pressed = false;
     ImDrawList* dl = window->DrawList;
-    // v3.32 UI: glass button
+    // v3.33 UI: glass button bo tron 14
     ImU32 bg = held ? IM_COL32(255, 255, 255, 42) : hovered ? IM_COL32(255, 255, 255, 30) : IM_COL32(255, 255, 255, 16);
     ImU32 bd = (hovered || held) ? IM_COL32(255, 255, 255, 85) : IM_COL32(255, 255, 255, 45);
-    dl->AddRectFilled(bb.Min, bb.Max, bg, 10.0f);
-    dl->AddRect(bb.Min, bb.Max, bd, 10.0f, 0, hovered || held ? 1.5f : 1.0f);
+    dl->AddRectFilled(bb.Min, bb.Max, bg, 14.0f);
+    dl->AddRect(bb.Min, bb.Max, bd, 14.0f, 0, hovered || held ? 1.5f : 1.0f);
     DrawCenterText(dl, bb.Min, size, fontSize, label, IM_COL32(255, 255, 255, 255));
     return pressed;
 }
@@ -1477,23 +1482,39 @@ static bool SummonButton(const char* label, ImVec2 size, float fontSize, ImU32 b
     bool pressed = ImGui::ButtonBehavior(bb, id, &hovered, &held);
     if (pressed && UiTapBlocked()) pressed = false;
     ImDrawList* dl = window->DrawList;
-    // v3.32 UI: glass card — bo goc 14, nen kinh sang + tia highlight tren cung
-    const float r = 14.0f;
+    const float r = 16.0f;
     ImU32 rgb = base_col & 0x00FFFFFFu;
+    ImGuiStorage* st = ImGui::GetStateStorage();
+    if (pressed) st->SetFloat(id + 7919u, (float)ImGui::GetTime()); // moc thoi diem vua bam -> chay flash
+    // v3.33 UI: glass card bo tron 16 — nen sang hon, mau nhot ro hon
     dl->AddRectFilled(ImVec2(bb.Min.x + 2, bb.Min.y + 5), ImVec2(bb.Max.x + 2, bb.Max.y + 5),
                       IM_COL32(0, 0, 0, 90), r);
-    dl->AddRectFilled(bb.Min, bb.Max, IM_COL32(255, 255, 255, held ? 46 : (hovered ? 34 : 18)), r);
-    ImU32 tint_a = held ? 0x46000000u : (hovered ? 0x30000000u : 0x1C000000u);
+    dl->AddRectFilled(bb.Min, bb.Max, IM_COL32(255, 255, 255, held ? 52 : (hovered ? 36 : 20)), r);
+    ImU32 tint_a = held ? 0x5A000000u : (hovered ? 0x3C000000u : 0x26000000u);
     dl->AddRectFilled(bb.Min, bb.Max, rgb | tint_a, r);
     // mat kinh: tia sang mong phia tren
-    dl->AddRectFilled(ImVec2(bb.Min.x + 10, bb.Min.y + 2), ImVec2(bb.Max.x - 10, bb.Min.y + 3.5f),
+    dl->AddRectFilled(ImVec2(bb.Min.x + 12, bb.Min.y + 2), ImVec2(bb.Max.x - 12, bb.Min.y + 3.5f),
                       rgb | 0x50000000u, 1.5f);
-    dl->AddRect(bb.Min, bb.Max, rgb | ((hovered || held) ? 0xC8000000u : 0x6E000000u), r, 0,
+    // vung sang 2: glow mau nhot o day nut
+    dl->AddRectFilled(ImVec2(bb.Min.x + 6, bb.Max.y - 7), ImVec2(bb.Max.x - 6, bb.Max.y - 2),
+                      rgb | 0x2E000000u, 3.0f);
+    dl->AddRect(bb.Min, bb.Max, rgb | ((hovered || held) ? 0xD9000000u : 0x78000000u), r, 0,
                 (hovered || held) ? 1.8f : 1.2f);
     // cham accent ben trai (co quang mo)
     dl->AddCircleFilled(ImVec2(bb.Min.x + 18, (bb.Min.y + bb.Max.y) * 0.5f), 7.5f, rgb | 0x30000000u, 12);
     dl->AddCircleFilled(ImVec2(bb.Min.x + 18, (bb.Min.y + bb.Max.y) * 0.5f), 4.0f, rgb | 0xE6000000u, 12);
-    DrawCenterText(dl, bb.Min, size, fontSize, label, IM_COL32(255, 255, 255, 255));
+    // HOAT ANH: flash vien sac mau lo dan 0.28s sau khi bam (khong phai animation nen)
+    float pt = st->GetFloat(id + 7919u, -1000.0f);
+    float age = (float)ImGui::GetTime() - pt;
+    if (age >= 0.0f && age < 0.28f) {
+        float k = age / 0.28f;
+        int fa = (int)(170.0f * (1.0f - k));
+        dl->AddRect(bb.Min, bb.Max, rgb | ((ImU32)fa << 24), r, 0, 3.0f * (1.0f - k) + 0.8f);
+        dl->AddRect(ImVec2(bb.Min.x - 2.5f * k, bb.Min.y - 2.5f * k),
+                    ImVec2(bb.Max.x + 2.5f * k, bb.Max.y + 2.5f * k),
+                    rgb | ((ImU32)(fa / 2) << 24), r + 3.0f * k, 0, 1.6f);
+    }
+    DrawCenterText(dl, bb.Min, size, fontSize, label, IM_COL32(255, 255, 255, 255), g_font_bold);
     return pressed;
 }
 
@@ -1501,14 +1522,14 @@ static bool SummonButton(const char* label, ImVec2 size, float fontSize, ImU32 b
 static ImVec2 g_panel_min; static float g_panel_w = 0.0f;
 static void BeginPanel(const char* title, ImU32 accent) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImFont* font = ImGui::GetFont();
+    ImFont* font = g_font_bold ? g_font_bold : ImGui::GetFont();
     dl->ChannelsSplit(2);
     dl->ChannelsSetCurrent(1);
     g_panel_min = ImGui::GetCursorScreenPos();
     g_panel_w = ImGui::GetContentRegionAvail().x;
     float fs = 16.0f;
-    dl->AddCircleFilled(ImVec2(g_panel_min.x + 17, g_panel_min.y + 21), 4.0f, accent, 12);
-    if (font) dl->AddText(font, fs, ImVec2(g_panel_min.x + 29, g_panel_min.y + 12), UI_TEXT_MUTED, title);
+    dl->AddCircleFilled(ImVec2(g_panel_min.x + 17, g_panel_min.y + 21), 4.5f, accent, 12);
+    if (font) dl->AddText(font, fs, ImVec2(g_panel_min.x + 29, g_panel_min.y + 12), UI_TEXT, title);
     ImGui::Dummy(ImVec2(0, 33));
     ImGui::Indent(12);
 }
@@ -1519,8 +1540,8 @@ static void EndPanel() {
     ImVec2 pmax(g_panel_min.x + g_panel_w, bottom);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->ChannelsSetCurrent(0);
-    dl->AddRectFilled(g_panel_min, pmax, UI_PANEL_BG, 14.0f);
-    dl->AddRect(g_panel_min, pmax, UI_PANEL_BD, 14.0f, 0, 1.1f);
+    dl->AddRectFilled(g_panel_min, pmax, UI_PANEL_BG, 18.0f);
+    dl->AddRect(g_panel_min, pmax, UI_PANEL_BD, 18.0f, 0, 1.1f);
     dl->ChannelsMerge();
     ImGui::Dummy(ImVec2(0, 10));
 }
@@ -2324,6 +2345,29 @@ static bool LoadSystemFont() {
     return true;
 }
 
+// v3.33 UI: font dam cho title/nav/button — uu tien Roboto-Bold (Android),
+// roi Roboto-Medium; o may test (Linux) dung Liberation/DejaVu Bold
+static bool LoadBoldFont() {
+    if (!g_font_bold_data.empty()) return true;
+    const char* paths[] = {
+        "/system/fonts/Roboto-Bold.ttf", "/system/fonts/Roboto-Medium.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    };
+    for (const char* p : paths) {
+        FILE* f = fopen(p, "rb");
+        if (!f) continue;
+        fseek(f, 0, SEEK_END); long size = ftell(f); fseek(f, 0, SEEK_SET);
+        if (size <= 1000) { fclose(f); continue; }
+        g_font_bold_data.resize(size);
+        bool ok = fread(g_font_bold_data.data(), 1, size, f) == (size_t)size;
+        fclose(f);
+        if (ok) return true;
+        g_font_bold_data.clear();
+    }
+    return false;
+}
+
 static void init_imgui() {
     if (imgui_ready) return;
     if (ImGui::GetCurrentContext() == nullptr) {
@@ -2342,10 +2386,14 @@ static void init_imgui() {
         } else {
             io.Fonts->AddFontDefault(); io.FontGlobalScale = 1.3f;
         }
+        // v3.33 UI: nap font dam (that bai thi toan bo UI tu dung font thuong)
+        LoadBoldFont();
+        if (!g_font_bold_data.empty())
+            g_font_bold = io.Fonts->AddFontFromMemoryTTF(g_font_bold_data.data(), g_font_bold_data.size(), 32.0f, &font_config);
         ImGuiStyle& style = ImGui::GetStyle();
-        // v3.31: ECSTACY glass theme
-        style.WindowRounding = 18.0f; style.ChildRounding = 14.0f; style.FrameRounding = 10.0f;
-        style.ScrollbarRounding = 6.0f; style.GrabRounding = 8.0f; style.PopupRounding = 14.0f;
+        // v3.33: ECSTACY glass theme — bo tron lon hon
+        style.WindowRounding = 24.0f; style.ChildRounding = 18.0f; style.FrameRounding = 12.0f;
+        style.ScrollbarRounding = 6.0f; style.GrabRounding = 8.0f; style.PopupRounding = 16.0f;
         style.AntiAliasedLines = true; style.AntiAliasedFill = true;
         style.WindowBorderSize = 0.0f; style.FrameBorderSize = 0.0f; style.PopupBorderSize = 1.0f;
         style.WindowPadding = ImVec2(0, 0); style.FramePadding = ImVec2(10, 6); style.ItemSpacing = ImVec2(8, 8);
@@ -2413,7 +2461,7 @@ static bool CustomCheckbox(const char* label, bool* v) {
     if (pressed) { *v = !(*v); ImGui::MarkItemEdited(id); }
     ImDrawList* dl = window->DrawList;
     ImFont* font = ImGui::GetFont();
-    if (hovered) dl->AddRectFilled(total_bb.Min, total_bb.Max, IM_COL32(255, 255, 255, 12), 10.0f);
+    if (hovered) dl->AddRectFilled(total_bb.Min, total_bb.Max, IM_COL32(255, 255, 255, 12), 12.0f);
     if (label && label[0] && label[0] != '#') {
         float fs = ImGui::GetFontSize();
         float ty = total_bb.Min.y + (frame_h - ImGui::CalcTextSize(label).y) * 0.5f - fs * 0.08f;
@@ -2430,7 +2478,7 @@ static bool CustomCheckbox(const char* label, bool* v) {
     if (ImFabs(t - target) < 0.01f) t = target;
     st->SetFloat(id, t);
     ImU32 off_fill = IM_COL32(255, 255, 255, 22);
-    ImU32 on_fill  = UI_ACCENT;
+    ImU32 on_fill  = UI_TRACK_ON; // v3.33: ON = trang-xanh sang (chu xam nhat lam theo demo)
     ImU32 track = LerpCol(off_fill, on_fill, t);
     dl->AddRectFilled(tp, tb, track, th * 0.5f);
     // v3.32: hap kinh phia tren khi ON (giong switch cua demo)
@@ -2449,24 +2497,21 @@ static bool CustomCheckbox(const char* label, bool* v) {
     return pressed;
 }
 
-// v3.32 UI: bo sparks cu — thay bang orb mau duoi mat kinh (signature cua
-// demo ECSTACY): 3 khoi mau lon, mo vang nhieu lop, bay rat cham
+// v3.33 UI: orb mau duoi mat kinh (signature cua demo ECSTACY) — TINH, khong
+// chuyen dong (da bo animation theo yeu cau); chi con bo tui mau mo vang
 static void DrawGlassOrbs(ImDrawList* dl, const ImVec2& pos, const ImVec2& size) {
     if (!dl || size.x <= 0 || size.y <= 0) return;
-    float t = (float)ImGui::GetTime();
-    struct Orb { float cx, cy, r, spd, ph; ImU32 col; };
+    struct Orb { float cx, cy, r; ImU32 col; };
     const Orb orbs[3] = {
-        { 0.12f, 0.15f, 0.46f, 0.048f, 0.0f, UI_ACCENT      },
-        { 0.95f, 0.85f, 0.40f, 0.040f, 2.1f, UI_ACCENT_CYAN },
-        { 0.55f, 0.62f, 0.30f, 0.056f, 4.2f, UI_ACCENT_PINK },
+        { 0.12f, 0.15f, 0.46f, UI_ACCENT      },
+        { 0.95f, 0.85f, 0.40f, UI_ACCENT_CYAN },
+        { 0.55f, 0.62f, 0.30f, UI_ACCENT_PINK },
     };
     ImVec2 clip_min = dl->GetClipRectMin(), clip_max = dl->GetClipRectMax();
     dl->PushClipRect(clip_min, clip_max, false);
     for (const Orb& o : orbs) {
-        float dx = 0.15f * sinf(t * o.spd * 6.2831f + o.ph);
-        float dy = 0.13f * cosf(t * o.spd * 4.5f + o.ph);
-        float cx = pos.x + (o.cx + dx) * size.x;
-        float cy = pos.y + (o.cy + dy) * size.y;
+        float cx = pos.x + o.cx * size.x;
+        float cy = pos.y + o.cy * size.y;
         float R  = o.r * ImMin(size.x, size.y);
         for (int layer = 5; layer >= 1; layer--) {
             float rr = R * (float)layer / 5.0f;
@@ -2494,8 +2539,8 @@ static bool CustomComboBox(const char* label, int* current_item, const char* con
     ImU32 bg_col = hovered ? IM_COL32(255, 255, 255, 28) : IM_COL32(255, 255, 255, 18);
     ImU32 bd_col = hovered ? IM_COL32(255, 255, 255, 80) : IM_COL32(255, 255, 255, 48);
     ImDrawList* dl = window->DrawList;
-    dl->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), bg_col, 10.0f);
-    dl->AddRect(pos, ImVec2(pos.x + size.x, pos.y + size.y), bd_col, 10.0f, 0, 1.1f);
+    dl->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), bg_col, 12.0f);
+    dl->AddRect(pos, ImVec2(pos.x + size.x, pos.y + size.y), bd_col, 12.0f, 0, 1.1f);
     ImVec2 txtSize = ImGui::CalcTextSize(items[*current_item]);
     float textX = pos.x + (size.x - 30 - txtSize.x) * 0.5f;
     ImGui::RenderText(ImVec2(textX, pos.y + style.FramePadding.y), items[*current_item]);
@@ -2566,8 +2611,8 @@ static void DrawMenu() {
     ImDrawList* dl = ImGui::GetWindowDrawList(); ImFont* font = ImGui::GetFont();
     if (!font) { ImGui::End(); return; }
 
-    // ---- v3.32 UI: ECSTACY glass window — trong hon, orb mau duoi kinh ----
-    const float RND = 18.0f;
+    // ---- v3.33 UI: ECSTACY glass window — trong suot manh + orb mau TINH duoi kinh ----
+    const float RND = 24.0f;
     dl->AddRectFilled(ImVec2(p.x - 5, p.y - 2), ImVec2(p.x + sz.x + 5, p.y + sz.y + 9), IM_COL32(0, 0, 0, 105), RND + 6);
     const int NSEG = 12; const float seg_h = sz.y / (float)NSEG;
     for (int i = 0; i < NSEG; i++) {
@@ -2589,26 +2634,15 @@ static void DrawMenu() {
     if (ImGui::IsItemActivated()) drag_offset = ImVec2(ImGui::GetIO().MousePos.x - p.x, ImGui::GetIO().MousePos.y - p.y);
     if (ImGui::IsItemActive()) ImGui::SetWindowPos(ImVec2(ImGui::GetIO().MousePos.x - drag_offset.x, ImGui::GetIO().MousePos.y - drag_offset.y));
     {
-        // badge logo: o kinh tron + qua bong mini (giong qua bong bay khi an menu)
-        ImVec2 bc(p.x + 38.0f, p.y + HDR_H * 0.5f);
-        dl->AddRectFilled(ImVec2(bc.x - 19.0f, bc.y - 19.0f), ImVec2(bc.x + 19.0f, bc.y + 19.0f), IM_COL32(255, 255, 255, 24), 10.0f);
-        dl->AddRect(ImVec2(bc.x - 19.0f, bc.y - 19.0f), ImVec2(bc.x + 19.0f, bc.y + 19.0f), IM_COL32(255, 255, 255, 72), 10.0f, 0, 1.2f);
-        dl->AddCircleFilled(bc, 9.0f, UI_ACCENT, 24);
-        dl->AddCircle(bc, 13.5f, IM_COL32(255, 255, 255, 150), 24, 1.6f);
-        dl->AddCircleFilled(ImVec2(bc.x - 3.0f, bc.y - 3.0f), 2.6f, IM_COL32(255, 255, 255, 220), 12);
-        // chu logo dam hon: ve 3 lop (2 lop to do gan nhu bong, 1 lop chu chinh)
-        float logo_fs = 25.0f;
+        // v3.33 UI: chu logo FONT DAM THAT (Roboto-Bold) — bo het cham tron xam canh chu
+        ImFont* bfont = g_font_bold ? g_font_bold : font;
+        float logo_fs = 26.0f;
         const char* t1 = "TERRARIA"; const char* t2 = "MOD MENU";
-        ImVec2 s1 = font->CalcTextSizeA(logo_fs, 100000.0f, 0.0f, t1);
+        ImVec2 s1 = bfont->CalcTextSizeA(logo_fs, 100000.0f, 0.0f, t1);
         float logo_y = p.y + (HDR_H - s1.y) * 0.5f;
-        float tx = p.x + 68.0f;
-        for (int pass = 0; pass < 3; pass++) {
-            ImVec2 o = (pass == 0) ? ImVec2(0.8f, 0.0f) : (pass == 1) ? ImVec2(0.0f, 0.8f) : ImVec2(0.0f, 0.0f);
-            ImU32 c1 = (pass == 2) ? UI_TEXT : IM_COL32(10, 12, 24, 110);
-            ImU32 c2 = (pass == 2) ? UI_ACCENT : IM_COL32(10, 12, 24, 110);
-            dl->AddText(font, logo_fs, ImVec2(tx + o.x, logo_y + o.y), c1, t1);
-            dl->AddText(font, logo_fs, ImVec2(tx + s1.x + 8.0f + o.x, logo_y + o.y), c2, t2);
-        }
+        float tx = p.x + 24.0f;
+        dl->AddText(bfont, logo_fs, ImVec2(tx, logo_y), UI_TEXT, t1);
+        dl->AddText(bfont, logo_fs, ImVec2(tx + s1.x + 9.0f, logo_y), UI_ACCENT, t2);
     }
     // nut X (tat): o kinh 44x36, hover/held san sang mau hong
     ImGui::SetCursorPos(ImVec2(sz.x - 58.0f, 11.0f)); if (ImGui::InvisibleButton("##close", ImVec2(44, 36))) show_exit_confirm = true;
@@ -2619,8 +2653,8 @@ static void DrawMenu() {
         ImU32 bgc = act ? IM_COL32(255, 79, 154, 70) : hov ? IM_COL32(255, 79, 154, 40) : IM_COL32(255, 255, 255, 16);
         ImU32 bdc = hov ? IM_COL32(255, 110, 170, 210) : IM_COL32(255, 255, 255, 55);
         ImU32 xc  = hov ? IM_COL32(255, 150, 190, 255) : UI_TEXT;
-        dl->AddRectFilled(bmin, bmax, bgc, 12.0f);
-        dl->AddRect(bmin, bmax, bdc, 12.0f, 0, 1.2f);
+        dl->AddRectFilled(bmin, bmax, bgc, 14.0f);
+        dl->AddRect(bmin, bmax, bdc, 14.0f, 0, 1.2f);
         float xr = 6.5f;
         dl->AddLine(ImVec2(cc.x - xr, cc.y - xr), ImVec2(cc.x + xr, cc.y + xr), xc, 2.8f);
         dl->AddLine(ImVec2(cc.x + xr, cc.y - xr), ImVec2(cc.x - xr, cc.y + xr), xc, 2.8f);
@@ -2633,8 +2667,8 @@ static void DrawMenu() {
         bool hov = ImGui::IsItemHovered(); bool act = ImGui::IsItemActive();
         ImU32 bgc = act ? IM_COL32(255, 255, 255, 44) : hov ? IM_COL32(255, 255, 255, 30) : IM_COL32(255, 255, 255, 16);
         ImU32 bdc = hov ? IM_COL32(255, 255, 255, 90) : IM_COL32(255, 255, 255, 55);
-        dl->AddRectFilled(bmin, bmax, bgc, 12.0f);
-        dl->AddRect(bmin, bmax, bdc, 12.0f, 0, 1.2f);
+        dl->AddRectFilled(bmin, bmax, bgc, 14.0f);
+        dl->AddRect(bmin, bmax, bdc, 14.0f, 0, 1.2f);
         dl->AddLine(ImVec2(mc.x - 7.0f, mc.y), ImVec2(mc.x + 7.0f, mc.y), UI_TEXT, 2.8f);
     }
 
@@ -2644,9 +2678,10 @@ static void DrawMenu() {
     const float sidebar_w = 168.0f;
     ImVec2 sb_min(p.x + pad, p.y + body_top);
     ImVec2 sb_max(p.x + pad + sidebar_w, p.y + sz.y - pad);
-    dl->AddRectFilled(sb_min, sb_max, IM_COL32(255, 255, 255, 12), 14.0f);
-    dl->AddRect(sb_min, sb_max, UI_BORDER, 14.0f, 0, 1.0f);
+    dl->AddRectFilled(sb_min, sb_max, IM_COL32(255, 255, 255, 12), 16.0f);
+    dl->AddRect(sb_min, sb_max, UI_BORDER, 16.0f, 0, 1.0f);
     float nav_y = sb_min.y + 10.0f;
+    ImFont* bfont = g_font_bold ? g_font_bold : font;
     auto NavItem = [&](const char* label, int id, const char* group) {
         if (group && group[0]) {
             dl->AddText(font, 14.0f, ImVec2(sb_min.x + 16, nav_y + 3), UI_TEXT_DIM, group);
@@ -2660,15 +2695,15 @@ static void DrawMenu() {
         bool hov = ImGui::IsItemHovered();
         bool on = (current_tab == id);
         if (on) {
-            dl->AddRectFilled(bmin, bmax, IM_COL32(255, 255, 255, 28), 10.0f);
-            dl->AddRectFilled(ImVec2(bmin.x + 2.0f, bmin.y + 7.0f), ImVec2(bmin.x + 5.0f, bmax.y - 7.0f), UI_ACCENT, 3.0f);
+            dl->AddRectFilled(bmin, bmax, IM_COL32(255, 255, 255, 30), 12.0f);
+            dl->AddRectFilled(ImVec2(bmin.x + 2.0f, bmin.y + 8.0f), ImVec2(bmin.x + 5.0f, bmax.y - 8.0f), UI_TRACK_ON, 3.0f);
         } else if (hov) {
-            dl->AddRectFilled(bmin, bmax, IM_COL32(255, 255, 255, 12), 10.0f);
+            dl->AddRectFilled(bmin, bmax, IM_COL32(255, 255, 255, 12), 12.0f);
         }
         DrawNavIcon(dl, ImVec2(bmin.x + 24.0f, (bmin.y + bmax.y) * 0.5f), id, on ? UI_TEXT : UI_TEXT_MUTED);
         float fs2 = 19.0f;
-        ImVec2 tsz2 = font->CalcTextSizeA(fs2, 100000.0f, 0.0f, label);
-        dl->AddText(font, fs2, ImVec2(bmin.x + 44.0f, (bmin.y + bmax.y - tsz2.y) * 0.5f), on ? UI_TEXT : UI_TEXT_MUTED, label);
+        ImVec2 tsz2 = bfont->CalcTextSizeA(fs2, 100000.0f, 0.0f, label);
+        dl->AddText(bfont, fs2, ImVec2(bmin.x + 44.0f, (bmin.y + bmax.y - tsz2.y) * 0.5f), on ? UI_TEXT : UI_TEXT_MUTED, label);
         nav_y = bmax.y + 6.0f;
         if (pressed) current_tab = id;
     };
@@ -2677,18 +2712,21 @@ static void DrawMenu() {
     NavItem("Function", 2, "MISC");
     NavItem("Item", 3, nullptr);
     NavItem("Summon", 4, "SPAWN");
-    // footer chip giong ECSTACY: badge logo mini-ball (thay chu T cu)
+    // footer chip giong ECSTACY: ICON MENU (3 gach ngang — giong icon cua qua bong)
     {
         float fy = sb_max.y - 52.0f;
         if (nav_y < fy - 6.0f) {
             ImVec2 ac(sb_min.x + 26.0f, fy + 18.0f);
-            dl->AddRectFilled(ImVec2(ac.x - 16.0f, ac.y - 16.0f), ImVec2(ac.x + 16.0f, ac.y + 16.0f), IM_COL32(255, 255, 255, 24), 9.0f);
-            dl->AddRect(ImVec2(ac.x - 16.0f, ac.y - 16.0f), ImVec2(ac.x + 16.0f, ac.y + 16.0f), IM_COL32(255, 255, 255, 75), 9.0f, 0, 1.1f);
-            dl->AddCircleFilled(ac, 7.5f, UI_ACCENT, 24);
-            dl->AddCircle(ac, 11.0f, IM_COL32(255, 255, 255, 150), 24, 1.4f);
-            dl->AddCircleFilled(ImVec2(ac.x - 2.5f, ac.y - 2.5f), 2.2f, IM_COL32(255, 255, 255, 220), 12);
-            dl->AddText(font, 16.0f, ImVec2(sb_min.x + 52.0f, fy + 4.0f), UI_TEXT, "Terraria");
-            dl->AddText(font, 13.0f, ImVec2(sb_min.x + 52.0f, fy + 25.0f), UI_TEXT_DIM, "Mod v3.32");
+            dl->AddRectFilled(ImVec2(ac.x - 16.0f, ac.y - 16.0f), ImVec2(ac.x + 16.0f, ac.y + 16.0f), IM_COL32(255, 255, 255, 24), 11.0f);
+            dl->AddRect(ImVec2(ac.x - 16.0f, ac.y - 16.0f), ImVec2(ac.x + 16.0f, ac.y + 16.0f), IM_COL32(255, 255, 255, 75), 11.0f, 0, 1.1f);
+            float bw = 8.0f;
+            for (int i = 0; i < 3; i++) {
+                float ly = ac.y - 5.5f + i * 5.5f;
+                dl->AddRectFilled(ImVec2(ac.x - bw * 0.5f, ly - 1.5f), ImVec2(ac.x + bw * 0.5f, ly + 1.5f),
+                                  IM_COL32(235, 240, 255, 235), 1.5f);
+            }
+            dl->AddText(bfont, 16.0f, ImVec2(sb_min.x + 52.0f, fy + 4.0f), UI_TEXT, "Terraria");
+            dl->AddText(font, 13.0f, ImVec2(sb_min.x + 52.0f, fy + 25.0f), UI_TEXT_DIM, "Mod v3.33");
         }
     }
 
@@ -2711,7 +2749,7 @@ static void DrawMenu() {
         }
         ImGui::Indent(4); ImGui::Dummy(ImVec2(0, 2));
         if (current_tab == 0) {
-            BeginPanel("ESP", UI_ACCENT);
+            BeginPanel("ESP", IM_COL32(235, 240, 255, 255)); // v3.33: cham trang thay cham xam
             CustomCheckbox("ESP Enabled", &esp_enabled);
             ImGui::Dummy(ImVec2(0, 2));
             CustomCheckbox("Line", &esp_settings[0]);
@@ -2854,7 +2892,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v3.32 ui-ecstacy-polish (2026-12-20) ===");
+    LOGI("=== native-lib v3.33 ui-ecstacy-polish2 (2026-12-20) ===");
     return JNI_VERSION_1_6;
 }
 
