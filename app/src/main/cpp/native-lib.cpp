@@ -87,14 +87,16 @@ static const char* npc_names[] = {
 static const int npc_count = sizeof(npc_names) / sizeof(npc_names[0]);
 static bool npc_toggles[7] = {false};
 
-static const ImU32 COL_HDR_TOP    = IM_COL32(28, 40, 78, 255);
-static const ImU32 COL_HDR_BOT    = IM_COL32(9, 13, 28, 255);
-static const ImU32 COL_ACCENT     = IM_COL32(74, 118, 224, 255);
-static const ImU32 COL_TAB_IDLE   = IM_COL32(20, 24, 38, 255);
-static const ImU32 COL_TAB_HOVER  = IM_COL32(34, 42, 64, 255);
 static const ImU32 COL_TEXT_WHITE = IM_COL32(255, 255, 255, 255);
-static const char* MENU_TITLE     = "Terraria Mod Menu v3.30";
-static const float TAB_FONT_SIZE  = 22.0f;
+// v3.31 UI: ECSTACY glass theme — chi doi giao dien, khong doi chuc nang
+static const ImU32 UI_GLASS_TOP   = IM_COL32(26, 25, 44, 246);
+static const ImU32 UI_GLASS_BOT   = IM_COL32(12, 14, 27, 246);
+static const ImU32 UI_ACCENT      = IM_COL32(154, 163, 184, 255);   // Steel #9aa3b8
+static const ImU32 UI_TEXT        = IM_COL32(244, 244, 251, 255);
+static const ImU32 UI_TEXT_MUTED  = IM_COL32(244, 244, 251, 150);
+static const ImU32 UI_TEXT_DIM    = IM_COL32(244, 244, 251, 100);
+static const ImU32 UI_BORDER      = IM_COL32(255, 255, 255, 46);
+static const ImU32 UI_PANEL_BG    = IM_COL32(255, 255, 255, 13);
 
 static const ImU32 COL_LINE        = IM_COL32(255, 255, 255, 110);
 static const ImU32 COL_DIST        = IM_COL32(255, 255, 255, 255);
@@ -1459,7 +1461,6 @@ static bool StyledButton(const char* label, ImVec2 size, float fontSize = 20.0f)
 static bool SummonButton(const char* label, ImVec2 size, float fontSize, ImU32 base_col) {
     ImGuiWindow* window = ImGui::GetCurrentWindow();
     if (window->SkipItems) return false;
-    ImGuiContext& g = *GImGui;
     const ImGuiID id = window->GetID(label);
     const ImVec2 pos = window->DC.CursorPos;
     const ImRect bb(pos, ImVec2(pos.x + size.x, pos.y + size.y));
@@ -1468,42 +1469,81 @@ static bool SummonButton(const char* label, ImVec2 size, float fontSize, ImU32 b
     bool hovered = false, held = false;
     bool pressed = ImGui::ButtonBehavior(bb, id, &hovered, &held);
     ImDrawList* dl = window->DrawList;
-    const float r = 10.0f;
+    // v3.31 UI: glass card button — nen kinh dem + tint mau nhom, goc bo 12
+    const float r = 12.0f;
     ImU32 rgb = base_col & 0x00FFFFFFu;
-    ImU32 a_fill = held ? 0xC8u : (hovered ? 0x8Cu : 0x5Au);
-    ImU32 a_bord = held ? 0xE6u : (hovered ? 0xC8u : 0xA0u);
-    ImU32 fill  = rgb | (a_fill << 24);
-    ImU32 bord  = rgb | (a_bord << 24);
-    dl->AddRectFilled(ImVec2(bb.Min.x + 2, bb.Min.y + 4), ImVec2(bb.Max.x + 2, bb.Max.y + 4),
-                      IM_COL32(0, 0, 0, 110), r);
-    dl->AddRectFilled(bb.Min, bb.Max, IM_COL32(15, 19, 33, 235), r);
-    dl->AddRectFilled(bb.Min, bb.Max, fill, r);
-    dl->AddRect(bb.Min, bb.Max, bord, r, 0, (hovered || held) ? 2.0f : 1.2f);
-    dl->AddRectFilled(ImVec2(bb.Min.x + 10, bb.Min.y + 2), ImVec2(bb.Max.x - 10, bb.Min.y + 4),
-                      rgb | 0x90000000u, 2.0f);
+    dl->AddRectFilled(ImVec2(bb.Min.x + 2, bb.Min.y + 5), ImVec2(bb.Max.x + 2, bb.Max.y + 5),
+                      IM_COL32(0, 0, 0, 80), r);
+    dl->AddRectFilled(bb.Min, bb.Max, IM_COL32(255, 255, 255, held ? 40 : (hovered ? 28 : 15)), r);
+    ImU32 tint_a = held ? 0x46000000u : (hovered ? 0x2E000000u : 0x1A000000u);
+    dl->AddRectFilled(bb.Min, bb.Max, rgb | tint_a, r);
+    dl->AddRect(bb.Min, bb.Max, rgb | ((hovered || held) ? 0xB4000000u : 0x5A000000u), r, 0,
+                (hovered || held) ? 1.6f : 1.1f);
+    dl->AddCircleFilled(ImVec2(bb.Min.x + 16, (bb.Min.y + bb.Max.y) * 0.5f), 3.5f, rgb | 0xD2000000u, 12);
     DrawCenterText(dl, bb.Min, size, fontSize, label, IM_COL32(255, 255, 255, 255));
     return pressed;
 }
 
-static void SummonSectionHeader(const char* title, ImU32 col) {
+// v3.31 UI: he panel card kieu ECSTACY (nen kinh + vien + tieu de chu co)
+static ImVec2 g_panel_min; static float g_panel_w = 0.0f;
+static void BeginPanel(const char* title, ImU32 accent) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImFont* font = ImGui::GetFont();
-    if (!dl || !font) return;
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    float w = ImGui::GetContentRegionAvail().x;
-    float ts = 26.0f;
-    dl->AddRectFilled(ImVec2(p.x, p.y + 3), ImVec2(p.x + 5, p.y + 3 + ts + 8), col, 2.0f);
-    dl->AddText(font, ts, ImVec2(p.x + 13, p.y + 3), col, title);
-    float ly = p.y + ts + 12;
-    const int N = 24;
-    float seg = (w > 60.0f ? w - 60.0f : 40.0f) / (float)N;
-    for (int i = 0; i < N; i++) {
-        ImU32 a = (ImU32)((1.0f - (float)i / (float)N) * 110.0f);
-        dl->AddRectFilled(ImVec2(p.x + 13 + seg * (float)i, ly),
-                          ImVec2(p.x + 13 + seg * (float)(i + 1), ly + 2),
-                          (col & 0x00FFFFFFu) | (a << 24));
+    dl->ChannelsSplit(2);
+    dl->ChannelsSetCurrent(1);
+    g_panel_min = ImGui::GetCursorScreenPos();
+    g_panel_w = ImGui::GetContentRegionAvail().x;
+    float fs = 16.0f;
+    dl->AddCircleFilled(ImVec2(g_panel_min.x + 17, g_panel_min.y + 21), 4.0f, accent, 12);
+    if (font) dl->AddText(font, fs, ImVec2(g_panel_min.x + 29, g_panel_min.y + 12), UI_TEXT_MUTED, title);
+    ImGui::Dummy(ImVec2(0, 33));
+    ImGui::Indent(12);
+}
+static void EndPanel() {
+    ImGui::Dummy(ImVec2(0, 2));
+    ImGui::Unindent(12);
+    float bottom = ImGui::GetCursorScreenPos().y - ImGui::GetStyle().ItemSpacing.y;
+    ImVec2 pmax(g_panel_min.x + g_panel_w, bottom);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->ChannelsSetCurrent(0);
+    dl->AddRectFilled(g_panel_min, pmax, UI_PANEL_BG, 12.0f);
+    dl->AddRect(g_panel_min, pmax, UI_BORDER, 12.0f, 0, 1.0f);
+    dl->ChannelsMerge();
+    ImGui::Dummy(ImVec2(0, 10));
+}
+
+static void DrawNavIcon(ImDrawList* dl, const ImVec2& c, int id, ImU32 col) {
+    if (!dl) return;
+    switch (id) {
+    case 0: // ESP: eye
+        dl->AddCircle(c, 6.2f, col, 24, 1.5f);
+        dl->AddCircleFilled(c, 2.4f, col, 12);
+        break;
+    case 1: // Aim: crosshair
+        dl->AddCircle(c, 5.8f, col, 24, 1.5f);
+        dl->AddLine(ImVec2(c.x - 9.0f, c.y), ImVec2(c.x - 4.5f, c.y), col, 1.5f);
+        dl->AddLine(ImVec2(c.x + 4.5f, c.y), ImVec2(c.x + 9.0f, c.y), col, 1.5f);
+        dl->AddLine(ImVec2(c.x, c.y - 9.0f), ImVec2(c.x, c.y - 4.5f), col, 1.5f);
+        dl->AddLine(ImVec2(c.x, c.y + 4.5f), ImVec2(c.x, c.y + 9.0f), col, 1.5f);
+        break;
+    case 2: // Function: sliders
+        dl->AddLine(ImVec2(c.x - 8.0f, c.y - 4.0f), ImVec2(c.x + 8.0f, c.y - 4.0f), col, 1.6f);
+        dl->AddLine(ImVec2(c.x - 8.0f, c.y + 4.0f), ImVec2(c.x + 8.0f, c.y + 4.0f), col, 1.6f);
+        dl->AddCircleFilled(ImVec2(c.x + 2.5f, c.y - 4.0f), 2.8f, col, 10);
+        dl->AddCircleFilled(ImVec2(c.x - 3.5f, c.y + 4.0f), 2.8f, col, 10);
+        break;
+    case 3: // Item: box
+        dl->AddRect(ImVec2(c.x - 6.5f, c.y - 6.5f), ImVec2(c.x + 6.5f, c.y + 6.5f), col, 2.0f, 0, 1.5f);
+        dl->AddLine(ImVec2(c.x - 6.5f, c.y - 2.0f), ImVec2(c.x + 6.5f, c.y - 2.0f), col, 1.3f);
+        dl->AddLine(ImVec2(c.x - 2.0f, c.y - 6.5f), ImVec2(c.x - 2.0f, c.y - 2.0f), col, 1.3f);
+        break;
+    case 4: // Summon: sparkle
+        dl->AddLine(ImVec2(c.x, c.y - 8.0f), ImVec2(c.x, c.y + 8.0f), col, 1.6f);
+        dl->AddLine(ImVec2(c.x - 8.0f, c.y), ImVec2(c.x + 8.0f, c.y), col, 1.6f);
+        dl->AddLine(ImVec2(c.x - 4.0f, c.y - 4.0f), ImVec2(c.x + 4.0f, c.y + 4.0f), col, 1.2f);
+        dl->AddLine(ImVec2(c.x + 4.0f, c.y - 4.0f), ImVec2(c.x - 4.0f, c.y + 4.0f), col, 1.2f);
+        break;
     }
-    ImGui::Dummy(ImVec2(0, ts + 20));
 }
 
 static int32_t FieldOff(void* f, int32_t fb) {
@@ -2114,20 +2154,19 @@ static void RescueStuckTownNpcs(void) {
 }
 
 static void DrawSummonTab() {
-    float avail = ImGui::GetContentRegionAvail().x;
     static double s_rescue_last = 0.0;
     if (g_rescue_enabled && ImGui::GetTime() - s_rescue_last >= 0.4) {
         s_rescue_last = ImGui::GetTime();
         RescueStuckTownNpcs();
     }
-    float spacing = 6.0f;
-    float col_w = (avail - spacing) * 0.5f;
-    if (col_w < 100.0f) col_w = 100.0f;
 
     struct HoldState { ImGuiID id; double next_t; bool fired; };
     static HoldState s_holds[96];
     static int s_hold_n = 0;
-    auto Grid = [col_w, spacing](const SummonEntry* entries, int count, bool is_town, bool is_boss, ImU32 theme) {
+    auto Grid = [](const SummonEntry* entries, int count, bool is_town, bool is_boss, ImU32 theme) {
+        float spacing = 6.0f;
+        float col_w = (ImGui::GetContentRegionAvail().x - spacing) * 0.5f;
+        if (col_w < 100.0f) col_w = 100.0f;
         for (int i = 0; i < count; i++) {
             ImGui::PushID(i);
             bool clicked = SummonButton(entries[i].name, ImVec2(col_w, 58), 22.0f, theme);
@@ -2163,21 +2202,21 @@ static void DrawSummonTab() {
         }
     };
 
-    SummonSectionHeader("TOWN NPCs", IM_COL32(0, 220, 170, 255));
+    BeginPanel("TOWN NPCs", IM_COL32(0, 220, 170, 255));
     Grid(kSummonTown, kSummonTownCount, true, false, IM_COL32(0, 210, 160, 255));
-    ImGui::Dummy(ImVec2(0, 6));
+    EndPanel();
 
-    SummonSectionHeader("BOUND NPCs", IM_COL32(180, 220, 120, 255));
+    BeginPanel("BOUND NPCs", IM_COL32(180, 220, 120, 255));
     Grid(kSummonBound, kSummonBoundCount, false, false, IM_COL32(160, 200, 100, 255));
-    ImGui::Dummy(ImVec2(0, 6));
+    EndPanel();
 
-    SummonSectionHeader("BOSSES", IM_COL32(255, 100, 150, 255));
+    BeginPanel("BOSSES", IM_COL32(255, 100, 150, 255));
     Grid(kSummonBoss, kSummonBossCount, false, true, IM_COL32(240, 90, 140, 255));
-    ImGui::Dummy(ImVec2(0, 6));
+    EndPanel();
 
-    SummonSectionHeader("ENEMIES", IM_COL32(255, 165, 70, 255));
+    BeginPanel("ENEMIES", IM_COL32(255, 165, 70, 255));
     Grid(kSummonEnemy, kSummonEnemyCount, false, false, IM_COL32(255, 150, 50, 255));
-    ImGui::Dummy(ImVec2(0, 8));
+    EndPanel();
 }
 
 static void RunESP() {
@@ -2291,30 +2330,36 @@ static void init_imgui() {
             io.Fonts->AddFontDefault(); io.FontGlobalScale = 1.3f;
         }
         ImGuiStyle& style = ImGui::GetStyle();
-        style.WindowRounding = 8.0f; style.ChildRounding = 6.0f; style.FrameRounding = 8.0f;
-        style.ScrollbarRounding = 8.0f; style.GrabRounding = 8.0f; style.PopupRounding = 8.0f;
+        // v3.31: ECSTACY glass theme
+        style.WindowRounding = 16.0f; style.ChildRounding = 12.0f; style.FrameRounding = 10.0f;
+        style.ScrollbarRounding = 6.0f; style.GrabRounding = 8.0f; style.PopupRounding = 14.0f;
         style.AntiAliasedLines = true; style.AntiAliasedFill = true;
-        style.WindowBorderSize = 1.0f; style.FrameBorderSize = 1.0f; style.PopupBorderSize = 1.0f;
-        style.WindowPadding = ImVec2(0, 0); style.FramePadding = ImVec2(10, 7); style.ItemSpacing = ImVec2(8, 8);
+        style.WindowBorderSize = 0.0f; style.FrameBorderSize = 0.0f; style.PopupBorderSize = 1.0f;
+        style.WindowPadding = ImVec2(0, 0); style.FramePadding = ImVec2(10, 6); style.ItemSpacing = ImVec2(8, 8);
+        style.ScrollbarSize = 10.0f;
         ImVec4* colors = style.Colors;
-        colors[ImGuiCol_WindowBg] = ImVec4(0.025f, 0.032f, 0.055f, 0.98f);
-        colors[ImGuiCol_ChildBg] = ImVec4(0.035f, 0.045f, 0.075f, 1.00f);
-        colors[ImGuiCol_PopupBg] = ImVec4(0.04f, 0.05f, 0.08f, 1.00f);
-        colors[ImGuiCol_Text] = ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
-        colors[ImGuiCol_Border] = ImVec4(0.15f, 0.20f, 0.35f, 1.00f);
-        colors[ImGuiCol_FrameBg] = ImVec4(0.07f, 0.09f, 0.15f, 1.00f);
-        colors[ImGuiCol_FrameBgHovered] = ImVec4(0.11f, 0.14f, 0.24f, 1.00f);
-        colors[ImGuiCol_FrameBgActive] = ImVec4(0.29f, 0.46f, 0.88f, 1.00f);
+        colors[ImGuiCol_WindowBg] = ImVec4(0.05f, 0.055f, 0.10f, 0.97f);
+        colors[ImGuiCol_ChildBg] = ImVec4(0.00f, 0.00f, 0.00f, 0.00f);
+        colors[ImGuiCol_PopupBg] = ImVec4(0.055f, 0.06f, 0.105f, 0.97f);
+        colors[ImGuiCol_Text] = ImVec4(0.957f, 0.957f, 0.984f, 1.00f);
+        colors[ImGuiCol_TextDisabled] = ImVec4(0.957f, 0.957f, 0.984f, 0.50f);
+        colors[ImGuiCol_Border] = ImVec4(1.00f, 1.00f, 1.00f, 0.16f);
+        colors[ImGuiCol_FrameBg] = ImVec4(1.00f, 1.00f, 1.00f, 0.06f);
+        colors[ImGuiCol_FrameBgHovered] = ImVec4(1.00f, 1.00f, 1.00f, 0.10f);
+        colors[ImGuiCol_FrameBgActive] = ImVec4(1.00f, 1.00f, 1.00f, 0.14f);
         colors[ImGuiCol_CheckMark] = ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
-        colors[ImGuiCol_Header] = ImVec4(0.29f, 0.46f, 0.88f, 1.00f);
-        colors[ImGuiCol_HeaderHovered] = ImVec4(0.34f, 0.52f, 0.94f, 1.00f);
-        colors[ImGuiCol_Separator] = ImVec4(0.10f, 0.13f, 0.22f, 1.00f);
-        colors[ImGuiCol_ScrollbarBg] = ImVec4(0.02f, 0.02f, 0.02f, 0.00f);
-        colors[ImGuiCol_ScrollbarGrab] = ImVec4(0.18f, 0.22f, 0.34f, 1.00f);
-        colors[ImGuiCol_ScrollbarGrabHovered] = ImVec4(0.26f, 0.32f, 0.46f, 1.00f);
-        colors[ImGuiCol_Button] = ImVec4(0.11f, 0.17f, 0.34f, 1.00f);
-        colors[ImGuiCol_ButtonHovered] = ImVec4(0.29f, 0.46f, 0.88f, 1.00f);
-        colors[ImGuiCol_ButtonActive] = ImVec4(0.09f, 0.14f, 0.27f, 1.00f);
+        colors[ImGuiCol_Header] = ImVec4(1.00f, 1.00f, 1.00f, 0.10f);
+        colors[ImGuiCol_HeaderHovered] = ImVec4(1.00f, 1.00f, 1.00f, 0.16f);
+        colors[ImGuiCol_HeaderActive] = ImVec4(1.00f, 1.00f, 1.00f, 0.20f);
+        colors[ImGuiCol_Separator] = ImVec4(1.00f, 1.00f, 1.00f, 0.07f);
+        colors[ImGuiCol_ScrollbarBg] = ImVec4(0.00f, 0.00f, 0.00f, 0.00f);
+        colors[ImGuiCol_ScrollbarGrab] = ImVec4(1.00f, 1.00f, 1.00f, 0.22f);
+        colors[ImGuiCol_ScrollbarGrabHovered] = ImVec4(1.00f, 1.00f, 1.00f, 0.38f);
+        colors[ImGuiCol_ScrollbarGrabActive] = ImVec4(1.00f, 1.00f, 1.00f, 0.50f);
+        colors[ImGuiCol_Button] = ImVec4(1.00f, 1.00f, 1.00f, 0.12f);
+        colors[ImGuiCol_ButtonHovered] = ImVec4(1.00f, 1.00f, 1.00f, 0.20f);
+        colors[ImGuiCol_ButtonActive] = ImVec4(1.00f, 1.00f, 1.00f, 0.28f);
+        colors[ImGuiCol_ModalWindowDimBg] = ImVec4(0.00f, 0.00f, 0.00f, 0.55f);
     }
     if (g_backend_ready && ImGui::GetCurrentContext() != nullptr) { ImGui_ImplOpenGL3_Shutdown(); g_backend_ready = false; }
     g_icon_texture = 0;
@@ -2338,32 +2383,51 @@ static void init_imgui() {
 }
 
 static bool CustomCheckbox(const char* label, bool* v) {
+    // v3.31 UI: ECSTACY row — label ben trai, toggle pill ben phai (nguyen logic bool giu nhu cu)
     ImGuiWindow* window = ImGui::GetCurrentWindow();
     if (window->SkipItems) return false;
     ImGuiContext& g = *GImGui; const ImGuiStyle& style = g.Style;
     const ImGuiID id = window->GetID(label);
-    const ImVec2 label_size = ImGui::CalcTextSize(label, NULL, true);
-    const float square_sz = ImGui::GetFrameHeight();
+    const float frame_h = ImGui::GetFrameHeight();
+    const float avail = ImGui::GetContentRegionAvail().x;
     const ImVec2 pos = window->DC.CursorPos;
-    const ImRect total_bb(pos, ImVec2(pos.x + square_sz + (label_size.x > 0.0f ? style.ItemInnerSpacing.x + label_size.x : 0.0f), pos.y + square_sz));
+    const ImRect total_bb(pos, ImVec2(pos.x + avail, pos.y + frame_h));
     ImGui::ItemSize(total_bb, style.FramePadding.y);
     if (!ImGui::ItemAdd(total_bb, id)) return false;
-    const ImRect check_bb(pos, ImVec2(pos.x + square_sz, pos.y + square_sz));
     bool hovered, held;
-    bool pressed = ImGui::ButtonBehavior(check_bb, id, &hovered, &held);
+    bool pressed = ImGui::ButtonBehavior(total_bb, id, &hovered, &held);
     if (pressed) { *v = !(*v); ImGui::MarkItemEdited(id); }
-    ImU32 bg_col = *v ? COL_ACCENT : ((hovered && held) ? IM_COL32(36, 44, 66, 255) : IM_COL32(21, 26, 41, 255));
-    window->DrawList->AddRectFilled(check_bb.Min, check_bb.Max, bg_col, style.FrameRounding);
-    if (!*v) window->DrawList->AddRect(check_bb.Min, check_bb.Max, IM_COL32(56, 66, 96, 255), style.FrameRounding, 0, 1.3f);
-    if (*v) {
-        ImVec2 check_pos(check_bb.Min.x + square_sz * 0.22f, check_bb.Min.y + square_sz * 0.22f);
-        ImGui::RenderCheckMark(window->DrawList, check_pos, IM_COL32(255, 255, 255, 255), square_sz * 0.56f);
-    }
-    if (label_size.x > 0.0f) {
+    ImDrawList* dl = window->DrawList;
+    ImFont* font = ImGui::GetFont();
+    if (hovered) dl->AddRectFilled(total_bb.Min, total_bb.Max, IM_COL32(255, 255, 255, 10), 8.0f);
+    if (label && label[0] && label[0] != '#') {
         float fs = ImGui::GetFontSize();
-        float ty = check_bb.Min.y + (square_sz - label_size.y) * 0.5f - fs * 0.08f;
-        window->DrawList->AddText(ImGui::GetFont(), fs, ImVec2(check_bb.Max.x + style.ItemInnerSpacing.x, ty), ImGui::GetColorU32(ImGuiCol_Text), label);
+        float ty = total_bb.Min.y + (frame_h - ImGui::CalcTextSize(label).y) * 0.5f - fs * 0.08f;
+        dl->AddText(font, fs, ImVec2(total_bb.Min.x + 2.0f, ty), UI_TEXT, label);
     }
+    // toggle track (pill)
+    const float tw = 54.0f, th = 27.0f, pad = 3.5f;
+    ImVec2 tp(total_bb.Max.x - tw, total_bb.Min.y + (frame_h - th) * 0.5f);
+    ImVec2 tb(tp.x + tw, tp.y + th);
+    ImGuiStorage* st = ImGui::GetStateStorage();
+    float t = st->GetFloat(id, *v ? 1.0f : 0.0f);
+    float target = *v ? 1.0f : 0.0f;
+    t += (target - t) * ImMin(1.0f, ImGui::GetIO().DeltaTime * 14.0f);
+    if (ImFabs(t - target) < 0.01f) t = target;
+    st->SetFloat(id, t);
+    ImU32 off_fill = IM_COL32(255, 255, 255, 22);
+    ImU32 on_fill  = UI_ACCENT;
+    ImU32 track = LerpCol(off_fill, on_fill, t);
+    dl->AddRectFilled(tp, tb, track, th * 0.5f);
+    if (t < 0.95f) {
+        ImU32 bd = LerpCol(IM_COL32(255, 255, 255, 55), IM_COL32(255, 255, 255, 0), t);
+        dl->AddRect(tp, tb, bd, th * 0.5f, 0, 1.2f);
+    }
+    float kd = th - pad * 2.0f;
+    float kx = tp.x + pad + t * (tw - pad * 2.0f - kd);
+    ImVec2 kc(kx + kd * 0.5f, tp.y + th * 0.5f);
+    dl->AddCircleFilled(kc, kd * 0.5f, IM_COL32(0, 0, 0, 70), 20);
+    dl->AddCircleFilled(ImVec2(kc.x, kc.y - 1.0f), kd * 0.5f, IM_COL32(255, 255, 255, 245), 20);
     return pressed;
 }
 
@@ -2405,15 +2469,18 @@ static bool CustomComboBox(const char* label, int* current_item, const char* con
     bool hovered, held;
     bool pressed = ImGui::ButtonBehavior(ImRect(pos, ImVec2(pos.x + size.x, pos.y + size.y)), id, &hovered, &held);
     if (pressed) { ImGui::OpenPopup(label); }
-    ImU32 bg_col = IM_COL32(37, 55, 85, 255); ImU32 arrow_bg_col = IM_COL32(59, 89, 140, 255);
+    // v3.31 UI: glass select — nen sang min, chevron phai
+    ImU32 bg_col = hovered ? IM_COL32(255, 255, 255, 28) : IM_COL32(255, 255, 255, 18);
+    ImU32 bd_col = hovered ? IM_COL32(255, 255, 255, 80) : IM_COL32(255, 255, 255, 48);
     ImDrawList* dl = window->DrawList;
-    dl->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), bg_col, 8.0f, ImDrawFlags_RoundCornersLeft);
-    dl->AddRectFilled(ImVec2(pos.x + size.x - 30, pos.y), ImVec2(pos.x + size.x, pos.y + size.y), arrow_bg_col, 8.0f, ImDrawFlags_RoundCornersRight);
+    dl->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), bg_col, 10.0f);
+    dl->AddRect(pos, ImVec2(pos.x + size.x, pos.y + size.y), bd_col, 10.0f, 0, 1.1f);
     ImVec2 txtSize = ImGui::CalcTextSize(items[*current_item]);
     float textX = pos.x + (size.x - 30 - txtSize.x) * 0.5f;
     ImGui::RenderText(ImVec2(textX, pos.y + style.FramePadding.y), items[*current_item]);
     float arrow_x = pos.x + size.x - 15; float arrow_y = pos.y + size.y * 0.5f;
-    dl->AddTriangleFilled(ImVec2(arrow_x - 7, arrow_y - 4), ImVec2(arrow_x + 7, arrow_y - 4), ImVec2(arrow_x, arrow_y + 5), IM_COL32(255, 255, 255, 255));
+    dl->AddLine(ImVec2(arrow_x - 6, arrow_y - 3), ImVec2(arrow_x, arrow_y + 3), UI_ACCENT, 2.0f);
+    dl->AddLine(ImVec2(arrow_x, arrow_y + 3), ImVec2(arrow_x + 6, arrow_y - 3), UI_ACCENT, 2.0f);
     bool value_changed = false;
     if (ImGui::BeginPopup(label)) {
         ImGui::SetWindowPos(ImVec2(pos.x, pos.y + size.y + 2.0f)); ImGui::SetWindowSize(ImVec2(width, 0));
@@ -2473,61 +2540,105 @@ static void DrawBall(float width, float height) {
 static void DrawMenu() {
     ImGui::SetNextWindowSize(ImVec2(650, 500), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowPos(ImVec2(60, 110), ImGuiCond_FirstUseEver);
-    ImGui::Begin("##MainMenu", &menu_open, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoCollapse);
+    ImGui::Begin("##MainMenu", &menu_open, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoBackground);
     ImVec2 p = ImGui::GetWindowPos(); ImVec2 sz = ImGui::GetWindowSize();
-    ImDrawList* dl = ImGui::GetWindowDrawList(); ImGuiStyle& style = ImGui::GetStyle(); ImFont* font = ImGui::GetFont();
+    ImDrawList* dl = ImGui::GetWindowDrawList(); ImFont* font = ImGui::GetFont();
     if (!font) { ImGui::End(); return; }
-    const float HDR_H = 46.0f;
-    ImGui::SetCursorPos(ImVec2(0, 0)); ImGui::InvisibleButton("##title_drag", ImVec2(sz.x - 80, HDR_H));
+
+    // ---- v3.31 UI: ECSTACY glass window ----
+    const float RND = 16.0f;
+    dl->AddRectFilled(ImVec2(p.x - 5, p.y - 2), ImVec2(p.x + sz.x + 5, p.y + sz.y + 9), IM_COL32(0, 0, 0, 105), RND + 6);
+    const int NSEG = 12; const float seg_h = sz.y / (float)NSEG;
+    for (int i = 0; i < NSEG; i++) {
+        ImU32 c = LerpCol(UI_GLASS_TOP, UI_GLASS_BOT, (float)i / (float)(NSEG - 1));
+        float y0 = p.y + seg_h * (float)i; float y1 = p.y + seg_h * (float)(i + 1) + 0.5f;
+        ImDrawFlags fl = (i == 0) ? ImDrawFlags_RoundCornersTop : ((i == NSEG - 1) ? ImDrawFlags_RoundCornersBottom : 0);
+        dl->AddRectFilled(ImVec2(p.x, y0), ImVec2(p.x + sz.x, y1), c, (i == 0 || i == NSEG - 1) ? RND : 0.0f, fl);
+    }
+    dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + 62), IM_COL32(255, 255, 255, 10), RND, ImDrawFlags_RoundCornersTop);
+    DrawSparks(p, sz, 20);
+    dl->AddRect(p, ImVec2(p.x + sz.x, p.y + sz.y), UI_BORDER, RND, 0, 1.2f);
+    dl->AddLine(ImVec2(p.x + RND, p.y + 0.75f), ImVec2(p.x + sz.x - RND, p.y + 0.75f), IM_COL32(255, 255, 255, 60), 1.2f);
+
+    // ---- top bar: logo + close/minimize (hanh vi giu nhu cu) ----
+    const float HDR_H = 54.0f;
+    ImGui::SetCursorPos(ImVec2(0, 0)); ImGui::InvisibleButton("##title_drag", ImVec2(sz.x - 96, HDR_H));
     static ImVec2 drag_offset(0, 0);
     if (ImGui::IsItemActivated()) drag_offset = ImVec2(ImGui::GetIO().MousePos.x - p.x, ImGui::GetIO().MousePos.y - p.y);
     if (ImGui::IsItemActive()) ImGui::SetWindowPos(ImVec2(ImGui::GetIO().MousePos.x - drag_offset.x, ImGui::GetIO().MousePos.y - drag_offset.y));
-    const int NSEG = 24; const float seg_h = HDR_H / (float)NSEG;
-    for (int i = 0; i < NSEG; i++) {
-        float f = (float)i / (float)(NSEG - 1);
-        ImU32 c = LerpCol(COL_HDR_TOP, COL_HDR_BOT, f);
-        float y0 = p.y + seg_h * (float)i; float y1 = p.y + seg_h * (float)(i + 1) + 0.5f;
-        float rnd = (i == 0) ? style.WindowRounding : 0.0f;
-        ImDrawFlags fl = (i == 0) ? ImDrawFlags_RoundCornersTop : 0;
-        dl->AddRectFilled(ImVec2(p.x, y0), ImVec2(p.x + sz.x, y1), c, rnd, fl);
+    {
+        float logo_fs = 24.0f;
+        ImVec2 t1 = font->CalcTextSizeA(logo_fs, 100000.0f, 0.0f, "TERRARIA");
+        float logo_y = p.y + (HDR_H - t1.y) * 0.5f;
+        dl->AddText(font, logo_fs, ImVec2(p.x + 20, logo_y), UI_TEXT, "TERRARIA");
+        dl->AddText(font, logo_fs, ImVec2(p.x + 20 + t1.x + 7, logo_y), UI_ACCENT, "MOD");
     }
-    dl->AddRect(p, ImVec2(p.x + sz.x, p.y + HDR_H), IM_COL32(90, 120, 190, 140), style.WindowRounding, ImDrawFlags_RoundCornersTop, 1.0f);
-    DrawSparks(ImVec2(p.x, p.y), ImVec2(sz.x, HDR_H), 14);
-    ImVec2 tsz = font->CalcTextSizeA(TAB_FONT_SIZE, 100000.0f, 0.0f, MENU_TITLE);
-    dl->AddText(font, TAB_FONT_SIZE, ImVec2(p.x + (sz.x - tsz.x) * 0.5f, p.y + (HDR_H - tsz.y) * 0.5f), COL_TEXT_WHITE, MENU_TITLE);
-    ImGui::SetCursorPos(ImVec2(sz.x - 42, 9)); if (ImGui::InvisibleButton("##close", ImVec2(34, 28))) show_exit_confirm = true;
+    ImGui::SetCursorPos(ImVec2(sz.x - 42, 12)); if (ImGui::InvisibleButton("##close", ImVec2(34, 28))) show_exit_confirm = true;
     ImVec2 cm = ImGui::GetItemRectMin(); ImVec2 cx = ImGui::GetItemRectMax(); ImVec2 cc((cm.x + cx.x) * 0.5f, (cm.y + cx.y) * 0.5f); float xr = 7.0f;
+    if (ImGui::IsItemHovered()) dl->AddCircleFilled(cc, 15.0f, IM_COL32(255, 255, 255, 22), 20);
     dl->AddLine(ImVec2(cc.x - xr, cc.y - xr), ImVec2(cc.x + xr, cc.y + xr), COL_TEXT_WHITE, 2.4f);
     dl->AddLine(ImVec2(cc.x + xr, cc.y - xr), ImVec2(cc.x - xr, cc.y + xr), COL_TEXT_WHITE, 2.4f);
-    ImGui::SetCursorPos(ImVec2(sz.x - 42 - 34, 9)); if (ImGui::InvisibleButton("##minimize", ImVec2(34, 28))) menu_open = false;
+    ImGui::SetCursorPos(ImVec2(sz.x - 42 - 34, 12)); if (ImGui::InvisibleButton("##minimize", ImVec2(34, 28))) menu_open = false;
     ImVec2 mm = ImGui::GetItemRectMin(); ImVec2 mx = ImGui::GetItemRectMax(); ImVec2 mc((mm.x + mx.x) * 0.5f, (mm.y + mx.y) * 0.5f);
+    if (ImGui::IsItemHovered()) dl->AddCircleFilled(mc, 15.0f, IM_COL32(255, 255, 255, 22), 20);
     dl->AddLine(ImVec2(mc.x - 7.0f, mc.y), ImVec2(mc.x + 7.0f, mc.y), COL_TEXT_WHITE, 2.4f);
-    const float body_y = HDR_H + 10.0f; const float body_h = sz.y - body_y - 8.0f;
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.015f, 0.02f, 0.038f, 1.00f));
-    ImGui::SetCursorPos(ImVec2(8, body_y)); ImGui::BeginChild("LeftTabs", ImVec2(150, body_h), true);
+
+    // ---- sidebar (glass card + nav co icon, giong ECSTACY) ----
+    const float pad = 10.0f;
+    const float body_top = HDR_H + 4.0f;
+    const float sidebar_w = 168.0f;
+    ImVec2 sb_min(p.x + pad, p.y + body_top);
+    ImVec2 sb_max(p.x + pad + sidebar_w, p.y + sz.y - pad);
+    dl->AddRectFilled(sb_min, sb_max, IM_COL32(255, 255, 255, 12), 14.0f);
+    dl->AddRect(sb_min, sb_max, UI_BORDER, 14.0f, 0, 1.0f);
+    float nav_y = sb_min.y + 10.0f;
+    auto NavItem = [&](const char* label, int id, const char* group) {
+        if (group && group[0]) {
+            dl->AddText(font, 14.0f, ImVec2(sb_min.x + 16, nav_y + 3), UI_TEXT_DIM, group);
+            nav_y += 24.0f;
+        }
+        ImVec2 bmin(sb_min.x + 8.0f, nav_y), bmax(sb_min.x + sidebar_w - 8.0f, nav_y + 44.0f);
+        ImGui::SetCursorPos(ImVec2(bmin.x - p.x, bmin.y - p.y));
+        ImGui::PushID(1000 + id);
+        bool pressed = ImGui::InvisibleButton(label, ImVec2(bmax.x - bmin.x, 44.0f));
+        ImGui::PopID();
+        bool hov = ImGui::IsItemHovered();
+        bool on = (current_tab == id);
+        if (on) {
+            dl->AddRectFilled(bmin, bmax, IM_COL32(255, 255, 255, 28), 10.0f);
+            dl->AddRectFilled(ImVec2(bmin.x + 2.0f, bmin.y + 7.0f), ImVec2(bmin.x + 5.0f, bmax.y - 7.0f), UI_ACCENT, 3.0f);
+        } else if (hov) {
+            dl->AddRectFilled(bmin, bmax, IM_COL32(255, 255, 255, 12), 10.0f);
+        }
+        DrawNavIcon(dl, ImVec2(bmin.x + 24.0f, (bmin.y + bmax.y) * 0.5f), id, on ? UI_TEXT : UI_TEXT_MUTED);
+        float fs2 = 19.0f;
+        ImVec2 tsz2 = font->CalcTextSizeA(fs2, 100000.0f, 0.0f, label);
+        dl->AddText(font, fs2, ImVec2(bmin.x + 44.0f, (bmin.y + bmax.y - tsz2.y) * 0.5f), on ? UI_TEXT : UI_TEXT_MUTED, label);
+        nav_y = bmax.y + 6.0f;
+        if (pressed) current_tab = id;
+    };
+    NavItem("ESP", 0, "VISUALS");
+    NavItem("Aim", 1, "COMBAT");
+    NavItem("Function", 2, "MISC");
+    NavItem("Item", 3, nullptr);
+    NavItem("Summon", 4, "SPAWN");
+    // footer chip giong ECSTACY (chi trang tri)
     {
-        DrawSparks(ImGui::GetWindowPos(), ImGui::GetWindowSize(), 22); float child_width = ImGui::GetWindowWidth();
-        auto TabButton = [&font, child_width](const char* label, int id, int& current) {
-            ImGui::PushID(id); ImVec2 size(130, 48);
-            ImGui::SetCursorPosX((child_width - size.x) * 0.5f);
-            ImVec2 pos = ImGui::GetCursorScreenPos();
-            if (ImGui::InvisibleButton(label, size)) current = id;
-            bool isActive = (current == id); bool hovered = ImGui::IsItemHovered();
-            ImU32 bg_col = isActive ? COL_ACCENT : (hovered ? COL_TAB_HOVER : COL_TAB_IDLE);
-            ImGui::GetWindowDrawList()->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), bg_col, 7.0f);
-            ImVec2 textSize = font->CalcTextSizeA(TAB_FONT_SIZE, 100000.0f, 0.0f, label);
-            ImVec2 textPos(pos.x + (size.x - textSize.x) * 0.5f,
-                           pos.y + (size.y - textSize.y) * 0.5f);
-            ImGui::GetWindowDrawList()->AddText(font, TAB_FONT_SIZE, textPos, COL_TEXT_WHITE, label);
-            ImGui::PopID(); ImGui::Dummy(ImVec2(0, 4));
-        };
-        ImGui::SetCursorPosY(10);
-        TabButton("ESP", 0, current_tab); TabButton("Aim", 1, current_tab);
-        TabButton("Function", 2, current_tab); TabButton("Item", 3, current_tab);
-        TabButton("Summon", 4, current_tab);
-    } ImGui::EndChild(); ImGui::PopStyleColor();
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.045f, 0.055f, 0.095f, 1.00f));
-    ImGui::SetCursorPos(ImVec2(166, body_y)); ImGui::BeginChild("RightContent", ImVec2(sz.x - 174.0f, body_h), true);
+        float fy = sb_max.y - 52.0f;
+        if (nav_y < fy - 6.0f) {
+            ImVec2 ac(sb_min.x + 26.0f, fy + 18.0f);
+            dl->AddCircleFilled(ac, 16.0f, UI_ACCENT, 24);
+            float fs3 = 17.0f;
+            ImVec2 asz = font->CalcTextSizeA(fs3, 100000.0f, 0.0f, "T");
+            dl->AddText(font, fs3, ImVec2(ac.x - asz.x * 0.5f, ac.y - asz.y * 0.5f), IM_COL32(18, 17, 31, 255), "T");
+            dl->AddText(font, 16.0f, ImVec2(sb_min.x + 52.0f, fy + 4.0f), UI_TEXT, "Terraria");
+            dl->AddText(font, 13.0f, ImVec2(sb_min.x + 52.0f, fy + 25.0f), UI_TEXT_DIM, "Mod v3.30");
+        }
+    }
+
+    // ---- content (giu nguyen logic scroll cu) ----
+    const float content_x = pad + sidebar_w + 10.0f;
+    ImGui::SetCursorPos(ImVec2(content_x, body_top)); ImGui::BeginChild("RightContent", ImVec2(sz.x - content_x - pad, sz.y - body_top - pad), false);
     {
         bool menu_reopened = !s_menu_was_open;
         s_menu_was_open = true;
@@ -2542,59 +2653,90 @@ static void DrawMenu() {
             s_tab_scroll[current_tab] = ImGui::GetScrollY();
             g_saved_scroll_y = s_tab_scroll[current_tab];
         }
-        DrawSparks(ImGui::GetWindowPos(), ImGui::GetWindowSize(), 48); ImGui::Indent(12); ImGui::Dummy(ImVec2(0, 4));
+        ImGui::Indent(4); ImGui::Dummy(ImVec2(0, 2));
         if (current_tab == 0) {
-            CustomCheckbox("ESP Enabled", &esp_enabled); ImGui::Dummy(ImVec2(0, 4)); ImGui::Separator();
-            ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "ESP Settings");
-            CustomCheckbox("Line", &esp_settings[0]); ImGui::SameLine(180); CustomCheckbox("Box", &esp_settings[1]);
-            CustomCheckbox("Mobs", &esp_enemy_count); ImGui::SameLine(180); CustomCheckbox("HP Bar", &esp_settings[3]);
-            CustomCheckbox("HP Text", &esp_settings[4]); ImGui::SameLine(180); CustomCheckbox("Names", &esp_settings[5]);
-            CustomCheckbox("Distance", &esp_settings[6]); ImGui::SameLine(180); CustomCheckbox("Boss Ind", &esp_settings[7]);
-            ImGui::Dummy(ImVec2(0, 4)); const char* line_pos_items[] = { "Top", "Center", "Bottom" };
-            CustomComboBox("##LinePos", &esp_line_origin, line_pos_items, 3, 160.0f);
-            ImGui::SameLine(); ImGui::AlignTextToFramePadding(); ImGui::Text("Line Position");
-            ImGui::Dummy(ImVec2(0, 8)); ImGui::Separator();
-            ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "Enemies");
+            BeginPanel("ESP", UI_ACCENT);
+            CustomCheckbox("ESP Enabled", &esp_enabled);
+            ImGui::Dummy(ImVec2(0, 2));
+            CustomCheckbox("Line", &esp_settings[0]);
+            CustomCheckbox("Box", &esp_settings[1]);
+            CustomCheckbox("Mobs", &esp_enemy_count);
+            CustomCheckbox("HP Bar", &esp_settings[3]);
+            CustomCheckbox("HP Text", &esp_settings[4]);
+            CustomCheckbox("Names", &esp_settings[5]);
+            CustomCheckbox("Distance", &esp_settings[6]);
+            CustomCheckbox("Boss Ind", &esp_settings[7]);
+            const char* line_pos_items[] = { "Top", "Center", "Bottom" };
+            ImGui::Dummy(ImVec2(0, 2));
+            ImGui::AlignTextToFramePadding();
+            ImGui::Text("Line Position");
+            ImGui::SameLine(0, 0);
+            {
+                float after_x = ImGui::GetCursorPosX();
+                float avail_w = ImGui::GetContentRegionAvail().x;
+                ImGui::SetCursorPosX(after_x + avail_w - 170.0f);
+                CustomComboBox("##LinePos", &esp_line_origin, line_pos_items, 3, 170.0f);
+            }
+            EndPanel();
+            BeginPanel("ENEMIES", IM_COL32(255, 165, 70, 255));
             CustomCheckbox("Enemies", &esp_enemies);
-            ImGui::Dummy(ImVec2(0, 8)); ImGui::Separator();
-            ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "NPC");
+            EndPanel();
+            BeginPanel("NPC", IM_COL32(0, 220, 170, 255));
             for (int i = 0; i < npc_count; i++) CustomCheckbox(npc_names[i], &npc_toggles[i]);
-            ImGui::Dummy(ImVec2(0, 8)); ImGui::Separator();
-            ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "Bosses");
+            EndPanel();
+            BeginPanel("BOSSES", IM_COL32(255, 100, 150, 255));
             CustomCheckbox("Boss ESP", &esp_boss);
-            ImGui::Dummy(ImVec2(0, 8)); ImGui::Separator();
-            ImGui::TextColored(ImVec4(0.42f, 0.60f, 1.0f, 1.0f), "Items");
+            EndPanel();
+            BeginPanel("ITEMS", IM_COL32(255, 200, 80, 255));
             for (int i = 0; i < item_count; i++) CustomCheckbox(item_names[i], &item_toggles[i]);
-        } else if (current_tab == 1) { static bool aim_enabled = false; CustomCheckbox("Aim Enabled", &aim_enabled); }
-        else if (current_tab == 2) { ImGui::Text("Function Settings - Coming soon"); }
-        else if (current_tab == 3) { ImGui::Text("Item Settings - Coming soon"); }
+            EndPanel();
+        } else if (current_tab == 1) {
+            static bool aim_enabled = false;
+            BeginPanel("AIMBOT", IM_COL32(130, 160, 255, 255));
+            CustomCheckbox("Aim Enabled", &aim_enabled);
+            EndPanel();
+        }
+        else if (current_tab == 2) {
+            BeginPanel("FUNCTION", UI_ACCENT);
+            ImGui::TextDisabled("Function Settings - Coming soon");
+            EndPanel();
+        }
+        else if (current_tab == 3) {
+            BeginPanel("ITEM", IM_COL32(255, 200, 80, 255));
+            ImGui::TextDisabled("Item Settings - Coming soon");
+            EndPanel();
+        }
         else if (current_tab == 4) { DrawSummonTab(); }
-        ImGui::Unindent(12);
-    } ImGui::EndChild(); ImGui::PopStyleColor(); ImGui::End();
+        ImGui::Unindent(4);
+    } ImGui::EndChild(); ImGui::End();
 
     if (show_exit_confirm) { ImGui::OpenPopup("Close Confirmation"); show_exit_confirm = false; }
     ImVec2 viewport_center = ImVec2(ImGui::GetIO().DisplaySize.x * 0.5f, ImGui::GetIO().DisplaySize.y * 0.5f);
     ImGui::SetNextWindowPos(viewport_center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(300, 150));
     if (ImGui::BeginPopupModal("Close Confirmation", NULL, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize)) {
+        ImVec2 wp = ImGui::GetWindowPos(); ImVec2 ws = ImGui::GetWindowSize();
+        ImGui::GetWindowDrawList()->AddRect(wp, ImVec2(wp.x + ws.x, wp.y + ws.y), UI_BORDER, 14.0f, 0, 1.2f);
         float win_w = ImGui::GetWindowWidth(); const char* text = "Close Menu?"; float tw = ImGui::CalcTextSize(text).x;
         ImGui::Dummy(ImVec2(0, 20)); ImGui::SetCursorPosX((win_w - tw) * 0.5f);
         ImGui::TextColored(ImVec4(1,1,1,1), "%s", text); ImGui::Dummy(ImVec2(0, 25));
         float bw = 90.0f; float spacing = 20.0f;
         float start_x = (win_w - (bw * 2 + spacing)) * 0.5f; ImGui::SetCursorPosX(start_x);
-        auto CenterButton = [](const char* label, ImVec2 size) {
+        auto CenterButton = [](const char* label, ImVec2 size, bool primary) {
             ImVec2 pos = ImGui::GetCursorScreenPos();
             bool pressed = ImGui::InvisibleButton(label, size); bool hovered = ImGui::IsItemHovered();
-            ImU32 bg = ImGui::GetColorU32(hovered ? ImGuiCol_ButtonHovered : ImGuiCol_Button);
-            if (pressed) bg = ImGui::GetColorU32(ImGuiCol_ButtonActive);
-            ImGui::GetWindowDrawList()->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), bg, 4.0f);
+            ImU32 bg;
+            if (primary) bg = (hovered || pressed) ? IM_COL32(236, 240, 248, 255) : IM_COL32(206, 212, 224, 255);
+            else bg = pressed ? IM_COL32(255, 255, 255, 40) : (hovered ? IM_COL32(255, 255, 255, 28) : IM_COL32(255, 255, 255, 16));
+            ImGui::GetWindowDrawList()->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), bg, 10.0f);
+            ImU32 txt = primary ? IM_COL32(18, 17, 31, 255) : IM_COL32(244, 244, 251, 255);
             ImVec2 textSize = ImGui::CalcTextSize(label);
             ImVec2 textPos = ImVec2(pos.x + (size.x - textSize.x) * 0.5f, pos.y + (size.y - textSize.y) * 0.5f - 1.0f);
-            ImGui::GetWindowDrawList()->AddText(textPos, IM_COL32(255, 255, 255, 255), label);
+            ImGui::GetWindowDrawList()->AddText(textPos, txt, label);
             return pressed;
         };
-        if (CenterButton("Yes", ImVec2(bw, 35))) { menu_open = false; show_ball = false; ImGui::CloseCurrentPopup(); }
-        ImGui::SameLine(0, spacing); if (CenterButton("No", ImVec2(bw, 35))) { ImGui::CloseCurrentPopup(); }
+        if (CenterButton("Yes", ImVec2(bw, 35), true)) { menu_open = false; show_ball = false; ImGui::CloseCurrentPopup(); }
+        ImGui::SameLine(0, spacing); if (CenterButton("No", ImVec2(bw, 35), false)) { ImGui::CloseCurrentPopup(); }
         ImGui::EndPopup();
     }
 }
@@ -2656,7 +2798,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v3.30 bound-npcs-teleport-drag (2026-12-20) ===");
+    LOGI("=== native-lib v3.31 ui-ecstacy (2026-12-20) ===");
     return JNI_VERSION_1_6;
 }
 
