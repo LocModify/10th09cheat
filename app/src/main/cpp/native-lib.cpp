@@ -288,6 +288,8 @@ static void* (*f_object_new)(void*);
 static void* (*f_class_get_methods)(void*, void**);
 static const char* (*f_method_get_name)(void*);
 static int   (*f_method_get_param_count)(void*);
+static const void* (*f_method_get_param)(void*, unsigned int);   // v3.40: doc kieu tham so method
+static void* (*f_class_from_type)(const void*);                   // v3.40: Il2CppType -> class
 static bool logged_fail = false;
 static void* game_image_cache = nullptr;
 
@@ -330,6 +332,8 @@ static bool init() {
     f_class_get_methods   = (void* (*)(void*, void**))dlsym(h, "il2cpp_class_get_methods");
     f_method_get_name     = (const char* (*)(void*))dlsym(h, "il2cpp_method_get_name");
     f_method_get_param_count = (int (*)(void*))dlsym(h, "il2cpp_method_get_param_count");
+    f_method_get_param      = (const void* (*)(void*, unsigned int))dlsym(h, "il2cpp_method_get_param");
+    f_class_from_type       = (void* (*)(const void*))dlsym(h, "il2cpp_class_from_type");
     if (!(f_domain_get && f_field_from_name && f_class_from_name && f_method_from_name
         && f_field_static_get && f_field_get_value)) {
         if (!logged_fail) { logged_fail = true; LOGE("ESP: thieu symbol il2cpp"); }
@@ -474,11 +478,13 @@ static void* g_main_maxtilesy_field = nullptr;
 static void* g_main_snowmoon_field = nullptr;
 static void* g_main_invasiontype_field = nullptr;
 static void* g_main_invasionsize_field = nullptr;
+static void* g_main_invasionsizestart_field = nullptr;   // v3.40: mau % cua event
 static int    g_event_kind = 0;            // 0=khong, 1=snowMoon, 2=martian invasion
 static double g_event_until = 0.0;
 static uint8_t g_event_old_snowmoon = 0;
 static int32_t g_event_old_invtype = 0;
 static int32_t g_event_old_invsize = 0;
+static int32_t g_event_old_invstart = 0;   // v3.40
 
 static void* g_lang_npcname_field = nullptr;
 static void* g_localizedtext_value_field = nullptr;
@@ -879,6 +885,7 @@ static bool EspInitRuntime() {
     if (!g_main_snowmoon_field)     g_main_snowmoon_field     = Field(g_main_class, "snowMoon");
     if (!g_main_invasiontype_field) g_main_invasiontype_field = Field(g_main_class, "invasionType");
     if (!g_main_invasionsize_field) g_main_invasionsize_field = Field(g_main_class, "invasionSize");
+    if (!g_main_invasionsizestart_field) g_main_invasionsizestart_field = Field(g_main_class, "invasionSizeStart");
 
     if (!g_main_gvm_field) g_main_gvm_field = Field(g_main_class, "GameViewMatrix");
     if (!g_main_gvm_field) g_main_gvm_field = il2::find_field_fuzzy(g_main_class, "GameViewMatrix");
@@ -947,7 +954,7 @@ static bool EspInitRuntime() {
     g_rt_ok = g_main_npc_field && g_npc_class
         && g_f_active && g_f_life && g_f_pos && haveCam;
     if (g_rt_ok) {
-        LOGI("ESP: Runtime ready! v3.39 | luCls=%d lugSP=%d gvm=%d sw=%d sh=%d dir=%d",
+        LOGI("ESP: Runtime ready! v3.40 | luCls=%d lugSP=%d gvm=%d sw=%d sh=%d dir=%d",
              g_localuser_class != nullptr, g_lugs_screenpos_field != nullptr,
              g_main_gvm_field != nullptr, g_main_screenwidth_field != nullptr,
              g_main_screenheight_field != nullptr, g_player_direction_field != nullptr);
@@ -1250,7 +1257,7 @@ static void ScanESPInner(float sw, float sh) {
         s_dbg_zoom = true;
         s_last_zx = zx;
         s_last_log_t = now_t;
-        LOGI("ESP v3.39: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
+        LOGI("ESP v3.40: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
              cam.x, cam.y, zx, sw, sh, pcx, pcy);
     }
 
@@ -1381,6 +1388,9 @@ static void* g_m_solidtile = nullptr;
 static void* g_m_src_town = nullptr;
 static void* g_m_src_natural = nullptr;
 static void* g_m_src_boss = nullptr;
+static void* g_m_npc_spawnboss = nullptr;      // v3.40: NPC.SpawnBoss(double,double,int)
+static void* g_m_npc_spawn_onplayer = nullptr; // v3.40: NPC.SpawnOnPlayer(int,int)
+static void* g_m_startinvasion = nullptr;      // v3.40: WorldGen.StartInvasion(int)
 static void* g_m_updatehome = nullptr;
 static void* g_m_npc_setdefaults = nullptr;
 static void* g_m_npc_setgivenname = nullptr;
@@ -1453,17 +1463,34 @@ static void ActivateBossEvent(int32_t type) {
             }
         }
     } else if (type == 392) {
-        if (g_main_invasiontype_field && g_main_invasionsize_field) {
-            g_event_old_invtype = ReadStaticI32Raw(g_main_invasiontype_field, 0);
-            g_event_old_invsize = ReadStaticI32Raw(g_main_invasionsize_field, 0);
-            if (g_event_old_invtype != 4) {
-                WriteStaticI32FieldVal(g_main_invasiontype_field, 4);
-                WriteStaticI32FieldVal(g_main_invasionsize_field, 300);
-                g_event_kind = 2;
-                g_event_until = ImGui::GetTime() + 120.0;
-                LOGI("Summon: martian invasion ON cho Martian Saucer (old type=%d size=%d)",
-                     g_event_old_invtype, g_event_old_invsize);
+        // v3.40: chay Martian Madness THUAN vanilla qua WorldGen.StartInvasion(4):
+        // thanh tien do 0%->100% dung (het -30000%), game tu spawn dich martian quanh
+        // player nhu event that, saucer khong despawn, event tu ket thuc khi du diem.
+        int32_t curInv = g_main_invasiontype_field ? ReadStaticI32Raw(g_main_invasiontype_field, 0) : 0;
+        if (curInv != 4 && g_m_startinvasion) {
+            int32_t inv4 = 4;
+            void* a4[1] = { &inv4 };
+            void* e4 = nullptr;
+            il2::f_runtime_invoke(g_m_startinvasion, nullptr, a4, &e4);
+            if (!e4) {
+                LOGI("Summon: StartInvasion(4) vanilla OK — Martian Madness that su bat dau");
+                return;
             }
+            LOGI("Summon: StartInvasion exception -> fallback ghi field");
+        }
+        if (curInv != 4 && g_main_invasiontype_field && g_main_invasionsize_field) {
+            g_event_old_invtype = curInv;
+            g_event_old_invsize = ReadStaticI32Raw(g_main_invasionsize_field, 0);
+            g_event_old_invstart = g_main_invasionsizestart_field
+                                 ? ReadStaticI32Raw(g_main_invasionsizestart_field, 0) : 0;
+            WriteStaticI32FieldVal(g_main_invasiontype_field, 4);
+            WriteStaticI32FieldVal(g_main_invasionsize_field, 300);
+            if (g_main_invasionsizestart_field)
+                WriteStaticI32FieldVal(g_main_invasionsizestart_field, 300);   // % bat dau tu 0%
+            g_event_kind = 2;
+            g_event_until = ImGui::GetTime() + 120.0;
+            LOGI("Summon: martian invasion ON (fallback, old type=%d size=%d)",
+                 g_event_old_invtype, g_event_old_invsize);
         }
     }
 }
@@ -1476,6 +1503,8 @@ static void RestoreBossEvent(void) {
     } else {
         WriteStaticI32FieldVal(g_main_invasiontype_field, g_event_old_invtype);
         WriteStaticI32FieldVal(g_main_invasionsize_field, g_event_old_invsize);
+        if (g_main_invasionsizestart_field)
+            WriteStaticI32FieldVal(g_main_invasionsizestart_field, g_event_old_invstart);
         LOGI("Summon: martian invasion OFF (tra lai trang thai cu)");
     }
     g_event_kind = 0;
@@ -1503,33 +1532,61 @@ static int EspGroupHead(int32_t netID) {
     return -1;
 }
 
-// Gop target: cung nhom + gan nhau (nguyen tac chain) -> giu lai phan lon nhat.
-// Nhieu boss cung loai spawn xa nhau van giu nguyen khung rieng.
+// v3.40: gop nhom phan than thanh 1 khung BAO CA THE THAN (bounding box dai ra) —
+// wyvern/EoW/Destroyer... truoc day chi co o vuong nho o 1 phan, gio box phu ca
+// chieudai con boss. Nguon: phan lon nhat lam seed; moi vong hap thu phan than keo
+// lien (tam nam trong seed box + margin); lap den khi khong con hap thu duoc.
+// Boss cung loai dung xa nhau (khong ket noi chuoi) van giu khung rieng.
 static void DedupeEspTargets(float zoom) {
     int n = (int)g_esp_targets.size();
     if (n <= 1) return;
     if (n > 200) n = 200;
     int grp[256];
+    uint8_t done[256];
+    memset(done, 0, sizeof(done));
     for (int i = 0; i < n; i++) {
         int32_t id = g_esp_targets[i].net_id;
-        int h = (id > 0) ? EspGroupHead(id) : -1;
-        grp[i] = h;
+        grp[i] = (id > 0) ? EspGroupHead(id) : -1;
     }
-    float maxd = 900.0f * (zoom > 0.01f ? zoom : 1.0f);
+    float m = 120.0f * (zoom > 0.01f ? zoom : 1.0f);   // margin noi giua 2 phan ke nhau
     for (int i = 0; i < n; i++) {
-        if (grp[i] < 0 || g_esp_targets[i].skip) continue;
-        for (int j = i + 1; j < n; j++) {
-            if (grp[j] != grp[i] || g_esp_targets[j].skip) continue;
-            float dx = g_esp_targets[i].cx - g_esp_targets[j].cx;
-            float dy = g_esp_targets[i].cy - g_esp_targets[j].cy;
-            if (dx * dx + dy * dy > maxd * maxd) continue;
-            float ai = g_esp_targets[i].w * g_esp_targets[i].h;
-            float aj = g_esp_targets[j].w * g_esp_targets[j].h;
-            int keep = (aj > ai) ? j : i;
-            int drop = (keep == i) ? j : i;
-            g_esp_targets[drop].skip = true;
-            if (drop == i) break;   // i bi drop -> sang target khac
+        if (grp[i] < 0 || done[i] || g_esp_targets[i].skip) continue;
+        int seed = i;
+        float bestA = g_esp_targets[i].w * g_esp_targets[i].h;
+        for (int j = i + 1; j < n; j++)
+            if (grp[j] == grp[i] && !done[j] && !g_esp_targets[j].skip) {
+                float a = g_esp_targets[j].w * g_esp_targets[j].h;
+                if (a > bestA) { bestA = a; seed = j; }
+            }
+        float minX = g_esp_targets[seed].cx - g_esp_targets[seed].w * 0.5f;
+        float maxX = g_esp_targets[seed].cx + g_esp_targets[seed].w * 0.5f;
+        float minY = g_esp_targets[seed].cy - g_esp_targets[seed].h * 0.5f;
+        float maxY = g_esp_targets[seed].cy + g_esp_targets[seed].h * 0.5f;
+        bool grew = true;
+        while (grew) {
+            grew = false;
+            for (int j = 0; j < n; j++) {
+                if (j == seed || grp[j] != grp[seed] || done[j] || g_esp_targets[j].skip) continue;
+                float jx0 = g_esp_targets[j].cx - g_esp_targets[j].w * 0.5f;
+                float jx1 = g_esp_targets[j].cx + g_esp_targets[j].w * 0.5f;
+                float jy0 = g_esp_targets[j].cy - g_esp_targets[j].h * 0.5f;
+                float jy1 = g_esp_targets[j].cy + g_esp_targets[j].h * 0.5f;
+                if (g_esp_targets[j].cx < minX - m || g_esp_targets[j].cx > maxX + m ||
+                    g_esp_targets[j].cy < minY - m || g_esp_targets[j].cy > maxY + m) continue;
+                if (jx0 < minX) minX = jx0;
+                if (jx1 > maxX) maxX = jx1;
+                if (jy0 < minY) minY = jy0;
+                if (jy1 > maxY) maxY = jy1;
+                g_esp_targets[j].skip = true;
+                grew = true;
+            }
         }
+        EspTarget& sref = g_esp_targets[seed];
+        sref.cx = (minX + maxX) * 0.5f;
+        sref.cy = (minY + maxY) * 0.5f;
+        sref.w = maxX - minX;
+        sref.h = maxY - minY;
+        done[seed] = 1;
     }
 }
 
@@ -1589,6 +1646,18 @@ static const SummonEntry kSummonEnemy[] = {
 };
 static const int kSummonEnemyCount = sizeof(kSummonEnemy) / sizeof(SummonEntry);
 
+// v3.40: kiem tra kieu tham so cua method (Double/Int32/...) truoc khi goi, tranh
+// goi nham overload khac signature -> spawn garbage / crash.
+static bool ParamIs(void* m, unsigned int idx, const char* typeName) {
+    if (!m || !il2::f_method_get_param || !il2::f_class_from_type || !il2::f_class_get_name) return false;
+    const void* t = il2::f_method_get_param(m, idx);
+    if (!t) return false;
+    void* k = il2::f_class_from_type(t);
+    if (!k) return false;
+    const char* n = il2::f_class_get_name(k);
+    return n && strcmp(n, typeName) == 0;
+}
+
 static bool EnsureSummonReady() {
     if (g_summon_init_tried && g_m_npc_newnpc) return true;
     g_summon_init_tried = true;
@@ -1624,6 +1693,29 @@ static bool EnsureSummonReady() {
     if (!g_m_src_natural) g_m_src_natural = il2::f_method_from_name(g_npc_class, "GetSpawnSourceForNaturalSpawn", 0);
     if (!g_m_src_boss)    g_m_src_boss    = il2::f_method_from_name(g_npc_class, "GetBossSpawnSource", 1);
     if (!g_m_updatehome)  g_m_updatehome  = il2::f_method_from_name(g_npc_class, "UpdateHomeTileState", 3);
+    // v3.40: ham spawn vanilla cho boss kho (Queen Bee/Golem) + StartInvasion cho event martian
+    if (!g_m_npc_spawnboss) {
+        void* iterSB = nullptr; void* mSB;
+        while (il2::f_class_get_methods && (mSB = il2::f_class_get_methods(g_npc_class, &iterSB)) != nullptr) {
+            const char* nmSB = il2::f_method_get_name(mSB);
+            if (!nmSB || strcmp(nmSB, "SpawnBoss") != 0) continue;
+            int pcSB = il2::f_method_get_param_count ? il2::f_method_get_param_count(mSB) : 0;
+            if (pcSB == 3 && ParamIs(mSB, 0, "Double") && ParamIs(mSB, 1, "Double") && ParamIs(mSB, 2, "Int32")) {
+                g_m_npc_spawnboss = mSB;
+                break;
+            }
+        }
+    }
+    if (!g_m_npc_spawn_onplayer) {
+        void* mOP = il2::f_method_from_name(g_npc_class, "SpawnOnPlayer", 2);
+        if (mOP && ParamIs(mOP, 0, "Int32") && ParamIs(mOP, 1, "Int32")) g_m_npc_spawn_onplayer = mOP;
+    }
+    if (!g_m_startinvasion && g_worldgen_class) {
+        void* mSI = il2::f_method_from_name(g_worldgen_class, "StartInvasion", 1);
+        if (mSI && ParamIs(mSI, 0, "Int32")) g_m_startinvasion = mSI;
+    }
+    LOGI("Summon: vanilla helpers | spawnBoss=%d spawnOP=%d startInv=%d",
+         g_m_npc_spawnboss != nullptr, g_m_npc_spawn_onplayer != nullptr, g_m_startinvasion != nullptr);
     if (!g_m_npc_setdefaults)  g_m_npc_setdefaults  = il2::f_method_from_name(g_npc_class, "SetDefaults", 2);
     if (!g_m_npc_setgivenname) g_m_npc_setgivenname = il2::f_method_from_name(g_npc_class, "set_GivenName", 1);
     if (!g_m_npc_townuniq)     g_m_npc_townuniq     = il2::f_method_from_name(g_npc_class, "GiveTownUniqueDataToNPCsThatNeedIt", 2);
@@ -2090,8 +2182,44 @@ if (used < 0) {
     if (PY < 64) PY = 64;
     if (PY > mty * 16 - 64) PY = mty * 16 - 64;
 
+    // v3.40: Queen Bee (222) + Golem (245) -> trieu hoi bang ham VANILLA cua game
+    // (SpawnBoss double,double,int / SpawnOnPlayer int,int — da kiem tra dung kieu tham
+    // so) de init AI + vi tri giong nhu trieu hoi bang item that. Loi hoac khong co
+    // ham -> tu quay ve duong NewNPC ben duoi (da fix &src).
+    void* exc = nullptr;
+    void* retobj = nullptr;
+    int spawned_vanilla = 0;
+    if (is_boss && (type == 222 || type == 245)) {
+        if (g_m_npc_spawnboss) {
+            double dX = (double)PX, dY = (double)PY;
+            void* sargs[3] = { &dX, &dY, &type };
+            retobj = il2::f_runtime_invoke(g_m_npc_spawnboss, nullptr, sargs, &exc);
+            if (!exc && retobj) {
+                spawned_vanilla = 1;
+                LOGI("Summon: SpawnBoss vanilla OK (type=%d px=(%d,%d))", type, PX, PY);
+            } else {
+                retobj = nullptr;
+                LOGI("Summon: SpawnBoss fail -> try SpawnOnPlayer");
+            }
+        }
+        if (!spawned_vanilla && g_m_npc_spawn_onplayer) {
+            int32_t myIdx2 = ReadStaticI32Field(g_main_myplayer_field, 0);
+            void* sargs2[2] = { &myIdx2, &type };
+            exc = nullptr;
+            retobj = il2::f_runtime_invoke(g_m_npc_spawn_onplayer, nullptr, sargs2, &exc);
+            if (!exc && retobj) {
+                spawned_vanilla = 1;
+                LOGI("Summon: SpawnOnPlayer vanilla OK (type=%d player=%d)", type, myIdx2);
+            } else {
+                retobj = nullptr;
+                LOGI("Summon: SpawnOnPlayer fail -> NewNPC");
+            }
+        }
+    }
+    if (!spawned_vanilla) {
     void* args[16] = {nullptr};
-    args[0] = src;
+    args[0] = &src;   // v3.40 FIX: runtime_invoke can POINTER-TO-STORAGE; truoc day truyen
+                      // src (object) nen game doc nham object header lam spawnSource rac
     args[1] = &PX;
     args[2] = &PY;
     int32_t npcTypeForNew = is_town ? 1 : type;
@@ -2104,10 +2232,10 @@ if (used < 0) {
     if (pc >= 10) args[9] = &targetVal;
     for (int i = 10; i < pc; i++) args[i] = &aiVal;
 
-    void* exc = nullptr;
     LOGI("Summon: calling NewNPC type=%d pos=(%d,%d)px src=%s",
          npcTypeForNew, PX, PY, src_name);
-    void* retobj = il2::f_runtime_invoke(g_m_npc_newnpc, nullptr, args, &exc);
+    retobj = il2::f_runtime_invoke(g_m_npc_newnpc, nullptr, args, &exc);
+    }   // v3.40: het nhanh NewNPC (khi khong dung vanilla)
 
     int32_t idx = -1;
     if (exc) {
@@ -2964,7 +3092,7 @@ static void DrawMenu() {
                                   IM_COL32(235, 240, 255, 235), 1.5f);
             }
             AddTextShadowed(dl, bfont, 16.0f, ImVec2(sb_min.x + 52.0f, fy + 4.0f), UI_TEXT, "Terraria");
-            AddTextShadowed(dl, font, 13.0f, ImVec2(sb_min.x + 52.0f, fy + 25.0f), UI_TEXT_DIM, "Mod v3.39");
+            AddTextShadowed(dl, font, 13.0f, ImVec2(sb_min.x + 52.0f, fy + 25.0f), UI_TEXT_DIM, "Mod v3.40");
         }
     }
 
@@ -3203,7 +3331,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v3.39 boss-spawn-esp-dedupe (2026-12-21) ===");
+    LOGI("=== native-lib v3.40 qb-golem-vanilla-martian-event-esp-longbox (2026-12-21) ===");
     return JNI_VERSION_1_6;
 }
 
