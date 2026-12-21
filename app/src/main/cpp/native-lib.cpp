@@ -80,6 +80,7 @@ float g_dbg_scroll_max = -1.0f;
 int g_dbg_swipe_dump = 0;     // v3.34: bat log chi tiet swipe cho harness
 // v3.34: trang thai vuot-de-cuon (file-scope de harness build gian static van on dinh)
 static bool s_swipe = false; static float s_swipe_y0 = 0.0f, s_swipe_last = 0.0f, s_swipe_was_down = 0.0f;
+static float s_scroll_target = 0.0f;   // v3.39: vi tri cuon muc tieu (low-pass cho muot)
 static int   s_scroll_tab = 0;
 static bool  s_menu_was_open = false;
 static bool g_need_restore_scroll = false;
@@ -129,6 +130,7 @@ static ImU32 LerpCol(ImU32 a, ImU32 b, float f) {
 
 struct EspTarget {
     float cx, cy; float w, h; float hp, maxhp; float dist_tiles; char name[64]; bool is_boss; ImU32 color; bool is_town;
+    int32_t net_id; bool skip;   // v3.39: skip = thanh vien phu cua boss da co khung dai dien
 };
 
 static std::vector<EspTarget> g_esp_targets;
@@ -262,6 +264,7 @@ static void* (*f_class_from_name)(void*, const char*, const char*);
 static void* (*f_field_from_name)(void*, const char*);
 static void* (*f_method_from_name)(void*, const char*, int);
 static void  (*f_field_static_get)(void*, void*);
+static void  (*f_field_static_set)(void*, void*);   // v3.39: ghi static field (event boss)
 static void  (*f_field_get_value)(void*, void*, void*);
 static void  (*f_field_set_value)(void*, void*, void*);
 static int32_t (*f_field_get_offset)(void*);
@@ -303,6 +306,7 @@ static bool init() {
     f_field_from_name     = (void* (*)(void*, const char*))dlsym(h, "il2cpp_class_get_field_from_name");
     f_method_from_name    = (void* (*)(void*, const char*, int))dlsym(h, "il2cpp_class_get_method_from_name");
     f_field_static_get    = (void (*)(void*, void*))dlsym(h, "il2cpp_field_static_get_value");
+    f_field_static_set    = (void (*)(void*, void*))dlsym(h, "il2cpp_field_static_set_value");
     f_field_get_value     = (void (*)(void*, void*, void*))dlsym(h, "il2cpp_field_get_value");
     f_field_set_value     = (void (*)(void*, void*, void*))dlsym(h, "il2cpp_field_set_value");
     f_field_get_offset    = (int32_t (*)(void*))dlsym(h, "il2cpp_field_get_offset");
@@ -313,7 +317,7 @@ static bool init() {
     f_string_len          = (int (*)(void*))dlsym(h, "il2cpp_string_length");
     f_string_chars        = (char16_t* (*)(void*))dlsym(h, "il2cpp_string_chars");
     f_string_new          = (void* (*)(const char*))dlsym(h, "il2cpp_string_new");
-    f_nested_types        = (void* (*)(void*, void**))dlsym(h, "il2cpp_class_get_nested_types");
+    f_nested_types        = (void* (*)(void**, void**))dlsym(h, "il2cpp_class_get_nested_types");
     f_class_get_name      = (const char* (*)(void*))dlsym(h, "il2cpp_class_get_name");
     f_class_namespace     = (const char* (*)(void*))dlsym(h, "il2cpp_class_get_namespace");
     f_image_class_count   = (int (*)(void*))dlsym(h, "il2cpp_image_get_class_count");
@@ -466,6 +470,15 @@ static void* g_main_screenheight_field = nullptr;
 static void* g_main_gamemenu_field = nullptr;
 static void* g_main_maxtilesx_field = nullptr;
 static void* g_main_maxtilesy_field = nullptr;
+// v3.39: state event cho boss su kien (Frost Moon / Martian Madness)
+static void* g_main_snowmoon_field = nullptr;
+static void* g_main_invasiontype_field = nullptr;
+static void* g_main_invasionsize_field = nullptr;
+static int    g_event_kind = 0;            // 0=khong, 1=snowMoon, 2=martian invasion
+static double g_event_until = 0.0;
+static uint8_t g_event_old_snowmoon = 0;
+static int32_t g_event_old_invtype = 0;
+static int32_t g_event_old_invsize = 0;
 
 static void* g_lang_npcname_field = nullptr;
 static void* g_localizedtext_value_field = nullptr;
@@ -862,6 +875,10 @@ static bool EspInitRuntime() {
     if (!g_main_gamemenu_field) g_main_gamemenu_field = il2::find_field_fuzzy(g_main_class, "gameMenu");
     if (!g_main_maxtilesx_field) g_main_maxtilesx_field = Field(g_main_class, "maxTilesX");
     if (!g_main_maxtilesy_field) g_main_maxtilesy_field = Field(g_main_class, "maxTilesY");
+    // v3.39: event state cho boss su kien
+    if (!g_main_snowmoon_field)     g_main_snowmoon_field     = Field(g_main_class, "snowMoon");
+    if (!g_main_invasiontype_field) g_main_invasiontype_field = Field(g_main_class, "invasionType");
+    if (!g_main_invasionsize_field) g_main_invasionsize_field = Field(g_main_class, "invasionSize");
 
     if (!g_main_gvm_field) g_main_gvm_field = Field(g_main_class, "GameViewMatrix");
     if (!g_main_gvm_field) g_main_gvm_field = il2::find_field_fuzzy(g_main_class, "GameViewMatrix");
@@ -930,7 +947,7 @@ static bool EspInitRuntime() {
     g_rt_ok = g_main_npc_field && g_npc_class
         && g_f_active && g_f_life && g_f_pos && haveCam;
     if (g_rt_ok) {
-        LOGI("ESP: Runtime ready! v3.30 | luCls=%d lugSP=%d gvm=%d sw=%d sh=%d dir=%d",
+        LOGI("ESP: Runtime ready! v3.39 | luCls=%d lugSP=%d gvm=%d sw=%d sh=%d dir=%d",
              g_localuser_class != nullptr, g_lugs_screenpos_field != nullptr,
              g_main_gvm_field != nullptr, g_main_screenwidth_field != nullptr,
              g_main_screenheight_field != nullptr, g_player_direction_field != nullptr);
@@ -1161,10 +1178,15 @@ static bool AnyNpcToggled() {
 
 static void ScanESPInner(float sw, float sh);
 static void SummonTick(void);
+static void DedupeEspTargets(float zoom);   // v3.39: gop khung ESP boss nhieu phan than
 
 static void ScanESP(float sw, float sh) {
-    // v3.38: skip 2 frames sau spawn để game main thread ổn định (giảm crash race)
+    // v3.38: skip frames sau spawn để game main thread ổn định (giảm crash race)
     if (g_skip_esp_frames > 0) { g_skip_esp_frames--; return; }
+    // v3.39: quét ESP 30Hz thay vì mỗi frame — giảm tải render thread, menu cuộn mượt hơn,
+    // giảm cửa sổ race với game main thread khi spam boss (nguyên nhân crash ESP+spam).
+    static unsigned int s_scan_div = 0;
+    if ((++s_scan_div & 1u) != 0u) return;   // giữ target frame trước, chỉ quét cách 1 frame
     static double s_last_fault_t = -999.0;
     g_esp_targets.clear();
     g_npc_alive = -1;
@@ -1228,7 +1250,7 @@ static void ScanESPInner(float sw, float sh) {
         s_dbg_zoom = true;
         s_last_zx = zx;
         s_last_log_t = now_t;
-        LOGI("ESP v3.30: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
+        LOGI("ESP v3.39: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
              cam.x, cam.y, zx, sw, sh, pcx, pcy);
     }
 
@@ -1330,14 +1352,18 @@ if (town) {
         t.dist_tiles = dist_tiles;
         t.is_boss = isBoss;
         t.is_town = town != 0;
+        t.net_id = netID;
         t.color = isBoss ? IM_COL32(190, 90, 255, 255)
                 : town ? IM_COL32(80, 220, 120, 255)
                 : IM_COL32(255, 150, 40, 255);
         if (got_name) snprintf(t.name, sizeof(t.name), "%s", nm);
         else snprintf(t.name, sizeof(t.name), "#%d", netID);
         g_esp_targets.push_back(t);
-        if (g_esp_targets.size() >= 200) break;
+        if (g_esp_targets.size() >= 120) break;   // v3.39: 200 -> 120 (bớt vẽ, bớt crash)
     }
+
+    // v3.39: boss nhiều phần thân (wyvern/golem/saucer/Moon Lord/Destroyer...) vẽ 1 khung
+    DedupeEspTargets(zx);
 }
 
 // ==================== SUMMON v3.30 ====================
@@ -1383,6 +1409,128 @@ static int32_t ReadStaticI32Field(void* field, int32_t def) {
     int32_t v = def;
     il2::f_field_static_get(field, &v);
     return (v > 0 && v < 1000000) ? v : def;
+}
+
+// v3.39: ghi static field (dung de bat event cho boss su kien)
+static void WriteStaticBoolField(void* field, uint8_t v) {
+    if (field && il2::f_field_static_set) il2::f_field_static_set(field, &v);
+}
+static void WriteStaticI32FieldVal(void* field, int32_t v) {
+    if (field && il2::f_field_static_set) il2::f_field_static_set(field, &v);
+}
+static int32_t ReadStaticI32Raw(void* field, int32_t def) {
+    if (!field || !il2::f_field_static_get) return def;
+    int32_t v = def;
+    il2::f_field_static_get(field, &v);
+    return v;
+}
+
+// v3.39: box spawn du lon theo tung boss (King Slime 98x92, Queen Bee 132x104,
+// Golem than 120x150 + dau, Martian Saucer) — tranh boss materialize chui vao dat
+// roi khong hoat dong/roi xuyen ban do.
+static void BossSpawnBox(int32_t type, int* hw, int* hu) {
+    *hw = 4; *hu = 8;
+    if (type == 50)       { *hw = 4; *hu = 7;  }   // King Slime
+    else if (type == 222) { *hw = 5; *hu = 7;  }   // Queen Bee
+    else if (type == 245) { *hw = 4; *hu = 14; }   // Golem (than + dau deo theo)
+    else if (type == 392) { *hw = 4; *hu = 10; }   // Martian Saucer
+}
+
+// v3.39: boss su kien (Frost Moon / Martian Madness) co AI tu bo chay/bien mat khi
+// event khong active. Bat event giup chung chien dau binh thuong; save gia tri cu
+// de tra lai sau 120s (SummonTick goi RestoreBossEvent).
+static void ActivateBossEvent(int32_t type) {
+    g_event_kind = 0;
+    if (type == 344 || type == 345 || type == 346) {
+        if (g_main_snowmoon_field) {
+            g_event_old_snowmoon = 0;
+            il2::f_field_static_get(g_main_snowmoon_field, &g_event_old_snowmoon);
+            if (!g_event_old_snowmoon) {
+                WriteStaticBoolField(g_main_snowmoon_field, 1);
+                g_event_kind = 1;
+                g_event_until = ImGui::GetTime() + 120.0;
+                LOGI("Summon: snowMoon ON cho boss giang sinh (tra lai sau 120s)");
+            }
+        }
+    } else if (type == 392) {
+        if (g_main_invasiontype_field && g_main_invasionsize_field) {
+            g_event_old_invtype = ReadStaticI32Raw(g_main_invasiontype_field, 0);
+            g_event_old_invsize = ReadStaticI32Raw(g_main_invasionsize_field, 0);
+            if (g_event_old_invtype != 4) {
+                WriteStaticI32FieldVal(g_main_invasiontype_field, 4);
+                WriteStaticI32FieldVal(g_main_invasionsize_field, 300);
+                g_event_kind = 2;
+                g_event_until = ImGui::GetTime() + 120.0;
+                LOGI("Summon: martian invasion ON cho Martian Saucer (old type=%d size=%d)",
+                     g_event_old_invtype, g_event_old_invsize);
+            }
+        }
+    }
+}
+static void RestoreBossEvent(void) {
+    if (!g_event_kind) return;
+    if (ImGui::GetTime() < g_event_until) return;
+    if (g_event_kind == 1) {
+        WriteStaticBoolField(g_main_snowmoon_field, g_event_old_snowmoon ? 1 : 0);
+        LOGI("Summon: snowMoon OFF (tra lai trang thai cu)");
+    } else {
+        WriteStaticI32FieldVal(g_main_invasiontype_field, g_event_old_invtype);
+        WriteStaticI32FieldVal(g_main_invasionsize_field, g_event_old_invsize);
+        LOGI("Summon: martian invasion OFF (tra lai trang thai cu)");
+    }
+    g_event_kind = 0;
+}
+
+// v3.39: nhom phan than cung 1 boss (ID lay tu NPCID cua game dump)
+// -> ESP chi ve 1 khung/boss thay vi ca chuc khung cho wyvern/golem/saucer/Moon Lord.
+static int EspGroupHead(int32_t netID) {
+    static const int kEspBossGroups[][8] = {
+        {13, 14, 15, 0, 0, 0, 0, 0},            // Eater of Worlds
+        {87, 88, 89, 90, 91, 92, 0, 0},         // Wyvern (dau/chan/than/duoi)
+        {113, 114, 0, 0, 0, 0, 0, 0},           // Wall of Flesh + mat
+        {127, 128, 129, 130, 131, 0, 0, 0},     // Skeletron Prime + tay
+        {134, 135, 136, 139, 0, 0, 0, 0},       // Destroyer + probes
+        {245, 246, 247, 248, 249, 0, 0, 0},     // Golem than/dau/2 ban tay
+        {262, 263, 264, 0, 0, 0, 0, 0},         // Plantera + tentacles
+        {266, 267, 0, 0, 0, 0, 0, 0},           // Brain of Cthulhu + creepers
+        {392, 393, 394, 395, 0, 0, 0, 0},       // Martian Saucer (than/ten/cannon/core)
+        {396, 397, 398, 399, 400, 0, 0, 0},     // Moon Lord
+        {477, 478, 479, 0, 0, 0, 0, 0}          // Mothron + trung + spawn
+    };
+    for (int gi = 0; gi < (int)(sizeof(kEspBossGroups) / sizeof(kEspBossGroups[0])); gi++)
+        for (int ki = 0; ki < 8 && kEspBossGroups[gi][ki]; ki++)
+            if (kEspBossGroups[gi][ki] == netID) return kEspBossGroups[gi][0];
+    return -1;
+}
+
+// Gop target: cung nhom + gan nhau (nguyen tac chain) -> giu lai phan lon nhat.
+// Nhieu boss cung loai spawn xa nhau van giu nguyen khung rieng.
+static void DedupeEspTargets(float zoom) {
+    int n = (int)g_esp_targets.size();
+    if (n <= 1) return;
+    if (n > 200) n = 200;
+    int grp[256];
+    for (int i = 0; i < n; i++) {
+        int32_t id = g_esp_targets[i].net_id;
+        int h = (id > 0) ? EspGroupHead(id) : -1;
+        grp[i] = h;
+    }
+    float maxd = 900.0f * (zoom > 0.01f ? zoom : 1.0f);
+    for (int i = 0; i < n; i++) {
+        if (grp[i] < 0 || g_esp_targets[i].skip) continue;
+        for (int j = i + 1; j < n; j++) {
+            if (grp[j] != grp[i] || g_esp_targets[j].skip) continue;
+            float dx = g_esp_targets[i].cx - g_esp_targets[j].cx;
+            float dy = g_esp_targets[i].cy - g_esp_targets[j].cy;
+            if (dx * dx + dy * dy > maxd * maxd) continue;
+            float ai = g_esp_targets[i].w * g_esp_targets[i].h;
+            float aj = g_esp_targets[j].w * g_esp_targets[j].h;
+            int keep = (aj > ai) ? j : i;
+            int drop = (keep == i) ? j : i;
+            g_esp_targets[drop].skip = true;
+            if (drop == i) break;   // i bi drop -> sang target khac
+        }
+    }
 }
 
 static const SummonEntry kSummonTown[] = {
@@ -1834,8 +1982,10 @@ static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
 
     int hw = is_town ? 1 : 2;
 int hu = is_town ? 3 : (is_boss ? 5 : 4);
-// v3.38: King Slime 98x92, Queen Bee 132x104, Golem 120x150, MoonLord 100x100 — cần box lớn
-if (is_boss) { hw = 4; hu = 8; }
+// v3.39: box spawn đủ lớn theo từng boss (King Slime 98x92, Queen Bee 132x104,
+// Golem 120x150+dầu, Martian Saucer) — boss to mà box nhỏ sẽ spawn chui vào đất
+// => đứng im / xuyên bản đồ / không hoạt động.
+if (is_boss) BossSpawnBox(type, &hw, &hu);
 
     int32_t cand[9][2];
     int32_t stag = (int32_t)(s_spawn_stagger % 5);
@@ -1886,6 +2036,8 @@ if (used < 0) {
 }
     s_spawn_stagger = (s_spawn_stagger + 1) % 25;
 
+    if (is_boss) ActivateBossEvent(type);   // v3.39: boss sự kiện cần event active mới không bỏ chạy
+
     int pc = il2::f_method_get_param_count ? il2::f_method_get_param_count(g_m_npc_newnpc) : 10;
     if (pc < 4 || pc > 16) { g_in_esp_scan = 0; return false; }
 
@@ -1926,17 +2078,22 @@ if (used < 0) {
         }
     }
 
-    int32_t TX = X / 16;
-    int32_t TY = Y / 16;
-    if (TX < 2) TX = 2;
-    if (TX > mtx - 3) TX = mtx - 3;
-    if (TY < 3) TY = 3;
-    if (TY > mty - 3) TY = mty - 3;
+    // v3.39 FIX QUAN TRỌNG: NewNPC nhận TỌA ĐỘ PIXEL, không phải tile!
+    // Trước đây code truyền X/16,Y/16 => NewNPC đặt boss ở gần gốc bản đồ (sky rìa thế giới),
+    // phần write vị trí sau spawn mới kéo về trước mặt — vì vậy nhiều boss (King Slime,
+    // Queen Bee, Golem, Martian Saucer) init/assemble sai chỗ, xuất hiện ngoài bản đồ
+    // hoặc tự biến mất. Bây giờ NewNPC chạy đúng tại điểm trước mặt người chơi.
+    int32_t PX = X;
+    int32_t PY = Y - 24;   // NewNPC lấy tâm: hạ ~nửa chiều cao để chân boss nằm đúng Y
+    if (PX < 64) PX = 64;
+    if (PX > mtx * 16 - 64) PX = mtx * 16 - 64;
+    if (PY < 64) PY = 64;
+    if (PY > mty * 16 - 64) PY = mty * 16 - 64;
 
     void* args[16] = {nullptr};
     args[0] = src;
-    args[1] = &TX;
-    args[2] = &TY;
+    args[1] = &PX;
+    args[2] = &PY;
     int32_t npcTypeForNew = is_town ? 1 : type;
     args[3] = &npcTypeForNew;
     if (pc >= 5)  args[4] = &startVal;
@@ -1948,8 +2105,8 @@ if (used < 0) {
     for (int i = 10; i < pc; i++) args[i] = &aiVal;
 
     void* exc = nullptr;
-    LOGI("Summon: calling NewNPC type=%d tile=(%d,%d) src=%s",
-         npcTypeForNew, TX, TY, src_name);
+    LOGI("Summon: calling NewNPC type=%d pos=(%d,%d)px src=%s",
+         npcTypeForNew, PX, PY, src_name);
     void* retobj = il2::f_runtime_invoke(g_m_npc_newnpc, nullptr, args, &exc);
 
     int32_t idx = -1;
@@ -2130,20 +2287,20 @@ if (used < 0) {
     // v3.38: pin boss 5s + set target=myPlayer (fix King Slime teleport, Martian Saucer fly, Christmas đứng im)
     g_pin_idx = idx; g_pin_type = (ntype != 0) ? ntype : type;
     g_pin_px = px; g_pin_py = py;
-    g_pin_until = ImGui::GetTime() + 5.0;
+    g_pin_until = ImGui::GetTime() + 8.0;
     g_pin_active = 1;
     if (!g_f_npc_target) g_f_npc_target = Field(g_npc_class, "target");
     if (g_f_npc_target && il2::f_field_set_value) {
         int32_t myIdx = ReadStaticI32Field(g_main_myplayer_field, 0);
         il2::f_field_set_value(npcObj, g_f_npc_target, &myIdx);
     }
-    LOGI("Summon: boss #%d pinned 5s target=myPlayer", idx);
+    LOGI("Summon: boss #%d pinned 8s target=myPlayer", idx);
 } else {
     g_pin_active = 0; g_pin_idx = -1;
 }
     snprintf(g_summon_msg, sizeof(g_summon_msg), "OK #%d type=%d", idx, type);
     snprintf(g_dbg_line, sizeof(g_dbg_line), "#%d pos=(%.0f,%.0f)", idx, px, py);
-    g_skip_esp_frames = 2;   // v3.38: skip ESP 2 frame sau spawn
+    g_skip_esp_frames = 10;  // v3.39: skip ESP ~10 frame sau spawn (giảm race khi boss tự assemble)
     g_in_esp_scan = 0;
     return true;
 }
@@ -2165,12 +2322,16 @@ static void SummonTick(void) {
         if (g_f_npc_active) { ReadU8(npcObj, g_f_npc_active, &act); if (!act) break; }
         int32_t ty = 0;
         if (g_f_npc_type) { ReadI32(npcObj, g_f_npc_type, &ty); if (ty != 0 && ty != g_pin_type) break; }
+        RestoreBossEvent();   // v3.39: tra lai event khi het thoi gian
         V2 pv; pv.x = 0.0f; pv.y = 0.0f;
         if (g_f_pos && il2::f_field_get_value) il2::f_field_get_value(npcObj, g_f_pos, &pv);
 double now = ImGui::GetTime();
 float dx = pv.x - g_pin_px, dy = pv.y - g_pin_py;
 float d2 = dx * dx + dy * dy;
-bool yanked = d2 > 400.0f * 400.0f;
+// v3.39: chi keo boss ve khi NO BI DI QUA XA (1500px) — 400px cu sang chan AI boss nhanh
+// (Ice Queen dash, saucer bay) => boss dung im nhu bi dong bang. Boss di chuyen binh
+// thuong thi giu nguyen.
+bool yanked = d2 > 1500.0f * 1500.0f;
 // v3.38: reset target=myPlayer mỗi frame pin (boss AI chase player, không bay lung tung)
 if (now < g_pin_until) {
     if (!g_f_npc_target) g_f_npc_target = Field(g_npc_class, "target");
@@ -2362,6 +2523,7 @@ static void RunESP() {
 
     for (size_t i = 0; i < g_esp_targets.size(); i++) {
         EspTarget& e = g_esp_targets[i];
+        if (e.skip) continue;   // v3.39: phan than phu da gop vao khung dai dien
         bool offscr = (e.cx + e.w * 0.5f < 0.0f || e.cx - e.w * 0.5f > sw ||
                        e.cy + e.h * 0.5f < 0.0f || e.cy - e.h * 0.5f > sh);
 
@@ -2391,25 +2553,21 @@ static void RunESP() {
         }
     }
 
-    if (esp_enemy_count && esp_enabled) {
+    // v3.39: dem Enemies chi tinh target that (bo phan than da gop, bo NPC lang),
+    // chi hien KHI VAO GAME (khong ve tren man hinh chinh/loading nua),
+    // bo vien den khung ngoai chu — chi giu bong chu mem cho de doc.
+    if (esp_enemy_count && esp_enabled && !IsInGameMenu()) {
+        int cnt = 0;
+        for (size_t i = 0; i < g_esp_targets.size(); i++)
+            if (!g_esp_targets[i].skip && !g_esp_targets[i].is_town) cnt++;
         char count_str[64];
-        snprintf(count_str, sizeof(count_str), "Enemies: %d", (int)g_esp_targets.size());
+        snprintf(count_str, sizeof(count_str), "Enemies: %d", cnt);
         float ts = 28.0f;
         ImVec2 t_size = font->CalcTextSizeA(ts, 100000.0f, 0.0f, count_str);
         ImVec2 t_pos(sw * 0.5f - t_size.x * 0.5f, 50.0f);
-        const ImU32 col_sh = IM_COL32(0, 0, 0, 255);
-        dl->AddText(font, ts, ImVec2(t_pos.x + 2.0f, t_pos.y), col_sh, count_str);
-        dl->AddText(font, ts, ImVec2(t_pos.x - 2.0f, t_pos.y), col_sh, count_str);
-        dl->AddText(font, ts, ImVec2(t_pos.x, t_pos.y + 2.0f), col_sh, count_str);
-        dl->AddText(font, ts, ImVec2(t_pos.x, t_pos.y - 2.0f), col_sh, count_str);
-        dl->AddText(font, ts, ImVec2(t_pos.x + 1.4f, t_pos.y + 1.4f), col_sh, count_str);
-        dl->AddText(font, ts, ImVec2(t_pos.x - 1.4f, t_pos.y + 1.4f), col_sh, count_str);
-        dl->AddText(font, ts, ImVec2(t_pos.x + 1.4f, t_pos.y - 1.4f), col_sh, count_str);
-        dl->AddText(font, ts, ImVec2(t_pos.x - 1.4f, t_pos.y - 1.4f), col_sh, count_str);
+        dl->AddText(font, ts, ImVec2(t_pos.x + 1.5f, t_pos.y + 1.5f), IM_COL32(0, 0, 0, 150), count_str);
         dl->AddText(font, ts, t_pos, COL_ENEMY_COUNT, count_str);
-        dl->AddText(font, ts, ImVec2(t_pos.x + 1.0f, t_pos.y), COL_ENEMY_COUNT, count_str);
     }
-    g_esp_targets.clear();
 }
 
 static void native_crash_handler(int sig) {
@@ -2786,7 +2944,7 @@ static void DrawMenu() {
         AddTextCrisp(dl, bfont, fs2, ImVec2(bmin.x + 42.0f, (bmin.y + bmax.y - tsz2.y) * 0.5f), text_col, label, true);
         nav_y = bmax.y + 5.0f;
         if (pressed) current_tab = id;
-    };    
+    };
     NavItem("ESP", 0, "VISUALS");
     NavItem("Aim", 1, "COMBAT");
     NavItem("Function", 2, "MISC");
@@ -2806,7 +2964,7 @@ static void DrawMenu() {
                                   IM_COL32(235, 240, 255, 235), 1.5f);
             }
             AddTextShadowed(dl, bfont, 16.0f, ImVec2(sb_min.x + 52.0f, fy + 4.0f), UI_TEXT, "Terraria");
-            AddTextShadowed(dl, font, 13.0f, ImVec2(sb_min.x + 52.0f, fy + 25.0f), UI_TEXT_DIM, "Mod v3.38");
+            AddTextShadowed(dl, font, 13.0f, ImVec2(sb_min.x + 52.0f, fy + 25.0f), UI_TEXT_DIM, "Mod v3.39");
         }
     }
 
@@ -2829,6 +2987,7 @@ static void DrawMenu() {
         }
         g_dbg_scroll_y = ImGui::GetScrollY();
         g_dbg_scroll_max = ImGui::GetScrollMaxY();
+        s_scroll_target = ImGui::GetScrollY();   // v3.39: dong bo target khi doi tab/mo lai menu
         // v3.34: VUOT DE CUON THAT — keo tay len/xuong trong vung noi dung de cuon
         // menu (ke ca khi bat dau tay tren 1 dong toggle); tap nhe <6px van la bam.
         // v3.34 fix: DUNG rect test thay IsWindowHovered — khi bat dau vuot tren 1
@@ -2843,29 +3002,50 @@ static void DrawMenu() {
 bool modal_open = ImGui::GetTopMostPopupModal() != nullptr;
 bool down = ImGui::IsMouseDown(0);
 bool was_down = (s_swipe_was_down != 0.0f);
+float sdt = io_s.DeltaTime;
+if (sdt <= 0.0f || sdt > 0.1f) sdt = 1.0f / 60.0f;
 if (down && !was_down) {
     s_swipe = false; s_swipe_y0 = io_s.MousePos.y; s_swipe_last = io_s.MousePos.y;
+    s_scroll_target = ImGui::GetScrollY();
     g_scroll_vel = 0.0f; g_scroll_momentum = false;
 }
 s_swipe_was_down = down ? 1.0f : 0.0f;
 if (in_child && !modal_open && down) {
-    if (!s_swipe && ImFabs(io_s.MousePos.y - s_swipe_y0) > 6.0f) s_swipe = true;
+    if (!s_swipe && ImFabs(io_s.MousePos.y - s_swipe_y0) > 6.0f) {
+        s_swipe = true;
+        s_scroll_target = ImGui::GetScrollY();
+    }
     if (s_swipe) {
         float dy = io_s.MousePos.y - s_swipe_last;
-        if (dy != 0.0f) {
-            ImGui::SetScrollY(ImGui::GetScrollY() - dy);
-            g_scroll_vel = dy;   // v3.38: nhớ velocity cho momentum
-        }
         s_swipe_last = io_s.MousePos.y;
+        if (dy != 0.0f) {
+            s_scroll_target -= dy;
+            g_scroll_vel = dy * 0.8f + g_scroll_vel * 0.2f;  // vel lam phang cho momentum
+        }
     }
 } else if (!down) s_swipe = false;
-// v3.38: momentum sau khi nhả tay — mượt hơn, không dừng đột ngột
+// v3.39: cuon MUOT — khong set scroll truc tiep tung px cua ngon tay nua (nguyen nhan
+// menu khung khi ngon tay rung/nhay sample). Chi di chuyen dan dan ve target qua lerp,
+// ty le theo dt nen khong phu thuoc fps. Giu nguyen nhung gi cu: vuot >6px moi cuon,
+// tap nhe van la bam, momentum sau khi nha tay.
+float scroll_k = fminf(1.0f, sdt * 30.0f);
+float scroll_max = ImGui::GetScrollMaxY();
+if (s_scroll_target < 0.0f) s_scroll_target = 0.0f;
+if (s_scroll_target > scroll_max) s_scroll_target = scroll_max;
+if (down && s_swipe) {
+    float cur = ImGui::GetScrollY();
+    ImGui::SetScrollY(cur + (s_scroll_target - cur) * scroll_k);
+}
 if (!down && was_down && ImFabs(g_scroll_vel) > 8.0f) {
     g_scroll_momentum = true;
 }
 if (g_scroll_momentum && !down) {
-    ImGui::SetScrollY(ImGui::GetScrollY() - g_scroll_vel);
-    g_scroll_vel *= 0.88f;
+    s_scroll_target -= g_scroll_vel * (sdt * 60.0f);
+    g_scroll_vel *= expf(-sdt * 6.0f);
+    if (s_scroll_target < 0.0f) s_scroll_target = 0.0f;
+    if (s_scroll_target > scroll_max) s_scroll_target = scroll_max;
+    float cur = ImGui::GetScrollY();
+    ImGui::SetScrollY(cur + (s_scroll_target - cur) * scroll_k);
     if (ImFabs(g_scroll_vel) < 0.3f) {
         g_scroll_momentum = false;
         g_scroll_vel = 0.0f;
@@ -2891,7 +3071,6 @@ if (g_scroll_momentum && !down) {
             CustomCheckbox("HP Text", &esp_settings[4]);
             CustomCheckbox("Names", &esp_settings[5]);
             CustomCheckbox("Distance", &esp_settings[6]);
-            CustomCheckbox("Boss Ind", &esp_settings[7]);
             const char* line_pos_items[] = { "Top", "Center", "Bottom" };
             ImGui::Dummy(ImVec2(0, 2));
             ImGui::AlignTextToFramePadding();
@@ -3024,7 +3203,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v3.38 boss-fix-twins-momentum (2026-12-21) ===");
+    LOGI("=== native-lib v3.39 boss-spawn-esp-dedupe (2026-12-21) ===");
     return JNI_VERSION_1_6;
 }
 
