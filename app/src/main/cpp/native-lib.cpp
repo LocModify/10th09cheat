@@ -939,7 +939,7 @@ static bool EspInitRuntime() {
     g_rt_ok = g_main_npc_field && g_npc_class
         && g_f_active && g_f_life && g_f_pos && haveCam;
     if (g_rt_ok) {
-        LOGI("ESP: Runtime ready! v3.42 | luCls=%d lugSP=%d gvm=%d sw=%d sh=%d dir=%d",
+        LOGI("ESP: Runtime ready! v3.43 | luCls=%d lugSP=%d gvm=%d sw=%d sh=%d dir=%d",
              g_localuser_class != nullptr, g_lugs_screenpos_field != nullptr,
              g_main_gvm_field != nullptr, g_main_screenwidth_field != nullptr,
              g_main_screenheight_field != nullptr, g_player_direction_field != nullptr);
@@ -1242,7 +1242,7 @@ static void ScanESPInner(float sw, float sh) {
         s_dbg_zoom = true;
         s_last_zx = zx;
         s_last_log_t = now_t;
-        LOGI("ESP v3.42: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
+        LOGI("ESP v3.43: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
              cam.x, cam.y, zx, sw, sh, pcx, pcy);
     }
 
@@ -2020,7 +2020,7 @@ int hu = is_town ? 3 : (is_boss ? 5 : 4);
 // => đứng im / xuyên bản đồ / không hoạt động.
 if (is_boss) BossSpawnBox(type, &hw, &hu);
 
-    int32_t cand[9][2];
+    int32_t cand[12][2];   // v3.43: 12 o cho Golem (them 3 o troi cao 50 tiles)
     int32_t stag = (int32_t)(s_spawn_stagger % 5);
     if (is_town) {
         int32_t d0 = 64 + (int32_t)(s_spawn_stagger % 3) * 32;
@@ -2038,6 +2038,15 @@ if (is_boss) BossSpawnBox(type, &hw, &hu);
             { -d0 - 128, -96}, { 0, -480}, { d0 + 256, -128}
         };
         memcpy(cand, C, sizeof(C));
+        // v3.43: Golem can box 9x14 tiles — rat de khong tim du o quanh player.
+        // Them 3 ung vien TROI CAO (50 tiles = 800px): tro troi tren troi roi xuong
+        // dat dung cho, chan tron viec box search that bai => fallback cham dat =>
+        // golem ket vao block (hien tuong wiki golem stuck).
+        if (type == 245) {
+            cand[9][0] = 0;     cand[9][1] = -800;
+            cand[10][0] = d0;   cand[10][1] = -800;
+            cand[11][0] = -d0;  cand[11][1] = -800;
+        }
     } else {
         int32_t d0 = 160 + (stag % 5) * 32;
         int32_t C[9][2] = {
@@ -2050,7 +2059,8 @@ if (is_boss) BossSpawnBox(type, &hw, &hu);
 
     int32_t X = 0, Y = 0;
     int used = -1;
-    for (int c = 0; c < 9; c++) {
+    int nc = (is_boss && type == 245) ? 12 : 9;   // v3.43: golem co them 3 o troi cao
+    for (int c = 0; c < nc; c++) {
         int32_t cx = (int32_t)(pcx + dir * cand[c][0]);
         int32_t fy = (int32_t)(feetY + cand[c][1]);
         if (SpawnBoxFree(cx, fy, hw, hu, mtx, mty)) { X = cx; Y = fy; used = c; break; }
@@ -2122,18 +2132,19 @@ if (used < 0) {
     if (PY < 64) PY = 64;
     if (PY > mty * 16 - 64) PY = mty * 16 - 64;
 
-    // v3.40: Queen Bee (222) + Golem (245) -> trieu hoi bang ham VANILLA cua game
-    // (SpawnBoss double,double,int / SpawnOnPlayer int,int — da kiem tra dung kieu tham
-    // so) de init AI + vi tri giong nhu trieu hoi bang item that. Loi hoac khong co
-    // ham -> tu quay ve duong NewNPC ben duoi (da fix &src).
+    // v3.43: chi Queen Bee (222) con di duong VANILLA (SpawnOnPlayer) — da chay dung.
+    // GOLEM (245) TRO VE DUONG NewNPC: SpawnOnPlayer dat boss tai player.Center +- 60px
+    // => than Golem 150px bi vui ~4 tiles DUOI DAT (wiki: "terrain ... cause Golem to
+    // get stuck ... unable to jump around"). Bee song sot vi la boss BAY tu chui ra
+    // khoi block; Golem la boss di bo => ket dat luon, ke nhu khong spawn. NewNPC +
+    // box search 9x14 tiles da validate trong thoang => golem dung hoan toan tren mat
+    // dat giong nhu dung tren altar.
     void* exc = nullptr;
     void* retobj = nullptr;
     int spawned_vanilla = 0;
-    // v3.41: Bee (222) / Golem (245) / Frost (344/345/346) -> ham VANILLA cua game,
-    // dung dung signature (SpawnOnPlayer 6 ts, SpawnBoss 8 ts — xem EnsureSummonReady).
-    // LUU Y: ca 2 ham tra VOID => runtime_invoke TRA nullptr; khong duoc dung retobj
-    // de xet thanh cong (bug che giau trong v3.40), chi tin exc == null.
-    if (is_boss && (type == 222 || type == 245)) {
+    // LUU Y: SpawnOnPlayer tra VOID => runtime_invoke TRA nullptr; khong duoc dung
+    // retobj de xet thanh cong, chi tin exc == null.
+    if (is_boss && type == 222) {
         int32_t myIdx2 = ReadStaticI32Field(g_main_myplayer_field, 0);
         if (g_m_npc_spawn_onplayer) {
             float zai = 0.0f;
@@ -2397,7 +2408,8 @@ if (used < 0) {
 } else {
     g_pin_active = 0; g_pin_idx = -1;
 }
-    snprintf(g_summon_msg, sizeof(g_summon_msg), "OK #%d type=%d", idx, type);
+    snprintf(g_summon_msg, sizeof(g_summon_msg), "OK #%d type=%d box=%d @%d,%d",
+             idx, type, used, X, Y);
     snprintf(g_dbg_line, sizeof(g_dbg_line), "#%d pos=(%.0f,%.0f)", idx, px, py);
     g_skip_esp_frames = 10;  // v3.39: skip ESP ~10 frame sau spawn (giảm race khi boss tự assemble)
     g_in_esp_scan = 0;
@@ -3062,7 +3074,7 @@ static void DrawMenu() {
                                   IM_COL32(235, 240, 255, 235), 1.5f);
             }
             AddTextShadowed(dl, bfont, 16.0f, ImVec2(sb_min.x + 52.0f, fy + 4.0f), UI_TEXT, "Terraria");
-            AddTextShadowed(dl, font, 13.0f, ImVec2(sb_min.x + 52.0f, fy + 25.0f), UI_TEXT_DIM, "Mod v3.42");
+            AddTextShadowed(dl, font, 13.0f, ImVec2(sb_min.x + 52.0f, fy + 25.0f), UI_TEXT_DIM, "Mod v3.43");
         }
     }
 
@@ -3301,7 +3313,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v3.42 no-event-boss-no-yank-golem (2026-12-21) ===");
+    LOGI("=== native-lib v3.43 golem-newnpc-skybox (2026-12-21) ===");
     return JNI_VERSION_1_6;
 }
 
