@@ -515,6 +515,9 @@ static void* g_player_height_field = nullptr;
 static volatile int  g_scan_stage = 0;
 static volatile int  g_npc_len = -1;
 static volatile int  g_npc_alive = -1;
+static volatile int  g_skip_esp_frames = 0;   // v3.38: skip ESP after summon (giảm race với game main thread)
+static volatile float g_scroll_vel = 0.0f;    // v3.38: scroll momentum velocity
+static volatile bool  g_scroll_momentum = false;
 
 static bool g_rt_ok = false;
 static bool g_thread_attached = false;
@@ -1160,6 +1163,8 @@ static void ScanESPInner(float sw, float sh);
 static void SummonTick(void);
 
 static void ScanESP(float sw, float sh) {
+    // v3.38: skip 2 frames sau spawn để game main thread ổn định (giảm crash race)
+    if (g_skip_esp_frames > 0) { g_skip_esp_frames--; return; }
     static double s_last_fault_t = -999.0;
     g_esp_targets.clear();
     g_npc_alive = -1;
@@ -1356,6 +1361,7 @@ static void* g_m_npc_setgivenname = nullptr;
 static void* g_m_npc_townuniq = nullptr;
 static void* g_f_npc_active = nullptr;
 static void* g_f_npc_type = nullptr;
+static void* g_f_npc_target = nullptr;
 static void* g_f_npc_whoami = nullptr;
 static void* g_f_npc_variation = nullptr;
 static void* g_f_npc_givenname = nullptr;
@@ -1410,7 +1416,7 @@ static const SummonEntry kSummonBoss[] = {
     {"King Slime", 50}, {"Eye of Cthulhu", 4}, {"Eater of Worlds", 13},
     {"Brain of Cthulhu", 266}, {"Queen Bee", 222}, {"Deerclops", 668},
     {"Skeletron", 35}, {"Dark Mage", 564}, {"Wall of Flesh", 113},
-    {"Queen Slime", 657}, {"Retinazer", 125}, {"Spazmatism", 126},
+    {"Queen Slime", 657}, {"The Twins", 125},
     {"The Destroyer", 134}, {"Skeletron Prime", 127}, {"Ogre", 576},
     {"Betsy", 551}, {"Plantera", 262}, {"Mothron", 477}, {"Golem", 245},
     {"Duke Fishron", 370}, {"Empress of Light", 636},
@@ -1827,7 +1833,9 @@ static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
     int32_t mty = ReadStaticI32Field(g_main_maxtilesy_field, 2400);
 
     int hw = is_town ? 1 : 2;
-    int hu = is_town ? 3 : (is_boss ? 5 : 4);
+int hu = is_town ? 3 : (is_boss ? 5 : 4);
+// v3.38: King Slime 98x92, Queen Bee 132x104, Golem 120x150, MoonLord 100x100 — cần box lớn
+if (is_boss) { hw = 4; hu = 8; }
 
     int32_t cand[9][2];
     int32_t stag = (int32_t)(s_spawn_stagger % 5);
@@ -1864,18 +1872,18 @@ static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
         int32_t fy = (int32_t)(feetY + cand[c][1]);
         if (SpawnBoxFree(cx, fy, hw, hu, mtx, mty)) { X = cx; Y = fy; used = c; break; }
     }
-    if (used < 0) {
-        int32_t cx = (int32_t)(pcx);
-        int32_t fy = (int32_t)(feetY);
-        int32_t tcx = cx / 16, tfy = fy / 16;
-        if (tcx < 2) tcx = 2;
-        if (tcx > mtx - 3) tcx = mtx - 3;
-        if (tfy < 3) tfy = 3;
-        if (tfy > mty - 3) tfy = mty - 3;
-        X = tcx * 16;
-        Y = tfy * 16;
-        LOGI("Summon: khong tim duoc cho trong -> fallback clamp (%d,%d)", X, Y);
-    }
+if (used < 0) {
+    // v3.38: fallback đúng vị trí player feet (chỗ player đứng là chỗ trống chắc chắn)
+    int32_t tcx = (int32_t)(pcx / 16);
+    int32_t tfy = (int32_t)(feetY / 16);
+    if (tcx < 2) tcx = 2;
+    if (tcx > mtx - 3) tcx = mtx - 3;
+    if (tfy < 3) tfy = 3;
+    if (tfy > mty - 3) tfy = mty - 3;
+    X = tcx * 16;
+    Y = tfy * 16;
+    LOGI("Summon: no space, fallback to player feet (%d,%d)", X, Y);
+}
     s_spawn_stagger = (s_spawn_stagger + 1) % 25;
 
     int pc = il2::f_method_get_param_count ? il2::f_method_get_param_count(g_m_npc_newnpc) : 10;
@@ -2114,16 +2122,28 @@ static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
             if (g_npc_hometiley_field)   il2::f_field_set_value(npcObj, g_npc_hometiley_field, &ty);
         }
         g_pin_idx = idx; g_pin_type = (ntype != 0) ? ntype : type;
-        g_pin_px = px; g_pin_py = py;
-        g_pin_until = ImGui::GetTime() + 2.0;
-        g_pin_active = 1;
-        LOGI("Summon: town #%d pos=(%.0f,%.0f) home=(%d,%d)", idx, px, py, tx, ty);
-    } else {
-        g_pin_active = 0; g_pin_idx = -1;
+    g_pin_px = px; g_pin_py = py;
+    g_pin_until = ImGui::GetTime() + 2.0;
+    g_pin_active = 1;
+    LOGI("Summon: town #%d pos=(%.0f,%.0f) home=(%d,%d)", idx, px, py, tx, ty);
+} else if (is_boss) {
+    // v3.38: pin boss 5s + set target=myPlayer (fix King Slime teleport, Martian Saucer fly, Christmas đứng im)
+    g_pin_idx = idx; g_pin_type = (ntype != 0) ? ntype : type;
+    g_pin_px = px; g_pin_py = py;
+    g_pin_until = ImGui::GetTime() + 5.0;
+    g_pin_active = 1;
+    if (!g_f_npc_target) g_f_npc_target = Field(g_npc_class, "target");
+    if (g_f_npc_target && il2::f_field_set_value) {
+        int32_t myIdx = ReadStaticI32Field(g_main_myplayer_field, 0);
+        il2::f_field_set_value(npcObj, g_f_npc_target, &myIdx);
     }
-
+    LOGI("Summon: boss #%d pinned 5s target=myPlayer", idx);
+} else {
+    g_pin_active = 0; g_pin_idx = -1;
+}
     snprintf(g_summon_msg, sizeof(g_summon_msg), "OK #%d type=%d", idx, type);
     snprintf(g_dbg_line, sizeof(g_dbg_line), "#%d pos=(%.0f,%.0f)", idx, px, py);
+    g_skip_esp_frames = 2;   // v3.38: skip ESP 2 frame sau spawn
     g_in_esp_scan = 0;
     return true;
 }
@@ -2147,14 +2167,21 @@ static void SummonTick(void) {
         if (g_f_npc_type) { ReadI32(npcObj, g_f_npc_type, &ty); if (ty != 0 && ty != g_pin_type) break; }
         V2 pv; pv.x = 0.0f; pv.y = 0.0f;
         if (g_f_pos && il2::f_field_get_value) il2::f_field_get_value(npcObj, g_f_pos, &pv);
-        double now = ImGui::GetTime();
-        float dx = pv.x - g_pin_px, dy = pv.y - g_pin_py;
-        float d2 = dx * dx + dy * dy;
-        bool yanked = d2 > 400.0f * 400.0f;
-        if (now < g_pin_until && yanked) {
-            WriteV2Raw(npcObj, g_off_pos, g_pin_px, g_pin_py);
-        }
-        if (now > g_pin_until + 8.0) g_pin_active = 0;
+double now = ImGui::GetTime();
+float dx = pv.x - g_pin_px, dy = pv.y - g_pin_py;
+float d2 = dx * dx + dy * dy;
+bool yanked = d2 > 400.0f * 400.0f;
+// v3.38: reset target=myPlayer mỗi frame pin (boss AI chase player, không bay lung tung)
+if (now < g_pin_until) {
+    if (!g_f_npc_target) g_f_npc_target = Field(g_npc_class, "target");
+    if (g_f_npc_target && il2::f_field_set_value) {
+        int32_t myIdx = ReadStaticI32Field(g_main_myplayer_field, 0);
+        il2::f_field_set_value(npcObj, g_f_npc_target, &myIdx);
+    }
+}
+if (now < g_pin_until && yanked) {
+    WriteV2Raw(npcObj, g_off_pos, g_pin_px, g_pin_py);
+}        if (now > g_pin_until + 8.0) g_pin_active = 0;
     } while (0);
     g_in_esp_scan = 0;
 }
@@ -2242,44 +2269,60 @@ static void DrawSummonTab() {
     static HoldState s_holds[96];
     static int s_hold_n = 0;
     auto Grid = [](const SummonEntry* entries, int count, bool is_town, bool is_boss, ImU32 theme) {
-        float spacing = 6.0f;
-        float col_w = (ImGui::GetContentRegionAvail().x - spacing) * 0.5f;
-        if (col_w < 100.0f) col_w = 100.0f;
-        for (int i = 0; i < count; i++) {
-            ImGui::PushID(i);
-            bool clicked = SummonButton(entries[i].name, ImVec2(col_w, 58), 22.0f, theme);
-            bool held = ImGui::IsItemActive();
-            ImGuiID bid = ImGui::GetItemID();
-            HoldState* hs = nullptr;
-            for (int h = 0; h < s_hold_n; h++)
-                if (s_holds[h].id == bid) { hs = &s_holds[h]; break; }
-            if (!hs && s_hold_n < 96) {
-                hs = &s_holds[s_hold_n++];
-                hs->id = bid; hs->next_t = 0.0; hs->fired = false;
-            }
-            if (hs) {
-                double now = ImGui::GetTime();
-                if (held) {
-                    if (hs->next_t <= 0.0) hs->next_t = now + 0.35;
-                    if (now >= hs->next_t) {
-                        hs->fired = true;
-                        hs->next_t = now + 0.12;
-                        if (!UiTapBlocked() && !s_swipe) SummonNpc(entries[i].id, is_town, is_boss); // v3.32: keo cuon thi khong ban
-                    }
-                } else if (!clicked) {
-                    hs->next_t = 0.0;
-                    hs->fired = false;
-                }
-            }
-            if (clicked) {
-                if (hs && hs->fired) hs->fired = false;
-                else SummonNpc(entries[i].id, is_town, is_boss);
-            }
-            ImGui::PopID();
-            if (i % 2 == 0 && i + 1 < count) ImGui::SameLine(0, spacing);
+    float spacing = 6.0f;
+    float col_w = (ImGui::GetContentRegionAvail().x - spacing) * 0.5f;
+    if (col_w < 100.0f) col_w = 100.0f;
+    for (int i = 0; i < count; i++) {
+        ImGui::PushID(i);
+        bool clicked = SummonButton(entries[i].name, ImVec2(col_w, 58), 22.0f, theme);
+        bool held = ImGui::IsItemActive();
+        ImGuiID bid = ImGui::GetItemID();
+        HoldState* hs = nullptr;
+        for (int h = 0; h < s_hold_n; h++)
+            if (s_holds[h].id == bid) { hs = &s_holds[h]; break; }
+        if (!hs && s_hold_n < 96) {
+            hs = &s_holds[s_hold_n++];
+            hs->id = bid; hs->next_t = 0.0; hs->fired = false;
         }
-    };
-
+        // v3.38: special boss spawn (Twins + Moon Lord full)
+        auto DoSummon = [&]() {
+            if (is_boss && entries[i].id == 125) {
+                // The Twins — spawn cả 2 mắt
+                if (!FindTownNpc(125, nullptr)) SummonNpc(125, false, true);
+                if (!FindTownNpc(126, nullptr)) SummonNpc(126, false, true);
+            } else if (is_boss && entries[i].id == 396) {
+                // Moon Lord — head + core + 2 hands
+                SummonNpc(396, false, true);
+                if (!FindTownNpc(397, nullptr)) SummonNpc(397, false, true);
+                if (!FindTownNpc(398, nullptr)) SummonNpc(398, false, true);
+                if (!FindTownNpc(399, nullptr)) SummonNpc(399, false, true);
+            } else {
+                SummonNpc(entries[i].id, is_town, is_boss);
+            }
+        };
+        if (hs) {
+            double now = ImGui::GetTime();
+            if (held) {
+                if (hs->next_t <= 0.0) hs->next_t = now + 0.35;
+                if (now >= hs->next_t) {
+                    hs->fired = true;
+                    // v3.38: boss spam chậm hơn (400ms vs 120ms) → giảm race với game main thread
+                    hs->next_t = now + (is_boss ? 0.40 : 0.12);
+                    if (!UiTapBlocked()) DoSummon();
+                }
+            } else if (!clicked) {
+                hs->next_t = 0.0;
+                hs->fired = false;
+            }
+        }
+        if (clicked) {
+            if (hs && hs->fired) hs->fired = false;
+            else DoSummon();
+        }
+        ImGui::PopID();
+        if (i % 2 == 0 && i + 1 < count) ImGui::SameLine(0, spacing);
+    }
+};
     BeginPanel("TOWN NPCs", IM_COL32(0, 220, 170, 255));
     Grid(kSummonTown, kSummonTownCount, true, false, UI_SUMMON_BTN);
     EndPanel();
@@ -2763,7 +2806,7 @@ static void DrawMenu() {
                                   IM_COL32(235, 240, 255, 235), 1.5f);
             }
             AddTextShadowed(dl, bfont, 16.0f, ImVec2(sb_min.x + 52.0f, fy + 4.0f), UI_TEXT, "Terraria");
-            AddTextShadowed(dl, font, 13.0f, ImVec2(sb_min.x + 52.0f, fy + 25.0f), UI_TEXT_DIM, "Mod v3.37");
+            AddTextShadowed(dl, font, 13.0f, ImVec2(sb_min.x + 52.0f, fy + 25.0f), UI_TEXT_DIM, "Mod v3.38");
         }
     }
 
@@ -2796,21 +2839,38 @@ static void DrawMenu() {
             ImVec2 cmin = ImGui::GetWindowPos();
             ImVec2 csz = ImGui::GetWindowSize();
             bool in_child = io_s.MousePos.x >= cmin.x && io_s.MousePos.x < cmin.x + csz.x &&
-                            io_s.MousePos.y >= cmin.y && io_s.MousePos.y < cmin.y + csz.y;
-            bool modal_open = ImGui::GetTopMostPopupModal() != nullptr;
-            bool down = ImGui::IsMouseDown(0);
-            if (down && !s_swipe_was_down) { s_swipe = false; s_swipe_y0 = io_s.MousePos.y; s_swipe_last = io_s.MousePos.y; } // frame vua cham xuong
-            s_swipe_was_down = down ? 1.0f : 0.0f;
-            if (in_child && !modal_open) {
-                if (down) {
-                    if (!s_swipe && ImFabs(io_s.MousePos.y - s_swipe_y0) > 6.0f) s_swipe = true;
-                    if (s_swipe) {
-                        float dy = io_s.MousePos.y - s_swipe_last;
-                        if (dy != 0.0f) ImGui::SetScrollY(ImGui::GetScrollY() - dy);
-                        s_swipe_last = io_s.MousePos.y;
-                    }
-                } else s_swipe = false;
-            } else if (!down) s_swipe = false;
+                io_s.MousePos.y >= cmin.y && io_s.MousePos.y < cmin.y + csz.y;
+bool modal_open = ImGui::GetTopMostPopupModal() != nullptr;
+bool down = ImGui::IsMouseDown(0);
+bool was_down = (s_swipe_was_down != 0.0f);
+if (down && !was_down) {
+    s_swipe = false; s_swipe_y0 = io_s.MousePos.y; s_swipe_last = io_s.MousePos.y;
+    g_scroll_vel = 0.0f; g_scroll_momentum = false;
+}
+s_swipe_was_down = down ? 1.0f : 0.0f;
+if (in_child && !modal_open && down) {
+    if (!s_swipe && ImFabs(io_s.MousePos.y - s_swipe_y0) > 6.0f) s_swipe = true;
+    if (s_swipe) {
+        float dy = io_s.MousePos.y - s_swipe_last;
+        if (dy != 0.0f) {
+            ImGui::SetScrollY(ImGui::GetScrollY() - dy);
+            g_scroll_vel = dy;   // v3.38: nhớ velocity cho momentum
+        }
+        s_swipe_last = io_s.MousePos.y;
+    }
+} else if (!down) s_swipe = false;
+// v3.38: momentum sau khi nhả tay — mượt hơn, không dừng đột ngột
+if (!down && was_down && ImFabs(g_scroll_vel) > 8.0f) {
+    g_scroll_momentum = true;
+}
+if (g_scroll_momentum && !down) {
+    ImGui::SetScrollY(ImGui::GetScrollY() - g_scroll_vel);
+    g_scroll_vel *= 0.88f;
+    if (ImFabs(g_scroll_vel) < 0.3f) {
+        g_scroll_momentum = false;
+        g_scroll_vel = 0.0f;
+    }
+}
             if (g_dbg_swipe_dump) {
                 ImGuiContext& gc = *GImGui;
                 ImGuiWindow* dw = ImGui::GetCurrentWindow();
@@ -2964,7 +3024,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v3.37 ui-bold-bright-text (2026-12-20) ===");
+    LOGI("=== native-lib v3.38 boss-fix-twins-momentum (2026-12-21) ===");
     return JNI_VERSION_1_6;
 }
 
