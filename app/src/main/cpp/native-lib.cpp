@@ -954,7 +954,7 @@ static bool EspInitRuntime() {
     g_rt_ok = g_main_npc_field && g_npc_class
         && g_f_active && g_f_life && g_f_pos && haveCam;
     if (g_rt_ok) {
-        LOGI("ESP: Runtime ready! v3.40 | luCls=%d lugSP=%d gvm=%d sw=%d sh=%d dir=%d",
+        LOGI("ESP: Runtime ready! v3.41 | luCls=%d lugSP=%d gvm=%d sw=%d sh=%d dir=%d",
              g_localuser_class != nullptr, g_lugs_screenpos_field != nullptr,
              g_main_gvm_field != nullptr, g_main_screenwidth_field != nullptr,
              g_main_screenheight_field != nullptr, g_player_direction_field != nullptr);
@@ -1257,7 +1257,7 @@ static void ScanESPInner(float sw, float sh) {
         s_dbg_zoom = true;
         s_last_zx = zx;
         s_last_log_t = now_t;
-        LOGI("ESP v3.40: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
+        LOGI("ESP v3.41: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
              cam.x, cam.y, zx, sw, sh, pcx, pcy);
     }
 
@@ -1388,8 +1388,8 @@ static void* g_m_solidtile = nullptr;
 static void* g_m_src_town = nullptr;
 static void* g_m_src_natural = nullptr;
 static void* g_m_src_boss = nullptr;
-static void* g_m_npc_spawnboss = nullptr;      // v3.40: NPC.SpawnBoss(double,double,int)
-static void* g_m_npc_spawn_onplayer = nullptr; // v3.40: NPC.SpawnOnPlayer(int,int)
+static void* g_m_npc_spawnboss = nullptr;      // v3.41: NPC.SpawnBoss(int,int,int,int,float*4)
+static void* g_m_npc_spawn_onplayer = nullptr; // v3.41: NPC.SpawnOnPlayer(int,int,float*4)
 static void* g_m_startinvasion = nullptr;      // v3.40: WorldGen.StartInvasion(int)
 static void* g_m_updatehome = nullptr;
 static void* g_m_npc_setdefaults = nullptr;
@@ -1399,6 +1399,7 @@ static void* g_f_npc_active = nullptr;
 static void* g_f_npc_type = nullptr;
 static void* g_f_npc_target = nullptr;
 static void* g_f_npc_whoami = nullptr;
+static void* g_f_npc_timeleft = nullptr;    // v3.41: keo dai song boss su kien (boss-only)
 static void* g_f_npc_variation = nullptr;
 static void* g_f_npc_givenname = nullptr;
 static void* g_f_npc_shop = nullptr;
@@ -1452,16 +1453,11 @@ static void BossSpawnBox(int32_t type, int* hw, int* hu) {
 static void ActivateBossEvent(int32_t type) {
     g_event_kind = 0;
     if (type == 344 || type == 345 || type == 346) {
-        if (g_main_snowmoon_field) {
-            g_event_old_snowmoon = 0;
-            il2::f_field_static_get(g_main_snowmoon_field, &g_event_old_snowmoon);
-            if (!g_event_old_snowmoon) {
-                WriteStaticBoolField(g_main_snowmoon_field, 1);
-                g_event_kind = 1;
-                g_event_until = ImGui::GetTime() + 120.0;
-                LOGI("Summon: snowMoon ON cho boss giang sinh (tra lai sau 120s)");
-            }
-        }
+        // v3.41: YEU CAU NGUOI CHOI — chi spawn boss giang sinh, KHONG bat Frost Moon
+        // (truoc day bat snowMoon => chay ca su kien: wave, thanh tien do, dan dong).
+        // Boss giu lai bang pin (target=myPlayer 8s) + timeLeft 72000 (cuoi SummonNpc).
+        g_event_kind = 0;
+        LOGI("Summon: frost boss boss-only (khong bat snowMoon)");
     } else if (type == 392) {
         // v3.40: chay Martian Madness THUAN vanilla qua WorldGen.StartInvasion(4):
         // thanh tien do 0%->100% dung (het -30000%), game tu spawn dich martian quanh
@@ -1694,21 +1690,40 @@ static bool EnsureSummonReady() {
     if (!g_m_src_boss)    g_m_src_boss    = il2::f_method_from_name(g_npc_class, "GetBossSpawnSource", 1);
     if (!g_m_updatehome)  g_m_updatehome  = il2::f_method_from_name(g_npc_class, "UpdateHomeTileState", 3);
     // v3.40: ham spawn vanilla cho boss kho (Queen Bee/Golem) + StartInvasion cho event martian
+    // v3.41: dung signature THEO dump.cs cua APK nay:
+    //   SpawnBoss(int X, int Y, int Type, int target, float ai0..ai3) = 8 tham so
+    //   SpawnOnPlayer(int plr, int npcType, float ai0..ai3)          = 6 tham so
+    // (v3.40 resolve 3/2 tham so -> khong bao gio khop -> duong vanilla chet)
     if (!g_m_npc_spawnboss) {
         void* iterSB = nullptr; void* mSB;
         while (il2::f_class_get_methods && (mSB = il2::f_class_get_methods(g_npc_class, &iterSB)) != nullptr) {
             const char* nmSB = il2::f_method_get_name(mSB);
             if (!nmSB || strcmp(nmSB, "SpawnBoss") != 0) continue;
             int pcSB = il2::f_method_get_param_count ? il2::f_method_get_param_count(mSB) : 0;
-            if (pcSB == 3 && ParamIs(mSB, 0, "Double") && ParamIs(mSB, 1, "Double") && ParamIs(mSB, 2, "Int32")) {
+            if (pcSB == 8
+                && ParamIs(mSB, 0, "Int32") && ParamIs(mSB, 1, "Int32")
+                && ParamIs(mSB, 2, "Int32") && ParamIs(mSB, 3, "Int32")
+                && ParamIs(mSB, 4, "Single") && ParamIs(mSB, 5, "Single")
+                && ParamIs(mSB, 6, "Single") && ParamIs(mSB, 7, "Single")) {
                 g_m_npc_spawnboss = mSB;
                 break;
             }
         }
     }
     if (!g_m_npc_spawn_onplayer) {
-        void* mOP = il2::f_method_from_name(g_npc_class, "SpawnOnPlayer", 2);
-        if (mOP && ParamIs(mOP, 0, "Int32") && ParamIs(mOP, 1, "Int32")) g_m_npc_spawn_onplayer = mOP;
+        void* iterOP = nullptr; void* mOP;
+        while (il2::f_class_get_methods && (mOP = il2::f_class_get_methods(g_npc_class, &iterOP)) != nullptr) {
+            const char* nmOP = il2::f_method_get_name(mOP);
+            if (!nmOP || strcmp(nmOP, "SpawnOnPlayer") != 0) continue;
+            int pcOP = il2::f_method_get_param_count ? il2::f_method_get_param_count(mOP) : 0;
+            if (pcOP == 6
+                && ParamIs(mOP, 0, "Int32") && ParamIs(mOP, 1, "Int32")
+                && ParamIs(mOP, 2, "Single") && ParamIs(mOP, 3, "Single")
+                && ParamIs(mOP, 4, "Single") && ParamIs(mOP, 5, "Single")) {
+                g_m_npc_spawn_onplayer = mOP;
+                break;
+            }
+        }
     }
     if (!g_m_startinvasion && g_worldgen_class) {
         void* mSI = il2::f_method_from_name(g_worldgen_class, "StartInvasion", 1);
@@ -1721,6 +1736,7 @@ static bool EnsureSummonReady() {
     if (!g_m_npc_townuniq)     g_m_npc_townuniq     = il2::f_method_from_name(g_npc_class, "GiveTownUniqueDataToNPCsThatNeedIt", 2);
     if (!g_f_npc_active)  g_f_npc_active  = Field(g_npc_class, "active");
     if (!g_f_npc_type)    g_f_npc_type    = Field(g_npc_class, "type");
+    if (!g_f_npc_timeleft) g_f_npc_timeleft = Field(g_npc_class, "timeLeft");
     if (!g_f_pos)         g_f_pos         = Field(g_npc_class, "position");
     if (!g_f_pos)         g_f_pos         = il2::find_field_fuzzy(g_npc_class, "position");
     LOGI("Summon: helpers | solidTile=%d srcTown=%d srcNat=%d srcBoss=%d updHome=%d setDef=%d setGN=%d maxTiles=%d/%d",
@@ -2189,30 +2205,34 @@ if (used < 0) {
     void* exc = nullptr;
     void* retobj = nullptr;
     int spawned_vanilla = 0;
-    if (is_boss && (type == 222 || type == 245)) {
-        if (g_m_npc_spawnboss) {
-            double dX = (double)PX, dY = (double)PY;
-            void* sargs[3] = { &dX, &dY, &type };
-            retobj = il2::f_runtime_invoke(g_m_npc_spawnboss, nullptr, sargs, &exc);
-            if (!exc && retobj) {
-                spawned_vanilla = 1;
-                LOGI("Summon: SpawnBoss vanilla OK (type=%d px=(%d,%d))", type, PX, PY);
-            } else {
-                retobj = nullptr;
-                LOGI("Summon: SpawnBoss fail -> try SpawnOnPlayer");
-            }
-        }
-        if (!spawned_vanilla && g_m_npc_spawn_onplayer) {
-            int32_t myIdx2 = ReadStaticI32Field(g_main_myplayer_field, 0);
-            void* sargs2[2] = { &myIdx2, &type };
+    // v3.41: Bee (222) / Golem (245) / Frost (344/345/346) -> ham VANILLA cua game,
+    // dung dung signature (SpawnOnPlayer 6 ts, SpawnBoss 8 ts — xem EnsureSummonReady).
+    // LUU Y: ca 2 ham tra VOID => runtime_invoke TRA nullptr; khong duoc dung retobj
+    // de xet thanh cong (bug che giau trong v3.40), chi tin exc == null.
+    if (is_boss && (type == 222 || type == 245 || type == 344 || type == 345 || type == 346)) {
+        int32_t myIdx2 = ReadStaticI32Field(g_main_myplayer_field, 0);
+        if (g_m_npc_spawn_onplayer) {
+            float zai = 0.0f;
+            void* sargs2[6] = { &myIdx2, &type, &zai, &zai, &zai, &zai };
             exc = nullptr;
-            retobj = il2::f_runtime_invoke(g_m_npc_spawn_onplayer, nullptr, sargs2, &exc);
-            if (!exc && retobj) {
+            il2::f_runtime_invoke(g_m_npc_spawn_onplayer, nullptr, sargs2, &exc);
+            if (!exc) {
                 spawned_vanilla = 1;
                 LOGI("Summon: SpawnOnPlayer vanilla OK (type=%d player=%d)", type, myIdx2);
             } else {
-                retobj = nullptr;
-                LOGI("Summon: SpawnOnPlayer fail -> NewNPC");
+                LOGI("Summon: SpawnOnPlayer exception -> try SpawnBoss/NewNPC");
+            }
+        }
+        if (!spawned_vanilla && g_m_npc_spawnboss) {
+            float zai = 0.0f;
+            void* sargs3[8] = { &PX, &PY, &type, &myIdx2, &zai, &zai, &zai, &zai };
+            exc = nullptr;
+            il2::f_runtime_invoke(g_m_npc_spawnboss, nullptr, sargs3, &exc);
+            if (!exc) {
+                spawned_vanilla = 1;
+                LOGI("Summon: SpawnBoss vanilla OK (type=%d px=(%d,%d))", type, PX, PY);
+            } else {
+                LOGI("Summon: SpawnBoss exception -> NewNPC");
             }
         }
     }
@@ -2249,7 +2269,18 @@ if (used < 0) {
         g_in_esp_scan = 0;
         return false;
     }
-    {
+    if (spawned_vanilla) {
+        // v3.41: ham vanilla tra void — tim NPC vua spawn trong mang theo type
+        int32_t fidx = -1;
+        if (!FindTownNpc(type, &fidx)) {
+            snprintf(g_summon_msg, sizeof(g_summon_msg), "Spawn OK nhung khong thay NPC");
+            LOGE("Summon: vanilla spawn type=%d nhung khong tim thay NPC trong mang", type);
+            g_in_esp_scan = 0;
+            return false;
+        }
+        idx = fidx;
+        LOGI("Summon: vanilla NPC tai slot %d", idx);
+    } else {
 #ifdef __LP64__
         const int kBoxedOff = 0x10;
 #else
@@ -2421,6 +2452,12 @@ if (used < 0) {
     if (g_f_npc_target && il2::f_field_set_value) {
         int32_t myIdx = ReadStaticI32Field(g_main_myplayer_field, 0);
         il2::f_field_set_value(npcObj, g_f_npc_target, &myIdx);
+    }
+    // v3.41: timeLeft cao — boss su kien khong co event van khong despawn khi xa
+    if (g_f_npc_timeleft && il2::f_field_set_value) {
+        int32_t tl = 72000;
+        il2::f_field_set_value(npcObj, g_f_npc_timeleft, &tl);
+        LOGI("Summon: timeLeft -> 72000 (chong despawn boss-only)");
     }
     LOGI("Summon: boss #%d pinned 8s target=myPlayer", idx);
 } else {
@@ -3092,7 +3129,7 @@ static void DrawMenu() {
                                   IM_COL32(235, 240, 255, 235), 1.5f);
             }
             AddTextShadowed(dl, bfont, 16.0f, ImVec2(sb_min.x + 52.0f, fy + 4.0f), UI_TEXT, "Terraria");
-            AddTextShadowed(dl, font, 13.0f, ImVec2(sb_min.x + 52.0f, fy + 25.0f), UI_TEXT_DIM, "Mod v3.40");
+            AddTextShadowed(dl, font, 13.0f, ImVec2(sb_min.x + 52.0f, fy + 25.0f), UI_TEXT_DIM, "Mod v3.41");
         }
     }
 
@@ -3331,7 +3368,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v3.40 qb-golem-vanilla-martian-event-esp-longbox (2026-12-21) ===");
+    LOGI("=== native-lib v3.41 boss-only-frost-bee-golem (2026-12-21) ===");
     return JNI_VERSION_1_6;
 }
 
