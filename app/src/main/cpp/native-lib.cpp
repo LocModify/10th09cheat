@@ -474,17 +474,7 @@ static void* g_main_screenheight_field = nullptr;
 static void* g_main_gamemenu_field = nullptr;
 static void* g_main_maxtilesx_field = nullptr;
 static void* g_main_maxtilesy_field = nullptr;
-// v3.39: state event cho boss su kien (Frost Moon / Martian Madness)
-static void* g_main_snowmoon_field = nullptr;
-static void* g_main_invasiontype_field = nullptr;
-static void* g_main_invasionsize_field = nullptr;
-static void* g_main_invasionsizestart_field = nullptr;   // v3.40: mau % cua event
-static int    g_event_kind = 0;            // 0=khong, 1=snowMoon, 2=martian invasion
-static double g_event_until = 0.0;
-static uint8_t g_event_old_snowmoon = 0;
-static int32_t g_event_old_invtype = 0;
-static int32_t g_event_old_invsize = 0;
-static int32_t g_event_old_invstart = 0;   // v3.40
+// v3.42: da xoa toan bo state su kien (snowMoon / invasion) — menu chi con boss thuan.
 
 static void* g_lang_npcname_field = nullptr;
 static void* g_localizedtext_value_field = nullptr;
@@ -881,11 +871,6 @@ static bool EspInitRuntime() {
     if (!g_main_gamemenu_field) g_main_gamemenu_field = il2::find_field_fuzzy(g_main_class, "gameMenu");
     if (!g_main_maxtilesx_field) g_main_maxtilesx_field = Field(g_main_class, "maxTilesX");
     if (!g_main_maxtilesy_field) g_main_maxtilesy_field = Field(g_main_class, "maxTilesY");
-    // v3.39: event state cho boss su kien
-    if (!g_main_snowmoon_field)     g_main_snowmoon_field     = Field(g_main_class, "snowMoon");
-    if (!g_main_invasiontype_field) g_main_invasiontype_field = Field(g_main_class, "invasionType");
-    if (!g_main_invasionsize_field) g_main_invasionsize_field = Field(g_main_class, "invasionSize");
-    if (!g_main_invasionsizestart_field) g_main_invasionsizestart_field = Field(g_main_class, "invasionSizeStart");
 
     if (!g_main_gvm_field) g_main_gvm_field = Field(g_main_class, "GameViewMatrix");
     if (!g_main_gvm_field) g_main_gvm_field = il2::find_field_fuzzy(g_main_class, "GameViewMatrix");
@@ -954,7 +939,7 @@ static bool EspInitRuntime() {
     g_rt_ok = g_main_npc_field && g_npc_class
         && g_f_active && g_f_life && g_f_pos && haveCam;
     if (g_rt_ok) {
-        LOGI("ESP: Runtime ready! v3.41 | luCls=%d lugSP=%d gvm=%d sw=%d sh=%d dir=%d",
+        LOGI("ESP: Runtime ready! v3.42 | luCls=%d lugSP=%d gvm=%d sw=%d sh=%d dir=%d",
              g_localuser_class != nullptr, g_lugs_screenpos_field != nullptr,
              g_main_gvm_field != nullptr, g_main_screenwidth_field != nullptr,
              g_main_screenheight_field != nullptr, g_player_direction_field != nullptr);
@@ -1257,7 +1242,7 @@ static void ScanESPInner(float sw, float sh) {
         s_dbg_zoom = true;
         s_last_zx = zx;
         s_last_log_t = now_t;
-        LOGI("ESP v3.41: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
+        LOGI("ESP v3.42: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
              cam.x, cam.y, zx, sw, sh, pcx, pcy);
     }
 
@@ -1390,7 +1375,6 @@ static void* g_m_src_natural = nullptr;
 static void* g_m_src_boss = nullptr;
 static void* g_m_npc_spawnboss = nullptr;      // v3.41: NPC.SpawnBoss(int,int,int,int,float*4)
 static void* g_m_npc_spawn_onplayer = nullptr; // v3.41: NPC.SpawnOnPlayer(int,int,float*4)
-static void* g_m_startinvasion = nullptr;      // v3.40: WorldGen.StartInvasion(int)
 static void* g_m_updatehome = nullptr;
 static void* g_m_npc_setdefaults = nullptr;
 static void* g_m_npc_setgivenname = nullptr;
@@ -1447,64 +1431,8 @@ static void BossSpawnBox(int32_t type, int* hw, int* hu) {
     else if (type == 392) { *hw = 4; *hu = 10; }   // Martian Saucer
 }
 
-// v3.39: boss su kien (Frost Moon / Martian Madness) co AI tu bo chay/bien mat khi
-// event khong active. Bat event giup chung chien dau binh thuong; save gia tri cu
-// de tra lai sau 120s (SummonTick goi RestoreBossEvent).
-static void ActivateBossEvent(int32_t type) {
-    g_event_kind = 0;
-    if (type == 344 || type == 345 || type == 346) {
-        // v3.41: YEU CAU NGUOI CHOI — chi spawn boss giang sinh, KHONG bat Frost Moon
-        // (truoc day bat snowMoon => chay ca su kien: wave, thanh tien do, dan dong).
-        // Boss giu lai bang pin (target=myPlayer 8s) + timeLeft 72000 (cuoi SummonNpc).
-        g_event_kind = 0;
-        LOGI("Summon: frost boss boss-only (khong bat snowMoon)");
-    } else if (type == 392) {
-        // v3.40: chay Martian Madness THUAN vanilla qua WorldGen.StartInvasion(4):
-        // thanh tien do 0%->100% dung (het -30000%), game tu spawn dich martian quanh
-        // player nhu event that, saucer khong despawn, event tu ket thuc khi du diem.
-        int32_t curInv = g_main_invasiontype_field ? ReadStaticI32Raw(g_main_invasiontype_field, 0) : 0;
-        if (curInv != 4 && g_m_startinvasion) {
-            int32_t inv4 = 4;
-            void* a4[1] = { &inv4 };
-            void* e4 = nullptr;
-            il2::f_runtime_invoke(g_m_startinvasion, nullptr, a4, &e4);
-            if (!e4) {
-                LOGI("Summon: StartInvasion(4) vanilla OK — Martian Madness that su bat dau");
-                return;
-            }
-            LOGI("Summon: StartInvasion exception -> fallback ghi field");
-        }
-        if (curInv != 4 && g_main_invasiontype_field && g_main_invasionsize_field) {
-            g_event_old_invtype = curInv;
-            g_event_old_invsize = ReadStaticI32Raw(g_main_invasionsize_field, 0);
-            g_event_old_invstart = g_main_invasionsizestart_field
-                                 ? ReadStaticI32Raw(g_main_invasionsizestart_field, 0) : 0;
-            WriteStaticI32FieldVal(g_main_invasiontype_field, 4);
-            WriteStaticI32FieldVal(g_main_invasionsize_field, 300);
-            if (g_main_invasionsizestart_field)
-                WriteStaticI32FieldVal(g_main_invasionsizestart_field, 300);   // % bat dau tu 0%
-            g_event_kind = 2;
-            g_event_until = ImGui::GetTime() + 120.0;
-            LOGI("Summon: martian invasion ON (fallback, old type=%d size=%d)",
-                 g_event_old_invtype, g_event_old_invsize);
-        }
-    }
-}
-static void RestoreBossEvent(void) {
-    if (!g_event_kind) return;
-    if (ImGui::GetTime() < g_event_until) return;
-    if (g_event_kind == 1) {
-        WriteStaticBoolField(g_main_snowmoon_field, g_event_old_snowmoon ? 1 : 0);
-        LOGI("Summon: snowMoon OFF (tra lai trang thai cu)");
-    } else {
-        WriteStaticI32FieldVal(g_main_invasiontype_field, g_event_old_invtype);
-        WriteStaticI32FieldVal(g_main_invasionsize_field, g_event_old_invsize);
-        if (g_main_invasionsizestart_field)
-            WriteStaticI32FieldVal(g_main_invasionsizestart_field, g_event_old_invstart);
-        LOGI("Summon: martian invasion OFF (tra lai trang thai cu)");
-    }
-    g_event_kind = 0;
-}
+// v3.42: da xoa ActivateBossEvent/RestoreBossEvent — khong con boss su kien trong menu
+// (Martian Saucer / Frost Moon / Mothron / Dutchman / DD2), khong can bat event nua.
 
 // v3.39: nhom phan than cung 1 boss (ID lay tu NPCID cua game dump)
 // -> ESP chi ve 1 khung/boss thay vi ca chuc khung cho wyvern/golem/saucer/Moon Lord.
@@ -1613,16 +1541,17 @@ static const SummonEntry kSummonBound[] = {
 };
 static const int kSummonBoundCount = sizeof(kSummonBound) / sizeof(SummonEntry);
 
+// v3.42: BO HET boss su kien theo yeu cau (Dark Mage/Ogre/Betsy = Old One's Army,
+// Mothron = Nhat thuc, Flying Dutchman = Pirate, Martian Saucer, 3 boss Frost Moon).
+// Chi con boss thuan — spawn khong can event nao.
 static const SummonEntry kSummonBoss[] = {
     {"King Slime", 50}, {"Eye of Cthulhu", 4}, {"Eater of Worlds", 13},
     {"Brain of Cthulhu", 266}, {"Queen Bee", 222}, {"Deerclops", 668},
-    {"Skeletron", 35}, {"Dark Mage", 564}, {"Wall of Flesh", 113},
+    {"Skeletron", 35}, {"Wall of Flesh", 113},
     {"Queen Slime", 657}, {"The Twins", 125},
-    {"The Destroyer", 134}, {"Skeletron Prime", 127}, {"Ogre", 576},
-    {"Betsy", 551}, {"Plantera", 262}, {"Mothron", 477}, {"Golem", 245},
+    {"The Destroyer", 134}, {"Skeletron Prime", 127},
+    {"Plantera", 262}, {"Golem", 245},
     {"Duke Fishron", 370}, {"Empress of Light", 636},
-    {"Flying Dutchman", 491}, {"Martian Saucer", 392},
-    {"Everscream", 344}, {"Santa-NK1", 346}, {"Ice Queen", 345},
     {"Lunatic Cultist", 439}, {"Moon Lord", 396}
 };
 static const int kSummonBossCount = sizeof(kSummonBoss) / sizeof(SummonEntry);
@@ -1725,12 +1654,8 @@ static bool EnsureSummonReady() {
             }
         }
     }
-    if (!g_m_startinvasion && g_worldgen_class) {
-        void* mSI = il2::f_method_from_name(g_worldgen_class, "StartInvasion", 1);
-        if (mSI && ParamIs(mSI, 0, "Int32")) g_m_startinvasion = mSI;
-    }
-    LOGI("Summon: vanilla helpers | spawnBoss=%d spawnOP=%d startInv=%d",
-         g_m_npc_spawnboss != nullptr, g_m_npc_spawn_onplayer != nullptr, g_m_startinvasion != nullptr);
+    LOGI("Summon: vanilla helpers | spawnBoss=%d spawnOP=%d",
+         g_m_npc_spawnboss != nullptr, g_m_npc_spawn_onplayer != nullptr);
     if (!g_m_npc_setdefaults)  g_m_npc_setdefaults  = il2::f_method_from_name(g_npc_class, "SetDefaults", 2);
     if (!g_m_npc_setgivenname) g_m_npc_setgivenname = il2::f_method_from_name(g_npc_class, "set_GivenName", 1);
     if (!g_m_npc_townuniq)     g_m_npc_townuniq     = il2::f_method_from_name(g_npc_class, "GiveTownUniqueDataToNPCsThatNeedIt", 2);
@@ -2144,7 +2069,6 @@ if (used < 0) {
 }
     s_spawn_stagger = (s_spawn_stagger + 1) % 25;
 
-    if (is_boss) ActivateBossEvent(type);   // v3.39: boss sự kiện cần event active mới không bỏ chạy
 
     int pc = il2::f_method_get_param_count ? il2::f_method_get_param_count(g_m_npc_newnpc) : 10;
     if (pc < 4 || pc > 16) { g_in_esp_scan = 0; return false; }
@@ -2209,7 +2133,7 @@ if (used < 0) {
     // dung dung signature (SpawnOnPlayer 6 ts, SpawnBoss 8 ts — xem EnsureSummonReady).
     // LUU Y: ca 2 ham tra VOID => runtime_invoke TRA nullptr; khong duoc dung retobj
     // de xet thanh cong (bug che giau trong v3.40), chi tin exc == null.
-    if (is_boss && (type == 222 || type == 245 || type == 344 || type == 345 || type == 346)) {
+    if (is_boss && (type == 222 || type == 245)) {
         int32_t myIdx2 = ReadStaticI32Field(g_main_myplayer_field, 0);
         if (g_m_npc_spawn_onplayer) {
             float zai = 0.0f;
@@ -2396,9 +2320,13 @@ if (used < 0) {
         }
     }
 
-    // Teleport về vị trí X/Y đã chọn
+    // v3.42 FIX GOLEM: duong VANILLA (SpawnOnPlayer/SpawnBoss) — game tu dat boss
+    // dung cho giong het summon bang item that => KHONG teleport nua. Teleport chi
+    // keo THAN Golem di xa khoi dau/2 tay dang assemble (AI sinh phan than o frame
+    // keo theo) => Golem bi ro rieng, im lung. Bee song sot vi la boss don the.
+    // Duong NewNPC van giu teleport (spawn tai box da tinh, can gan ve dung cho).
     float px = (float)X, py = (float)Y;
-    {
+    if (!spawned_vanilla) {
         int32_t wv = 0, hv = 0;
         if (!g_f_width)  g_f_width  = Field(g_npc_class, "width");
         if (!g_f_height) g_f_height = Field(g_npc_class, "height");
@@ -2411,6 +2339,12 @@ if (used < 0) {
         if (g_f_pos && g_off_pos > 0) {
             WriteV2Raw(npcObj, g_off_pos, txp, typ);
             px = txp; py = typ;
+        }
+    } else {
+        V2 cv; cv.x = 0.0f; cv.y = 0.0f;
+        if (g_f_pos && il2::f_field_get_value) {
+            il2::f_field_get_value(npcObj, g_f_pos, &cv);
+            px = cv.x; py = cv.y;
         }
     }
 
@@ -2446,7 +2380,7 @@ if (used < 0) {
     // v3.38: pin boss 5s + set target=myPlayer (fix King Slime teleport, Martian Saucer fly, Christmas đứng im)
     g_pin_idx = idx; g_pin_type = (ntype != 0) ? ntype : type;
     g_pin_px = px; g_pin_py = py;
-    g_pin_until = ImGui::GetTime() + 8.0;
+    g_pin_until = ImGui::GetTime() + 2.0;   // v3.42: chi 2s target-assert, khong yank
     g_pin_active = 1;
     if (!g_f_npc_target) g_f_npc_target = Field(g_npc_class, "target");
     if (g_f_npc_target && il2::f_field_set_value) {
@@ -2459,7 +2393,7 @@ if (used < 0) {
         il2::f_field_set_value(npcObj, g_f_npc_timeleft, &tl);
         LOGI("Summon: timeLeft -> 72000 (chong despawn boss-only)");
     }
-    LOGI("Summon: boss #%d pinned 8s target=myPlayer", idx);
+    LOGI("Summon: boss #%d pinned 2s target-only (no yank)", idx);
 } else {
     g_pin_active = 0; g_pin_idx = -1;
 }
@@ -2487,27 +2421,26 @@ static void SummonTick(void) {
         if (g_f_npc_active) { ReadU8(npcObj, g_f_npc_active, &act); if (!act) break; }
         int32_t ty = 0;
         if (g_f_npc_type) { ReadI32(npcObj, g_f_npc_type, &ty); if (ty != 0 && ty != g_pin_type) break; }
-        RestoreBossEvent();   // v3.39: tra lai event khi het thoi gian
         V2 pv; pv.x = 0.0f; pv.y = 0.0f;
         if (g_f_pos && il2::f_field_get_value) il2::f_field_get_value(npcObj, g_f_pos, &pv);
 double now = ImGui::GetTime();
-float dx = pv.x - g_pin_px, dy = pv.y - g_pin_py;
-float d2 = dx * dx + dy * dy;
-// v3.39: chi keo boss ve khi NO BI DI QUA XA (1500px) — 400px cu sang chan AI boss nhanh
-// (Ice Queen dash, saucer bay) => boss dung im nhu bi dong bang. Boss di chuyen binh
-// thuong thi giu nguyen.
-bool yanked = d2 > 1500.0f * 1500.0f;
-// v3.38: reset target=myPlayer mỗi frame pin (boss AI chase player, không bay lung tung)
+(void)pv;
+// v3.42 FIX GIAT GIAT: BO hoan toan viec keo boss ve diem pin (yank). Truoc day moi
+// tick deu ghi position tu render thread — dua voi physics/AI cua game main thread
+// => boss bi rubber-band (giat giat) ngay sau khi spawn. Gio chi dam bao target =
+// myPlayer trong 2 giay dau (ghi it lan, chi khi target doi), sau do game tu chay AI
+// binh thuong. Chong bien mat da du timeLeft=72000 set 1 lan khi spawn.
 if (now < g_pin_until) {
     if (!g_f_npc_target) g_f_npc_target = Field(g_npc_class, "target");
     if (g_f_npc_target && il2::f_field_set_value) {
         int32_t myIdx = ReadStaticI32Field(g_main_myplayer_field, 0);
-        il2::f_field_set_value(npcObj, g_f_npc_target, &myIdx);
+        int32_t curT = -1;
+        if (ReadI32(npcObj, g_f_npc_target, &curT) && curT != myIdx)
+            il2::f_field_set_value(npcObj, g_f_npc_target, &myIdx);
     }
+} else {
+    g_pin_active = 0;
 }
-if (now < g_pin_until && yanked) {
-    WriteV2Raw(npcObj, g_off_pos, g_pin_px, g_pin_py);
-}        if (now > g_pin_until + 8.0) g_pin_active = 0;
     } while (0);
     g_in_esp_scan = 0;
 }
@@ -3129,7 +3062,7 @@ static void DrawMenu() {
                                   IM_COL32(235, 240, 255, 235), 1.5f);
             }
             AddTextShadowed(dl, bfont, 16.0f, ImVec2(sb_min.x + 52.0f, fy + 4.0f), UI_TEXT, "Terraria");
-            AddTextShadowed(dl, font, 13.0f, ImVec2(sb_min.x + 52.0f, fy + 25.0f), UI_TEXT_DIM, "Mod v3.41");
+            AddTextShadowed(dl, font, 13.0f, ImVec2(sb_min.x + 52.0f, fy + 25.0f), UI_TEXT_DIM, "Mod v3.42");
         }
     }
 
@@ -3368,7 +3301,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v3.41 boss-only-frost-bee-golem (2026-12-21) ===");
+    LOGI("=== native-lib v3.42 no-event-boss-no-yank-golem (2026-12-21) ===");
     return JNI_VERSION_1_6;
 }
 
