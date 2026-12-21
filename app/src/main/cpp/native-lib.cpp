@@ -317,7 +317,7 @@ static bool init() {
     f_string_len          = (int (*)(void*))dlsym(h, "il2cpp_string_length");
     f_string_chars        = (char16_t* (*)(void*))dlsym(h, "il2cpp_string_chars");
     f_string_new          = (void* (*)(const char*))dlsym(h, "il2cpp_string_new");
-    f_nested_types        = (void* (*)(void**, void**))dlsym(h, "il2cpp_class_get_nested_types");
+    f_nested_types        = (void* (*)(void*, void**))dlsym(h, "il2cpp_class_get_nested_types");
     f_class_get_name      = (const char* (*)(void*))dlsym(h, "il2cpp_class_get_name");
     f_class_namespace     = (const char* (*)(void*))dlsym(h, "il2cpp_class_get_namespace");
     f_image_class_count   = (int (*)(void*))dlsym(h, "il2cpp_image_get_class_count");
