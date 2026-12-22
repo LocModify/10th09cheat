@@ -27,7 +27,7 @@ static const char* my_icon_b64 =
   "/3RSTlMA/v3+///+/vz//v///v7+/v7+/v7//f7+/v7+/tCQ/24v/q7+/lD+/tD+"
   "rf/+/v/+FP7+//7+//7+NP///pAX/v7///7+/kj+cP/+Af/+//5L//7//v/+/v7+"
   "/ykK/v//T//+/k7//v/+/v7+/v7//zX+//8RCP7+//4D/xYO/v4zKRP+/////wf/"
-  "//////xNrOP7+/v//NhEM/wb9//9oFv8MDP//BRljj9cVJRgKBxUR////C/8EBf/9"
+  "/////xNrOP7+/v//NhEM/wb9//9oFv8MDP//BRljj9cVJRgKBxUR////C/8EBf/9"
   "HhWNUKYHDhgBgdgebQkgYAP/BwP/B/8HCQUEBf8PBQYGBg//Bvr+BQkH/wL+BP8E"
   "BQcB/wIGAAAAAAAAAAAAAAAAAABamMk1AAAmKklEQVR42u19h38Tx9Y2OsjeycA2"
   "rb3qimzJVrPkhmxcMG6AjcEYML2EUBMguZCQ3utNubnJze29vvf93t7r13vvvfde"
