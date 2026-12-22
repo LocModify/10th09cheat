@@ -2014,7 +2014,6 @@ static int FindOrFreeNpcSlot(void) {
 }
 
 static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
-static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
     static double s_last_fault_t = -999.0;
     if (g_esp_fault_count >= 5 && ImGui::GetTime() - s_last_fault_t < 5.0) return false;
 
