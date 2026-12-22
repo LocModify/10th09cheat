@@ -3006,10 +3006,9 @@ static void DrawBall(float width, float height) {
     if (ImGui::IsItemDeactivated()) { dragging = false; if (drag_total < 14.0f) menu_open = true; }
     ImVec2 wp = ImGui::GetWindowPos(); ImDrawList* dl = ImGui::GetWindowDrawList();
     if (g_icon_texture != 0) {
+        // v3.44: chi hien dung anh Jerry nguyen ven — bo vong tron trang bao quanh + khong crop anh thanh tron/vuong
         ImVec2 icon_p1(wp.x, wp.y); ImVec2 icon_p2(wp.x + base_size, wp.y + base_size);
-        dl->AddImageRounded((ImTextureID)(intptr_t)g_icon_texture, icon_p1, icon_p2, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, base_size * 0.5f, ImDrawFlags_RoundCornersAll);
-        ImVec2 center(wp.x + base_size * 0.5f, wp.y + base_size * 0.5f);
-        dl->AddCircle(center, base_size * 0.5f - 1.0f, IM_COL32(255, 255, 255, 255), 64, 1.5f);
+        dl->AddImage((ImTextureID)(intptr_t)g_icon_texture, icon_p1, icon_p2, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE);
     } else {
         ImVec2 c(wp.x + base_size * 0.5f, wp.y + base_size * 0.5f); float r = base_size * 0.5f - 2.0f;
         dl->AddCircleFilled(c, r, IM_COL32(18, 26, 48, 235), 48);
