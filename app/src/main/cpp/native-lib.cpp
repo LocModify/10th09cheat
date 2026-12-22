@@ -117,6 +117,8 @@ static const ImU32 UI_PANEL_BD    = IM_COL32(255, 255, 255, 32);
 static const ImU32 UI_SUMMON_BTN  = IM_COL32(150, 162, 185, 255);
 
 static const ImU32 COL_LINE        = IM_COL32(255, 255, 255, 110);
+static const ImU32 COL_LINE_NPC    = IM_COL32(80, 220, 255, 170);   // cyan — NPC/bound
+static const ImU32 COL_LINE_BOSS   = IM_COL32(255, 60, 60, 190);    // đỏ — boss
 static const ImU32 COL_DIST        = IM_COL32(255, 255, 255, 255);
 static const ImU32 COL_HP_TEXT     = IM_COL32(90, 255, 130, 255);
 static const ImU32 COL_ENEMY_COUNT = IM_COL32(255, 25, 25, 255);
@@ -130,7 +132,8 @@ static ImU32 LerpCol(ImU32 a, ImU32 b, float f) {
 
 struct EspTarget {
     float cx, cy; float w, h; float hp, maxhp; float dist_tiles; char name[64]; bool is_boss; ImU32 color; bool is_town;
-    int32_t net_id; bool skip;   // v3.39: skip = thanh vien phu cua boss da co khung dai dien
+    bool is_npc;
+    int32_t net_id; bool skip;
 };
 
 static std::vector<EspTarget> g_esp_targets;
@@ -1344,6 +1347,7 @@ if (town) {
         t.dist_tiles = dist_tiles;
         t.is_boss = isBoss;
         t.is_town = town != 0;
+        t.is_npc = (town != 0) || nameHit;   // town hoặc bound/NPC toggle
         t.net_id = netID;
         t.color = isBoss ? IM_COL32(190, 90, 255, 255)
                 : town ? IM_COL32(80, 220, 120, 255)
@@ -2698,19 +2702,20 @@ static void RunESP() {
         EspTarget& e = g_esp_targets[i];
         if (e.skip) continue;   // v3.39: phan than phu da gop vao khung dai dien
         bool offscr = (e.cx + e.w * 0.5f < 0.0f || e.cx - e.w * 0.5f > sw ||
-                       e.cy + e.h * 0.5f < 0.0f || e.cy - e.h * 0.5f > sh);
+               e.cy + e.h * 0.5f < 0.0f || e.cy - e.h * 0.5f > sh);
 
-        bool want_arrow = e.is_boss;
+ImU32 line_col = e.is_boss ? COL_LINE_BOSS : (e.is_npc ? COL_LINE_NPC : COL_LINE);
+bool want_arrow = e.is_boss;
 
-        if (offscr) {
-            ImVec2 anchor = DrawOffscreenArrow(dl, sw, sh, origin.x, origin.y, e.cx, e.cy, e.color, want_arrow);
-            if (esp_settings[0]) dl->AddLine(origin, anchor, COL_LINE, 1.3f);
-            continue;
-        }
+if (offscr) {
+    ImVec2 anchor = DrawOffscreenArrow(dl, sw, sh, origin.x, origin.y, e.cx, e.cy, e.color, want_arrow);
+    if (esp_settings[0]) dl->AddLine(origin, anchor, line_col, 1.3f);
+    continue;
+}
 
-        float bx = e.cx - e.w * 0.5f; float by = e.cy - e.h * 0.5f;
+float bx = e.cx - e.w * 0.5f; float by = e.cy - e.h * 0.5f;
 
-        if (esp_settings[0]) dl->AddLine(origin, ImVec2(e.cx, by), COL_LINE, 1.3f);
+if (esp_settings[0]) dl->AddLine(origin, ImVec2(e.cx, by), line_col, 1.3f);
         if (esp_settings[1]) EspDrawCornerBox(dl, bx, by, e.w, e.h, e.color);
         if (esp_settings[3]) EspDrawHPBar(dl, bx + e.w + 3.0f, by, e.h, e.hp, e.maxhp);
         float below_y = by + e.h + 4.0f;
