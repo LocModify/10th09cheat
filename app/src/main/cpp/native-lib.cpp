@@ -1989,6 +1989,8 @@ static void BossSpawnBox(int32_t type, int* hw, int* hu) {
 // -> ESP chi ve 1 khung/boss thay vi ca chuc khung cho wyvern/golem/saucer/Moon Lord.
 static int EspGroupHead(int32_t netID) {
     static const int kEspBossGroups[][8] = {
+        {7, 8, 9, 0, 0, 0, 0, 0},               // Devourer (worm corrupt) — v3.50 FIX
+        {10, 11, 12, 0, 0, 0, 0, 0},            // Giant Worm — v3.50 FIX
         {13, 14, 15, 0, 0, 0, 0, 0},            // Eater of Worlds
         {87, 88, 89, 90, 91, 92, 0, 0},         // Wyvern (dau/chan/than/duoi)
         {113, 114, 0, 0, 0, 0, 0, 0},           // Wall of Flesh + mat
