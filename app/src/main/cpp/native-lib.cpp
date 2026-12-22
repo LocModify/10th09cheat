@@ -63,6 +63,50 @@ static bool esp_enemy_count = false;
 static bool esp_boss = false;
 static bool esp_settings[8] = {false, false, false, false, false, false, false, false};
 
+// ==================== AIMBOT v3.45 ====================
+// Ngun ly: hook Main.get_MouseWorld + get_MouseWorld2 — moi vu khi trong game
+// (cung/sung/phi tieu/boomerang/giao/roi/kiem...) doc MouseWorld de xac dinh
+// huong ngam. Khi Aimbot bat va co dich trong tam 120 tiles, ham hook tra ve
+// toa do world cua dich gan nhat => moi vu khi ngam chinh xac vao dich.
+// struct 2 float = HFA tren arm64 (tra ve qua s0/s1) — trung ABI Vector2 cua game.
+struct AimVec2 { float x; float y; };
+typedef AimVec2 (*AimMwFn)();
+
+static volatile uint64_t g_aim_pos_atomic = 0;    // toa do world target (2 float) — render ghi, game doc
+static volatile int32_t  g_aim_valid_atomic = 0;  // 1 = co target hop le
+static AimMwFn g_aim_orig_mw  = nullptr;          // trampoline get_MouseWorld
+static AimMwFn g_aim_orig_mw2 = nullptr;          // trampoline get_MouseWorld2
+static bool    g_aim_hook_done = false;
+
+// marker (chi render thread dung)
+static bool g_aim_enabled = false;   // Aimbot
+static bool g_aim_draw = true;       // ve khung do + duong ngam
+static float g_aim_scr_x = 0.0f, g_aim_scr_y = 0.0f;     // screen pos target
+static float g_aim_scr_w = 0.0f, g_aim_scr_h = 0.0f;     // kich thuoc box target
+static float g_aim_pscr_x = 0.0f, g_aim_pscr_y = 0.0f;   // screen pos player
+static bool g_aim_scr_valid = false;
+
+static inline AimVec2 AimTargetGet() {
+    AimVec2 v; v.x = 0.0f; v.y = 0.0f;
+    if (!__atomic_load_n(&g_aim_valid_atomic, __ATOMIC_RELAXED)) return v;
+    uint64_t p = __atomic_load_n(&g_aim_pos_atomic, __ATOMIC_RELAXED);
+    uint32_t lo = (uint32_t)(p & 0xffffffffULL), hi = (uint32_t)(p >> 32);
+    memcpy(&v.x, &lo, 4); memcpy(&v.y, &hi, 4);
+    return v;
+}
+
+static AimVec2 hook_MouseWorld() {
+    if (__atomic_load_n(&g_aim_valid_atomic, __ATOMIC_RELAXED)) return AimTargetGet();
+    if (g_aim_orig_mw) return g_aim_orig_mw();
+    AimVec2 v; v.x = 0.0f; v.y = 0.0f; return v;
+}
+
+static AimVec2 hook_MouseWorld2() {
+    if (__atomic_load_n(&g_aim_valid_atomic, __ATOMIC_RELAXED)) return AimTargetGet();
+    if (g_aim_orig_mw2) return g_aim_orig_mw2();
+    AimVec2 v; v.x = 0.0f; v.y = 0.0f; return v;
+}
+
 static float ESP_BOX_SCALE_W = 2.0f;
 static float ESP_BOX_SCALE_H = 1.75f;
 
@@ -511,6 +555,7 @@ static void* g_f_type = nullptr;
 static void* g_f_netid = nullptr;
 static void* g_f_boss = nullptr;
 static void* g_f_townnpc = nullptr;
+static void* g_f_friendly = nullptr;
 static void* g_f_pos = nullptr;
 static void* g_f_width = nullptr;
 static void* g_f_height = nullptr;
@@ -929,6 +974,8 @@ static bool EspInitRuntime() {
         if (!g_f_netid)     g_f_netid     = Field(g_npc_class, "netID");
         if (!g_f_boss)      g_f_boss      = Field(g_npc_class, "boss");
         if (!g_f_townnpc)   g_f_townnpc   = Field(g_npc_class, "townNPC");
+        if (!g_f_friendly)  g_f_friendly  = Field(g_npc_class, "friendly");
+        if (!g_f_friendly)  g_f_friendly  = il2::find_field_fuzzy(g_npc_class, "friendly");
         if (!g_f_pos)       g_f_pos       = Field(g_npc_class, "position");
         if (!g_f_pos)       g_f_pos       = il2::find_field_fuzzy(g_npc_class, "position");
         if (!g_f_width)     g_f_width     = Field(g_npc_class, "width");
@@ -1253,7 +1300,7 @@ static void ScanESPInner(float sw, float sh) {
         s_dbg_zoom = true;
         s_last_zx = zx;
         s_last_log_t = now_t;
-        LOGI("ESP v3.43: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
+        LOGI("ESP v3.45: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
              cam.x, cam.y, zx, sw, sh, pcx, pcy);
     }
 
@@ -1376,6 +1423,160 @@ if (town) {
 
     // v3.39: boss nhiều phần thân (wyvern/golem/saucer/Moon Lord/Destroyer...) vẽ 1 khung
     DedupeEspTargets(zx);
+}
+
+// ==================== AIMBOT v3.45: scan dich gan nhat + cau hook ====================
+
+static void AimSetTarget(int valid, float wx, float wy) {
+    uint32_t lo, hi;
+    memcpy(&lo, &wx, 4); memcpy(&hi, &wy, 4);
+    __atomic_store_n(&g_aim_pos_atomic, ((uint64_t)hi << 32) | (uint64_t)lo, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_aim_valid_atomic, valid, __ATOMIC_RELAXED);
+}
+
+// Quet NPC moi frame, tim dich gan nhat (kem player center). Chay tren render
+// thread, dung cung co che chan loi siglongjmp nhu ESP (cung thread, khong long).
+static void AimScan(void) {
+    if (!g_aim_enabled || menu_open || show_exit_confirm || IsInGameMenu()) {
+        AimSetTarget(0, 0.0f, 0.0f);
+        g_aim_scr_valid = false;
+        return;
+    }
+    static int s_aim_faults = 0;
+    static double s_aim_last_fault = -999.0;
+    if (s_aim_faults >= 5) {
+        if (ImGui::GetTime() - s_aim_last_fault > 5.0) s_aim_faults = 0;
+        else { AimSetTarget(0, 0.0f, 0.0f); g_aim_scr_valid = false; return; }
+    }
+    if (sigsetjmp(g_esp_jmp, 1) != 0) {
+        s_aim_faults++;
+        s_aim_last_fault = ImGui::GetTime();
+        AimSetTarget(0, 0.0f, 0.0f);
+        g_aim_scr_valid = false;
+        LOGE("Aim: chan loi doc nho thu %d (sig %d)", s_aim_faults, (int)g_fault_sig);
+        g_fault_sig = 0;
+        return;
+    }
+    g_in_esp_scan = 1;
+    float pcx = 0.0f, pcy = 0.0f;
+    do {
+        if (!EspInitRuntime()) break;
+        if (!GetPlayerCenter(&pcx, &pcy)) break;
+        void* arr = nullptr;
+        il2::f_field_static_get(g_main_npc_field, &arr);
+        if (!arr) break;
+        void* npcData = nullptr; int npcLen = 0;
+        if (!ReadArrayHeader(arr, g_npc_arr_class, &npcData, &npcLen)) break;
+        V2 cam = GetCam();
+        V2 zoomV = GetZoom();
+        float zx = zoomV.x > 0.01f ? zoomV.x : 1.0f;
+        float zy = zoomV.y > 0.01f ? zoomV.y : 1.0f;
+
+        float best_d2 = 1920.0f * 1920.0f;   // gioi han 120 tiles
+        float bwx = 0.0f, bwy = 0.0f, bww = 0.0f, bwh = 0.0f;
+        bool found = false;
+
+        for (int i = 0; i < npcLen; i++) {
+            void* npc = ((void**)npcData)[i];
+            if (!npc) continue;
+            if (((uintptr_t)npc & 0x7) != 0 || (uintptr_t)npc < 0x10000) continue;
+            if (il2::f_class_is_assignable && g_npc_class) {
+                void* k = *(void**)npc;
+                if (!k || !il2::f_class_is_assignable(g_npc_class, k)) continue;
+            }
+            uint8_t active = 0;
+            if (!ReadU8(npc, g_f_active, &active) || !active) continue;
+            int32_t life = 0;
+            if (!ReadI32(npc, g_f_life, &life) || life <= 0) continue;
+            uint8_t town = 0; ReadU8(npc, g_f_townnpc, &town);
+            uint8_t fr = 0;   if (g_f_friendly) ReadU8(npc, g_f_friendly, &fr);
+            if (town || fr) continue;
+            int32_t type = 0, netID = 0;
+            ReadI32(npc, g_f_type, &type);
+            ReadI32(npc, g_f_netid, &netID);
+            if (netID <= 0) netID = type;
+            if (GetSetBool(g_set_critter, netID) ||
+                InIdList(kCritterIds, sizeof(kCritterIds) / sizeof(int), netID)) continue;
+            if (GetSetBool(g_set_projnpc, netID)) continue;
+
+            V2 pos = {0.0f, 0.0f};
+            if (!ReadF2(npc, g_f_pos, &pos)) continue;
+            if (!(pos.x == pos.x) || !(pos.y == pos.y)) continue;
+            int32_t w = 0, h = 0;
+            ReadI32(npc, g_f_width, &w);
+            ReadI32(npc, g_f_height, &h);
+            if (w <= 0 || h <= 0 || w > 8192 || h > 8192) continue;
+
+            float wx = pos.x + w * 0.5f, wy = pos.y + h * 0.5f;
+            float dx = wx - pcx, dy = wy - pcy;
+            float d2 = dx * dx + dy * dy;
+            if (d2 < best_d2) {
+                best_d2 = d2;
+                bwx = wx; bwy = wy; bww = (float)w; bwh = (float)h;
+                found = true;
+            }
+        }
+
+        if (found) {
+            AimSetTarget(1, bwx, bwy);
+            g_aim_scr_x = (bwx - cam.x) * zx;
+            g_aim_scr_y = (bwy - cam.y) * zy;
+            g_aim_scr_w = bww * zx * ESP_BOX_SCALE_W;
+            g_aim_scr_h = bwh * zy * ESP_BOX_SCALE_H;
+            g_aim_pscr_x = (pcx - cam.x) * zx;
+            g_aim_pscr_y = (pcy - cam.y) * zy;
+            g_aim_scr_valid = true;
+        } else {
+            AimSetTarget(0, 0.0f, 0.0f);
+            g_aim_scr_valid = false;
+        }
+    } while (0);
+    g_in_esp_scan = 0;
+}
+
+// Cai hook get_MouseWorld / get_MouseWorld2 (1 lan). Uu tien methodPointer doc
+// tu Il2CppMethodInfo (offset 0), kiem tra bang dladdr con thuoc libil2cpp; neu
+// khong duoc thi dung base + RVA lay tu dump.cs cua dung ban game nay.
+static void AimEnsureHooks(void) {
+    if (g_aim_hook_done) return;
+    if (!EspInitRuntime() || !g_main_class || !il2::f_method_from_name) return;
+    static int s_aim_tries = 0;
+    if (++s_aim_tries > 180) { g_aim_hook_done = true; LOGE("Aim: bo cuoc hook sau 180 lan thu"); return; }
+
+    void* h = dlopen("libil2cpp.so", RTLD_LAZY | RTLD_GLOBAL);
+    if (!h) { if (s_aim_tries == 1) LOGE("Aim: khong mo duoc libil2cpp.so"); return; }
+    void* basesym = dlsym(h, "il2cpp_domain_get");
+    Dl_info di; memset(&di, 0, sizeof(di));
+    if (!basesym || !dladdr(basesym, &di) || !di.dli_fbase) { return; }
+    uintptr_t base = (uintptr_t)di.dli_fbase;
+
+    void* fn1 = nullptr;
+    void* m1 = il2::f_method_from_name(g_main_class, "get_MouseWorld", 0);
+    if (m1) {
+        Dl_info d1; memset(&d1, 0, sizeof(d1));
+        void* p = *(void**)m1;
+        if (p && dladdr(p, &d1) && d1.dli_fbase == di.dli_fbase) fn1 = p;
+    }
+    if (!fn1) fn1 = (void*)(base + 0x10164E8ULL);   // RVA get_MouseWorld (dump.cs)
+
+    void* fn2 = nullptr;
+    void* m2 = il2::f_method_from_name(g_main_class, "get_MouseWorld2", 0);
+    if (m2) {
+        Dl_info d2; memset(&d2, 0, sizeof(d2));
+        void* p2 = *(void**)m2;
+        if (p2 && dladdr(p2, &d2) && d2.dli_fbase == di.dli_fbase) fn2 = p2;
+    }
+    if (!fn2) fn2 = (void*)(base + 0x1016610ULL);   // RVA get_MouseWorld2 (dump.cs)
+
+    void* r1 = shadowhook_hook_sym_addr(fn1, (void*)hook_MouseWorld,  (void**)&g_aim_orig_mw);
+    void* r2 = shadowhook_hook_sym_addr(fn2, (void*)hook_MouseWorld2, (void**)&g_aim_orig_mw2);
+    if (r1 && r2) {
+        g_aim_hook_done = true;
+        LOGI("Aim: hook get_MouseWorld + get_MouseWorld2 OK (mw=%p mw2=%p)", fn1, fn2);
+    } else {
+        static bool s_logged_fail = false;
+        if (!s_logged_fail) { s_logged_fail = true; LOGE("Aim: hook loi (r1=%p r2=%p) — se thu lai", r1, r2); }
+    }
 }
 
 // ==================== SUMMON v3.30 ====================
@@ -2747,6 +2948,31 @@ if (esp_settings[0]) dl->AddLine(origin, ImVec2(e.cx, by), line_col, 1.3f);
         }
     }
 
+    // v3.45: Aimbot — ve target hien tai (khung do corner + duong ngam tu player)
+    if (g_aim_enabled && g_aim_draw && g_aim_scr_valid && !IsInGameMenu()) {
+        ImDrawList* adl = ImGui::GetBackgroundDrawList();
+        if (adl) {
+            ImU32 red = IM_COL32(255, 55, 55, 255);
+            float hw = g_aim_scr_w * 0.5f, hh = g_aim_scr_h * 0.5f;
+            float x0 = g_aim_scr_x - hw, y0 = g_aim_scr_y - hh;
+            float x1 = g_aim_scr_x + hw, y1 = g_aim_scr_y + hh;
+            float L = fminf(14.0f, fminf(hw * 0.6f, hh * 0.6f));
+            if (L < 4.0f) L = 4.0f;
+            adl->AddLine(ImVec2(x0, y0), ImVec2(x0 + L, y0), red, 2.0f);
+            adl->AddLine(ImVec2(x0, y0), ImVec2(x0, y0 + L), red, 2.0f);
+            adl->AddLine(ImVec2(x1, y0), ImVec2(x1 - L, y0), red, 2.0f);
+            adl->AddLine(ImVec2(x1, y0), ImVec2(x1, y0 + L), red, 2.0f);
+            adl->AddLine(ImVec2(x0, y1), ImVec2(x0 + L, y1), red, 2.0f);
+            adl->AddLine(ImVec2(x0, y1), ImVec2(x0, y1 - L), red, 2.0f);
+            adl->AddLine(ImVec2(x1, y1), ImVec2(x1 - L, y1), red, 2.0f);
+            adl->AddLine(ImVec2(x1, y1), ImVec2(x1, y1 - L), red, 2.0f);
+            adl->AddLine(ImVec2(g_aim_pscr_x, g_aim_pscr_y), ImVec2(g_aim_scr_x, g_aim_scr_y),
+                         IM_COL32(255, 55, 55, 170), 1.6f);
+            adl->AddCircle(ImVec2(g_aim_scr_x, g_aim_scr_y), 7.0f, IM_COL32(255, 55, 55, 220), 24, 1.6f);
+            adl->AddCircleFilled(ImVec2(g_aim_scr_x, g_aim_scr_y), 2.2f, IM_COL32(255, 90, 90, 230), 12);
+        }
+    }
+
     // v3.39: dem Enemies chi tinh target that (bo phan than da gop, bo NPC lang),
     // chi hien KHI VAO GAME (khong ve tren man hinh chinh/loading nua),
     // bo vien den khung ngoai chu — chi giu bong chu mem cho de doc.
@@ -3157,7 +3383,7 @@ static void DrawMenu() {
                                   IM_COL32(235, 240, 255, 235), 1.5f);
             }
             AddTextShadowed(dl, bfont, 16.0f, ImVec2(sb_min.x + 52.0f, fy + 4.0f), UI_TEXT, "Terraria");
-            AddTextShadowed(dl, font, 13.0f, ImVec2(sb_min.x + 52.0f, fy + 25.0f), UI_TEXT_DIM, "Mod v3.43");
+            AddTextShadowed(dl, font, 13.0f, ImVec2(sb_min.x + 52.0f, fy + 25.0f), UI_TEXT_DIM, "Mod v3.45");
         }
     }
 
@@ -3289,9 +3515,9 @@ if (g_scroll_momentum && !down) {
             for (int i = 0; i < item_count; i++) CustomCheckbox(item_names[i], &item_toggles[i]);
             EndPanel();
         } else if (current_tab == 1) {
-            static bool aim_enabled = false;
             BeginPanel("Aim", IM_COL32(130, 160, 255, 255));
-            CustomCheckbox("Aimbot", &aim_enabled);
+            CustomCheckbox("Aimbot", &g_aim_enabled);
+            CustomCheckbox("Draw Target", &g_aim_draw);
             EndPanel();
         }
         else if (current_tab == 2) {
@@ -3360,6 +3586,8 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
                 GLint last_viewport[4]; glGetIntegerv(GL_VIEWPORT, last_viewport);
                 glViewport(0, 0, width, height);
                 ImGui_ImplOpenGL3_NewFrame(); ImGui::NewFrame();
+                AimEnsureHooks();   // v3.45: cai hook MouseWorld 1 lan
+                AimScan();          // v3.45: tim dich gan nhat moi frame
                 RunESP();
                 SummonTick();
                 if (menu_open) DrawMenu();
@@ -3396,7 +3624,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v3.43 golem-newnpc-skybox (2026-12-21) ===");
+    LOGI("=== native-lib v3.45 aimbot-mouseworld-hook (2026-12-22) ===");
     return JNI_VERSION_1_6;
 }
 
