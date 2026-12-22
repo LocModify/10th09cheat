@@ -1957,7 +1957,63 @@ static bool TeleportExistingTownNpc(int32_t type) {
     snprintf(g_summon_msg, sizeof(g_summon_msg), "Teleport #%d type=%d", existIdx, type);
     return true;
 }
+// v3.44: nếu Main.npc[] full 200/200 active, despawn critter/enemy thường
+// để mở slot cho boss. Giữ town + boss.
+static int FindOrFreeNpcSlot(void) {
+    if (!g_main_npc_field || !il2::f_field_static_get) return -1;
+    void* arr = nullptr;
+    il2::f_field_static_get(g_main_npc_field, &arr);
+    void* data = nullptr; int len = 0;
+    if (!ReadArrayHeader(arr, g_npc_arr_class, &data, &len)) return -1;
 
+    // Pass 1: slot free
+    for (int i = 0; i < len; i++) {
+        void* npc = ((void**)data)[i];
+        if (!npc) return i;
+        uint8_t act = 0;
+        if (ReadU8(npc, g_f_active, &act) && !act) return i;
+    }
+    // Pass 2: despawn critter (ưu tiên) hoặc enemy thường
+    int enemyCand = -1;
+    for (int i = 0; i < len; i++) {
+        void* npc = ((void**)data)[i];
+        if (!npc) continue;
+        uint8_t act = 0, town = 0, bossF = 0;
+        if (!ReadU8(npc, g_f_active, &act) || !act) continue;
+        ReadU8(npc, g_f_townnpc, &town);
+        ReadU8(npc, g_f_boss, &bossF);
+        if (town) continue;
+        int32_t netID = 0;
+        ReadI32(npc, g_f_netid, &netID);
+        if (netID <= 0) { int32_t t = 0; ReadI32(npc, g_f_type, &t); netID = t; }
+        bool isBoss = bossF != 0
+            || GetSetBool(g_set_bossbest, netID)
+            || InIdList(kBossIds, sizeof(kBossIds) / sizeof(int), netID);
+        if (isBoss) continue;
+        bool isCritter = GetSetBool(g_set_critter, netID)
+            || InIdList(kCritterIds, sizeof(kCritterIds) / sizeof(int), netID);
+        if (isCritter) {
+            uint8_t z = 0;
+            if (il2::f_field_set_value) {
+                il2::f_field_set_value(npc, g_f_active, &z);
+                return i;
+            }
+        } else if (enemyCand < 0) {
+            enemyCand = i;
+        }
+    }
+    if (enemyCand >= 0) {
+        void* npc = ((void**)data)[enemyCand];
+        uint8_t z = 0;
+        if (npc && g_f_active && il2::f_field_set_value) {
+            il2::f_field_set_value(npc, g_f_active, &z);
+            return enemyCand;
+        }
+    }
+    return -1;
+}
+
+static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
 static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
     static double s_last_fault_t = -999.0;
     if (g_esp_fault_count >= 5 && ImGui::GetTime() - s_last_fault_t < 5.0) return false;
@@ -2086,6 +2142,14 @@ if (used < 0) {
     int32_t startVal = 0;
     float aiVal = 0.0f;
     int32_t targetVal = 255;
+    // v3.44: nếu full slot → free 1 slot cho boss
+if (is_boss) {
+    int freeSlot = FindOrFreeNpcSlot();
+    if (freeSlot >= 0) {
+        startVal = freeSlot;
+        LOGI("Summon: free slot %d cho boss type=%d", freeSlot, type);
+    }
+}
 
     void* src = nullptr;
     void* sexc = nullptr;
@@ -2222,7 +2286,7 @@ if (used < 0) {
         const int kBoxedOff = 0x08;
 #endif
         idx = retobj ? *(volatile int32_t*)((char*)retobj + kBoxedOff) : -1;
-        if (idx < 0 || idx >= 195) {
+        if (idx < 0 || idx >= 200) {
             LOGE("Summon: het slot NPC (idx=%d)", idx);
             snprintf(g_summon_msg, sizeof(g_summon_msg), "HET SLOT NPC (idx=%d)", idx);
             if (idx >= 0 && idx < 200) {
