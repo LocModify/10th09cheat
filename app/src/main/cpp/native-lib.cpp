@@ -658,7 +658,9 @@ static void* g_f_name = nullptr;
 static void* g_f_givenname = nullptr;
 static void* g_player_pos_field = nullptr;
 static void* g_player_direction_field = nullptr;
-
+static void* g_player_itemrotation_field = nullptr;
+static void (*g_aim_orig_handleinput)(void*) = nullptr;
+static bool g_aim_handleinput_hooked = false;
 static void* g_set_critter = nullptr;
 static void* g_set_bossbest = nullptr;
 static void* g_set_projnpc = nullptr;
@@ -1042,7 +1044,10 @@ static bool EspInitRuntime() {
         if (!g_player_direction_field) g_player_direction_field = Field(g_player_class, "direction");
         if (!g_player_direction_field) g_player_direction_field = il2::find_field_fuzzy(g_player_class, "direction");
     }
-
+    
+    if (!g_player_itemrotation_field) g_player_itemrotation_field = Field(g_player_class, "itemRotation");
+if (!g_player_itemrotation_field) g_player_itemrotation_field = il2::find_field_fuzzy(g_player_class, "itemRotation");
+    
     if (!g_localuser_class) {
         g_localuser_class = il2::f_class_from_name(img, "", "LocalUser");
         if (!g_localuser_class) g_localuser_class = il2::find_class_any_image("", "LocalUser");
@@ -1602,9 +1607,34 @@ static void AimGameTickWriteMouse(void) {
     }
 }
 
-// v3.47: hook Player.Update(int i) — game thread. Chay SAU khi input cham/dua
-// ngon tay da ghi mouseX/mouseY va TRUOC khi Player.Update/ItemCheck doc mouse
-// de ngam => ghi dich vao day thang cuon ca khi dang vuot man hinh.
+// v3.48: hook Player.ItemCheck_HandleInput — nơi game tính itemRotation từ input
+// (mobile: PlayerInput._currentAim; PC: MouseWorld). Chạy orig xong → ghi đè
+// itemRotation + direction bằng hướng địch → kiếm/giáo/roi/boomerang aim đúng.
+static void hook_ItemCheck_HandleInput(void* self) {
+    if (g_aim_orig_handleinput) g_aim_orig_handleinput(self);
+    if (!g_aim_enabled || !__atomic_load_n(&g_aim_valid_atomic, __ATOMIC_RELAXED)) return;
+    AimVec2 t = AimTargetGet();
+    V2 ppos = {0.0f, 0.0f};
+    if (!g_player_pos_field || !il2::f_field_get_value) return;
+    if (!il2::f_field_get_value(self, g_player_pos_field, &ppos)) return;
+    int32_t pw = 20, ph = 42;
+    if (g_player_width_field)  ReadI32(self, g_player_width_field,  &pw);
+    if (g_player_height_field) ReadI32(self, g_player_height_field, &ph);
+    if (pw <= 0) pw = 20;
+    if (ph <= 0) ph = 42;
+    float pcx = ppos.x + pw * 0.5f;
+    float pcy = ppos.y + ph * 0.5f;
+    float dx = t.x - pcx, dy = t.y - pcy;
+    int32_t dir = (dx >= 0.0f) ? 1 : -1;
+    float rot = atan2f(dy, dx);
+    if (dir < 0) rot -= 3.14159265f;
+    if (g_player_itemrotation_field && il2::f_field_set_value)
+        il2::f_field_set_value(self, g_player_itemrotation_field, &rot);
+    if (g_player_direction_field && il2::f_field_set_value)
+        il2::f_field_set_value(self, g_player_direction_field, &dir);
+}
+
+static void hook_PlayerUpdate(void* self, int32_t i) {
 static void hook_PlayerUpdate(void* self, int32_t i) {
     if (g_aim_enabled && g_aim_orig_pupd &&
         __atomic_load_n(&g_aim_valid_atomic, __ATOMIC_RELAXED)) {
@@ -1735,10 +1765,12 @@ static void AimScan(void) {
     if (g_aim_enabled && now3 - s_aim_status_t > 5.0) {
         s_aim_status_t = now3;
         AimVec2 tg = AimTargetGet();
-        LOGI("Aim status: target=%s w=(%.0f,%.0f) | hooks MW=%d MW2=%d Pupd=%d calib=%d",
-             g_aim_scr_valid ? "CO" : "KHONG", tg.x, tg.y,
-             g_aim_orig_mw ? 1 : 0, g_aim_orig_mw2 ? 1 : 0,
-             g_aim_pupd_hooked ? 1 : 0, (int)__atomic_load_n(&g_aim_aff_ok, __ATOMIC_RELAXED));
+        LOGI("Aim status: target=%s w=(%.0f,%.0f) | hooks MW=%d MW2=%d Pupd=%d HI=%d calib=%d rot=%d",
+     g_aim_scr_valid ? "CO" : "KHONG", tg.x, tg.y,
+     g_aim_orig_mw ? 1 : 0, g_aim_orig_mw2 ? 1 : 0,
+     g_aim_pupd_hooked ? 1 : 0, g_aim_handleinput_hooked ? 1 : 0,
+     (int)__atomic_load_n(&g_aim_aff_ok, __ATOMIC_RELAXED),
+     g_player_itemrotation_field ? 1 : 0);
     }
 }
 
@@ -1801,16 +1833,29 @@ static void AimEnsureHooks(void) {
         }
     }
     if (!fn3) fn3 = (void*)(base + 0x12F5B70ULL);   // RVA Player.Update(int i) (dump.cs)
+    // v3.48: tìm Player.ItemCheck_HandleInput (0 param)
+void* fn4 = nullptr;
+if (g_player_class) {
+    void* m4 = il2::f_method_from_name(g_player_class, "ItemCheck_HandleInput", 0);
+    if (m4) {
+        Dl_info d4; memset(&d4, 0, sizeof(d4));
+        void* p4 = *(void**)m4;
+        if (p4 && dladdr(p4, &d4) && d4.dli_fbase == di.dli_fbase) fn4 = p4;
+    }
+}
 
     void* r1 = AimHookOne(fn1, (void*)hook_MouseWorld,   (void**)&g_aim_orig_mw,  "MouseWorld");
     void* r2 = AimHookOne(fn2, (void*)hook_MouseWorld2,  (void**)&g_aim_orig_mw2, "MouseWorld2");
     void* r3 = AimHookOne(fn3, (void*)hook_PlayerUpdate, (void**)&g_aim_orig_pupd, "PlayerUpdate");
-    g_aim_pupd_hooked = (r3 != nullptr);
+    g_aim_pupd_hooked = (r3 != nullptr);void* r4 = fn4 ? AimHookOne(fn4, (void*)hook_ItemCheck_HandleInput, (void**)&g_aim_orig_handleinput, "ItemCheck_HandleInput") : nullptr;
+g_aim_handleinput_hooked = (r4 != nullptr);
     if (r1 && r3) {
-        g_aim_hook_done = true;
-        LOGI("Aim: hook OK (MouseWorld=%p PlayerUpdate=%p MW2=%s mousefield=%s)",
-             fn1, fn3, r2 ? "OK" : "FAIL", g_main_mousex_field ? "OK" : "THIEU-FIELD");
-    } else {
+    g_aim_hook_done = true;
+    LOGI("Aim: hook OK (MouseWorld=%p PlayerUpdate=%p HandleInput=%s MW2=%s mousefield=%s itemRot=%s)",
+         fn1, fn3, fn4 ? "OK" : "FAIL", r2 ? "OK" : "FAIL",
+         g_main_mousex_field ? "OK" : "THIEU-FIELD",
+         g_player_itemrotation_field ? "OK" : "THIEU-FIELD");
+} else {
         static bool s_logged_fail = false;
         if (!s_logged_fail) { s_logged_fail = true; LOGE("Aim: hook chua OK (r1=%p r2=%p r3=%p) — se thu lai", r1, r2, r3); }
     }
