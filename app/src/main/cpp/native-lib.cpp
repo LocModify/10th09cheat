@@ -107,6 +107,30 @@ static AimVec2 hook_MouseWorld2() {
     AimVec2 v; v.x = 0.0f; v.y = 0.0f; return v;
 }
 
+// v3.46: ghi mouse qua Player.Update — dich vu khi giua input (ngon tay) va nguoi tieu thu (ItemCheck)
+static void  (*g_aim_orig_pupd)(void*, int32_t) = nullptr;   // Player.Update(int i)
+static bool   g_aim_pupd_hooked = false;
+static void*  g_main_mousex_field = nullptr;     // Main.mouseX (static int)
+static void*  g_main_mousey_field = nullptr;     // Main.mouseY (static int)
+static void*  g_main_mouseleft_field = nullptr;  // Main.mouseLeft (static bool)
+// He so affine MouseWorld = A + B*mouse — tu calibrate bang 2 mau do, khong can
+// biet cong thuc zoom cua game (PC/Mobile co the khac nhau)
+static volatile int32_t  g_aim_aff_ok = 0;
+static volatile uint64_t g_aim_aff_a = 0;
+static volatile uint64_t g_aim_aff_b = 0;
+static uint32_t g_aim_calib_timer = 0;
+
+static inline uint64_t AimPack(AimVec2 v) {
+    uint32_t lo, hi; memcpy(&lo, &v.x, 4); memcpy(&hi, &v.y, 4);
+    return ((uint64_t)hi << 32) | (uint64_t)lo;
+}
+static inline AimVec2 AimUnpack(uint64_t p) {
+    AimVec2 v;
+    uint32_t lo = (uint32_t)(p & 0xffffffffULL), hi = (uint32_t)(p >> 32);
+    memcpy(&v.x, &lo, 4); memcpy(&v.y, &hi, 4);
+    return v;
+}
+
 static float ESP_BOX_SCALE_W = 2.0f;
 static float ESP_BOX_SCALE_H = 1.75f;
 
@@ -915,6 +939,10 @@ static bool EspInitRuntime() {
 
     if (!g_main_npc_field)      g_main_npc_field      = Field(g_main_class, "npc");
     if (!g_main_npc_field)      g_main_npc_field      = il2::find_field_fuzzy(g_main_class, "npc");
+    // v3.46: fields mouse de Aimbot ghi toa do ngam
+    if (!g_main_mousex_field)    g_main_mousex_field    = Field(g_main_class, "mouseX");
+    if (!g_main_mousey_field)    g_main_mousey_field    = Field(g_main_class, "mouseY");
+    if (!g_main_mouseleft_field) g_main_mouseleft_field = Field(g_main_class, "mouseLeft");
     if (!g_main_player_field)   g_main_player_field   = Field(g_main_class, "player");
     if (!g_main_myplayer_field) g_main_myplayer_field = Field(g_main_class, "myPlayer");
     if (!g_main_myplayer_field) g_main_myplayer_field = il2::find_field_fuzzy(g_main_class, "myPlayer");
@@ -1300,7 +1328,7 @@ static void ScanESPInner(float sw, float sh) {
         s_dbg_zoom = true;
         s_last_zx = zx;
         s_last_log_t = now_t;
-        LOGI("ESP v3.45: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
+        LOGI("ESP v3.46: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
              cam.x, cam.y, zx, sw, sh, pcx, pcy);
     }
 
@@ -1434,6 +1462,76 @@ static void AimSetTarget(int valid, float wx, float wy) {
     __atomic_store_n(&g_aim_valid_atomic, valid, __ATOMIC_RELAXED);
 }
 
+// v3.46: do "duong thang" MouseWorld = A + B*mouse bang 2 mau lieu. Chay tren
+// GAME thread (trong hook Player.Update — khong ai ghi mouse giua 2 mau) hoac
+// render thread khi fallback. Dung cho moi cong thuc zoom cua game.
+static void AimCalibrate(void) {
+    if (!g_aim_orig_mw || !g_main_mousex_field || !g_main_mousey_field ||
+        !il2::f_field_static_get || !il2::f_field_static_set) return;
+    int32_t mx0 = 0, my0 = 0;
+    il2::f_field_static_get(g_main_mousex_field, &mx0);
+    il2::f_field_static_get(g_main_mousey_field, &my0);
+    g_aim_calib_timer = 0;
+    if (mx0 * mx0 + my0 * my0 < 2500) return;   // mouse gan (0,0) — khong du phan biet, thu lan sau
+    AimVec2 w0 = g_aim_orig_mw();
+    int32_t mx1 = mx0 + 400, my1 = my0 + 300;
+    il2::f_field_static_set(g_main_mousex_field, &mx1);
+    il2::f_field_static_set(g_main_mousey_field, &my1);
+    AimVec2 w1 = g_aim_orig_mw();
+    il2::f_field_static_set(g_main_mousex_field, &mx0);   // restore
+    il2::f_field_static_set(g_main_mousey_field, &my0);
+    float bx = (w1.x - w0.x) / 400.0f;
+    float by = (w1.y - w0.y) / 300.0f;
+    if (!(fabsf(bx) > 0.02f && fabsf(bx) < 8.0f && fabsf(by) > 0.02f && fabsf(by) < 8.0f)) {
+        __atomic_store_n(&g_aim_aff_ok, 0, __ATOMIC_RELAXED);
+        LOGE("Aim: calib LOI (bx=%.4f by=%.4f)", bx, by);
+        return;
+    }
+    AimVec2 A; A.x = w0.x - bx * (float)mx0; A.y = w0.y - by * (float)my0;
+    AimVec2 B; B.x = bx; B.y = by;
+    AimVec2 wv = g_aim_orig_mw();
+    int32_t mxv = 0, myv = 0;
+    il2::f_field_static_get(g_main_mousex_field, &mxv);
+    il2::f_field_static_get(g_main_mousey_field, &myv);
+    float err = fabsf(A.x + bx * (float)mxv - wv.x) + fabsf(A.y + by * (float)myv - wv.y);
+    if (err > 6.0f) {
+        __atomic_store_n(&g_aim_aff_ok, 0, __ATOMIC_RELAXED);
+        LOGE("Aim: calib verify LOI err=%.1f", err);
+        return;
+    }
+    __atomic_store_n(&g_aim_aff_a, AimPack(A), __ATOMIC_RELAXED);
+    __atomic_store_n(&g_aim_aff_b, AimPack(B), __ATOMIC_RELAXED);
+    __atomic_store_n(&g_aim_aff_ok, 1, __ATOMIC_RELAXED);
+    LOGI("Aim: calib OK B=(%.4f,%.4f) A=(%.0f,%.0f)", bx, by, A.x, A.y);
+}
+
+// v3.46: hook Player.Update(int i) — game thread. Chay SAU khi input cham/dua
+// ngon tay da ghi mouseX/mouseY va TRUOC khi Player.Update/ItemCheck doc mouse
+// de ngam => ghi dich vao day thang cuon ca khi dang vuot man hinh.
+static void hook_PlayerUpdate(void* self, int32_t i) {
+    if (g_aim_enabled && g_aim_orig_pupd &&
+        __atomic_load_n(&g_aim_valid_atomic, __ATOMIC_RELAXED) &&
+        __atomic_load_n(&g_aim_aff_ok, __ATOMIC_RELAXED) == 1 &&
+        g_main_mousex_field && g_main_mousey_field &&
+        il2::f_field_static_get && il2::f_field_static_set) {
+        AimVec2 A = AimUnpack(__atomic_load_n(&g_aim_aff_a, __ATOMIC_RELAXED));
+        AimVec2 B = AimUnpack(__atomic_load_n(&g_aim_aff_b, __ATOMIC_RELAXED));
+        if (fabsf(B.x) > 0.02f && fabsf(B.y) > 0.02f) {
+            AimVec2 t = AimTargetGet();
+            float mx = (t.x - A.x) / B.x;
+            float my = (t.y - A.y) / B.y;
+            uint8_t ml = 1;
+            if (g_main_mouseleft_field) il2::f_field_static_get(g_main_mouseleft_field, &ml);
+            if (!g_main_mouseleft_field || ml) {   // chi ghi khi dang cham de tan cong
+                int32_t vx = (int32_t)mx; il2::f_field_static_set(g_main_mousex_field, &vx);
+                int32_t vy = (int32_t)my; il2::f_field_static_set(g_main_mousey_field, &vy);
+            }
+        }
+        if (++g_aim_calib_timer >= 120u) AimCalibrate();   // calib lai moi ~2s (zoom co the doi)
+    }
+    if (g_aim_orig_pupd) g_aim_orig_pupd(self, i);
+}
+
 // Quet NPC moi frame, tim dich gan nhat (kem player center). Chay tren render
 // thread, dung cung co che chan loi siglongjmp nhu ESP (cung thread, khong long).
 static void AimScan(void) {
@@ -1461,6 +1559,13 @@ static void AimScan(void) {
     float pcx = 0.0f, pcy = 0.0f;
     do {
         if (!EspInitRuntime()) break;
+        // v3.46: fallback khi hook Player.Update that bai — calib + ghi mouse tu
+        // render thread (du aim chi dut khi ngon tay giu yen, van tot hon khong)
+        if (!g_aim_pupd_hooked && g_aim_orig_mw && g_main_mousex_field && g_main_mousey_field &&
+            il2::f_field_static_get && il2::f_field_static_set) {
+            if (__atomic_load_n(&g_aim_aff_ok, __ATOMIC_RELAXED) != 1 || ++g_aim_calib_timer >= 120u)
+                AimCalibrate();
+        }
         if (!GetPlayerCenter(&pcx, &pcy)) break;
         void* arr = nullptr;
         il2::f_field_static_get(g_main_npc_field, &arr);
@@ -1526,12 +1631,38 @@ static void AimScan(void) {
             g_aim_pscr_x = (pcx - cam.x) * zx;
             g_aim_pscr_y = (pcy - cam.y) * zy;
             g_aim_scr_valid = true;
+            // v3.46: fallback ghi mouse tu render thread (khi Player.Update chua hook)
+            if (!g_aim_pupd_hooked && __atomic_load_n(&g_aim_aff_ok, __ATOMIC_RELAXED) == 1 &&
+                g_main_mousex_field && g_main_mousey_field && il2::f_field_static_get && il2::f_field_static_set) {
+                AimVec2 A = AimUnpack(__atomic_load_n(&g_aim_aff_a, __ATOMIC_RELAXED));
+                AimVec2 B = AimUnpack(__atomic_load_n(&g_aim_aff_b, __ATOMIC_RELAXED));
+                if (fabsf(B.x) > 0.02f && fabsf(B.y) > 0.02f) {
+                    float mfx = (bwx - A.x) / B.x, mfy = (bwy - A.y) / B.y;
+                    uint8_t ml = 1;
+                    if (g_main_mouseleft_field) il2::f_field_static_get(g_main_mouseleft_field, &ml);
+                    if (!g_main_mouseleft_field || ml) {
+                        int32_t vx = (int32_t)mfx; il2::f_field_static_set(g_main_mousex_field, &vx);
+                        int32_t vy = (int32_t)mfy; il2::f_field_static_set(g_main_mousey_field, &vy);
+                    }
+                }
+            }
         } else {
             AimSetTarget(0, 0.0f, 0.0f);
             g_aim_scr_valid = false;
         }
     } while (0);
     g_in_esp_scan = 0;
+    // v3.46: log trang thai moi 5s — xem modlog.txt de biet aim co chay khong
+    static double s_aim_status_t = 0.0;
+    double now3 = ImGui::GetTime();
+    if (g_aim_enabled && now3 - s_aim_status_t > 5.0) {
+        s_aim_status_t = now3;
+        AimVec2 tg = AimTargetGet();
+        LOGI("Aim status: target=%s w=(%.0f,%.0f) | hooks MW=%d MW2=%d Pupd=%d calib=%d",
+             g_aim_scr_valid ? "CO" : "KHONG", tg.x, tg.y,
+             g_aim_orig_mw ? 1 : 0, g_aim_orig_mw2 ? 1 : 0,
+             g_aim_pupd_hooked ? 1 : 0, (int)__atomic_load_n(&g_aim_aff_ok, __ATOMIC_RELAXED));
+    }
 }
 
 // Cai hook get_MouseWorld / get_MouseWorld2 (1 lan). Uu tien methodPointer doc
@@ -1568,14 +1699,28 @@ static void AimEnsureHooks(void) {
     }
     if (!fn2) fn2 = (void*)(base + 0x1016610ULL);   // RVA get_MouseWorld2 (dump.cs)
 
+    void* fn3 = nullptr;
+    if (g_player_class) {
+        void* m3 = il2::f_method_from_name(g_player_class, "Update", 1);
+        if (m3) {
+            Dl_info d3; memset(&d3, 0, sizeof(d3));
+            void* p3 = *(void**)m3;
+            if (p3 && dladdr(p3, &d3) && d3.dli_fbase == di.dli_fbase) fn3 = p3;
+        }
+    }
+    if (!fn3) fn3 = (void*)(base + 0x12F5B70ULL);   // RVA Player.Update(int i) (dump.cs)
+
     void* r1 = shadowhook_hook_sym_addr(fn1, (void*)hook_MouseWorld,  (void**)&g_aim_orig_mw);
     void* r2 = shadowhook_hook_sym_addr(fn2, (void*)hook_MouseWorld2, (void**)&g_aim_orig_mw2);
-    if (r1 && r2) {
+    void* r3 = shadowhook_hook_sym_addr(fn3, (void*)hook_PlayerUpdate, (void**)&g_aim_orig_pupd);
+    g_aim_pupd_hooked = (r3 != nullptr);
+    if (r1 && r3) {
         g_aim_hook_done = true;
-        LOGI("Aim: hook get_MouseWorld + get_MouseWorld2 OK (mw=%p mw2=%p)", fn1, fn2);
+        LOGI("Aim: hook OK (MouseWorld=%p PlayerUpdate=%p MW2=%s calib=%s)",
+             fn1, fn3, r2 ? "OK" : "FAIL", g_main_mousex_field ? "OK" : "THIEU-FIELD");
     } else {
         static bool s_logged_fail = false;
-        if (!s_logged_fail) { s_logged_fail = true; LOGE("Aim: hook loi (r1=%p r2=%p) — se thu lai", r1, r2); }
+        if (!s_logged_fail) { s_logged_fail = true; LOGE("Aim: hook loi (r1=%p r2=%p r3=%p) — se thu lai", r1, r2, r3); }
     }
 }
 
@@ -3383,7 +3528,7 @@ static void DrawMenu() {
                                   IM_COL32(235, 240, 255, 235), 1.5f);
             }
             AddTextShadowed(dl, bfont, 16.0f, ImVec2(sb_min.x + 52.0f, fy + 4.0f), UI_TEXT, "Terraria");
-            AddTextShadowed(dl, font, 13.0f, ImVec2(sb_min.x + 52.0f, fy + 25.0f), UI_TEXT_DIM, "Mod v3.45");
+            AddTextShadowed(dl, font, 13.0f, ImVec2(sb_min.x + 52.0f, fy + 25.0f), UI_TEXT_DIM, "Mod v3.46");
         }
     }
 
@@ -3624,7 +3769,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v3.45 aimbot-mouseworld-hook (2026-12-22) ===");
+    LOGI("=== native-lib v3.46 aim-pupd-calib (2026-12-22) ===");
     return JNI_VERSION_1_6;
 }
 
