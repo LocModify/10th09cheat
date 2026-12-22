@@ -6,6 +6,7 @@
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
 #include <dlfcn.h>
+#include <sys/mman.h>
 #include <pthread.h>
 #include <signal.h>
 #include <unistd.h>
@@ -129,6 +130,76 @@ static inline AimVec2 AimUnpack(uint64_t p) {
     uint32_t lo = (uint32_t)(p & 0xffffffffULL), hi = (uint32_t)(p >> 32);
     memcpy(&v.x, &lo, 4); memcpy(&v.y, &hi, 4);
     return v;
+}
+
+// v3.47: mouse coords bac 2 (screen coords tu AimScan — cong thuc ESP dang khop man hinh)
+static volatile uint64_t g_aim_mouse_atomic = 0;
+static volatile int32_t  g_aim_mouse_valid_atomic = 0;
+
+// v3.47: shadowhook API load bang dlsym (func_addr = hook theo dia chi tho, bat
+// buoc cho ham il2cpp khong export; sym_addr chi hook duoc symbol co ten)
+typedef void* (*AimHookApi)(void*, void*, void**);
+static AimHookApi sh_func_addr_api = nullptr;
+static AimHookApi sh_sym_addr_api  = nullptr;
+static int  (*sh_get_errno)(void)  = nullptr;
+static int* sh_errno_var           = nullptr;
+
+// ---- v3.47: PLAN C — hook inline arm64 tu viet (chi khi shadowhook that bai) ----
+static void*  g_aim_trampoline_page = nullptr;
+static size_t g_aim_trampoline_used = 0;
+
+static bool AimInsIsPcRel(uint32_t ins) {
+    if ((ins & 0x7C000000) == 0x14000000) return true;   // B / BL
+    if ((ins & 0x9F000000) == 0x90000000) return true;   // ADRP
+    if ((ins & 0x9F000000) == 0x10000000) return true;   // ADR
+    if ((ins & 0x7E000000) == 0x34000000) return true;   // CBZ / CBNZ
+    if ((ins & 0x7E000000) == 0x36000000) return true;   // TBZ / TBNZ
+    if ((ins & 0x3B000000) == 0x18000000) return true;   // LDR/PRFM literal
+    return false;
+}
+
+static void* AimMakeTrampoline(void* target, const uint32_t* src) {
+    if (!g_aim_trampoline_page) {
+        void* p = mmap(nullptr, 4096, PROT_READ | PROT_WRITE | PROT_EXEC,
+                       MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (p == MAP_FAILED) return nullptr;
+        g_aim_trampoline_page = p;
+    }
+    if (g_aim_trampoline_used + 32 > 4096) return nullptr;
+    uint8_t* base = (uint8_t*)g_aim_trampoline_page + g_aim_trampoline_used;
+    uint32_t* dst = (uint32_t*)base;
+    for (int k = 0; k < 4; k++) dst[k] = src[k];      // 4 lenh goc (khong PC-relative)
+    uint32_t* tail = dst + 4;
+    tail[0] = 0x58000051;                             // LDR X17, [PC, #8]
+    tail[1] = 0xD61F0220;                             // BR X17
+    *(void**)(tail + 2) = (void*)((uintptr_t)target + 16);   // quay ve lenh thu 5
+    __builtin___clear_cache((char*)base, (char*)base + 32);
+    g_aim_trampoline_used += 32;
+    return (void*)base;
+}
+
+static bool AimManualHook(void* target, void* repl, void** orig_out) {
+#if defined(__aarch64__)
+    if (!target || ((uintptr_t)target & 0x3) != 0) return false;
+    const uint32_t* src = (const uint32_t*)target;
+    for (int k = 0; k < 4; k++) if (AimInsIsPcRel(src[k])) return false;   // prologue phuc tap — bo
+    void* tramp = AimMakeTrampoline(target, src);
+    if (!tramp) return false;
+    uintptr_t page = (uintptr_t)target & ~0xFFFULL;
+    if (mprotect((void*)page, 0x2000, PROT_READ | PROT_WRITE | PROT_EXEC) != 0 &&
+        mprotect((void*)page, 0x1000, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) return false;
+    volatile uint32_t* t = (volatile uint32_t*)target;
+    *(volatile void**)(t + 2) = repl;                 // ghi .quad truoc (chua "song")
+    t[0] = 0x58000051;                                // LDR X17, [PC, #8]
+    __builtin___clear_cache((char*)target, (char*)target + 16);
+    t[1] = 0xD61F0220;                                // BR X17 -> hook chay
+    __builtin___clear_cache((char*)target, (char*)target + 16);
+    if (orig_out) *orig_out = tramp;
+    return true;
+#else
+    (void)target; (void)repl; (void)orig_out;
+    return false;
+#endif
 }
 
 static float ESP_BOX_SCALE_W = 2.0f;
@@ -1328,7 +1399,7 @@ static void ScanESPInner(float sw, float sh) {
         s_dbg_zoom = true;
         s_last_zx = zx;
         s_last_log_t = now_t;
-        LOGI("ESP v3.46: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
+        LOGI("ESP v3.47: cam=%.1f,%.1f | zoom=%.4f | disp=%.0fx%.0f | pc=%.1f,%.1f",
              cam.x, cam.y, zx, sw, sh, pcx, pcy);
     }
 
@@ -1505,29 +1576,41 @@ static void AimCalibrate(void) {
     LOGI("Aim: calib OK B=(%.4f,%.4f) A=(%.0f,%.0f)", bx, by, A.x, A.y);
 }
 
-// v3.46: hook Player.Update(int i) — game thread. Chay SAU khi input cham/dua
+// v3.47: ghi mouseX/mouseY = dich. 2 bac: he so affine tu calib (chinh xac tuyet
+// doi) hoac screen coords do AimScan tinh san (cong thuc ESP dang khop man hinh).
+static void AimGameTickWriteMouse(void) {
+    if (!g_main_mousex_field || !g_main_mousey_field ||
+        !il2::f_field_static_get || !il2::f_field_static_set) return;
+    float mx = 0.0f, my = 0.0f;
+    if (__atomic_load_n(&g_aim_aff_ok, __ATOMIC_RELAXED) == 1) {
+        AimVec2 A = AimUnpack(__atomic_load_n(&g_aim_aff_a, __ATOMIC_RELAXED));
+        AimVec2 B = AimUnpack(__atomic_load_n(&g_aim_aff_b, __ATOMIC_RELAXED));
+        if (fabsf(B.x) < 0.02f || fabsf(B.y) < 0.02f) return;
+        AimVec2 t = AimTargetGet();
+        mx = (t.x - A.x) / B.x;
+        my = (t.y - A.y) / B.y;
+    } else {
+        if (!__atomic_load_n(&g_aim_mouse_valid_atomic, __ATOMIC_RELAXED)) return;
+        AimVec2 m = AimUnpack(__atomic_load_n(&g_aim_mouse_atomic, __ATOMIC_RELAXED));
+        mx = m.x; my = m.y;
+    }
+    uint8_t ml = 1;
+    if (g_main_mouseleft_field) il2::f_field_static_get(g_main_mouseleft_field, &ml);
+    if (!g_main_mouseleft_field || ml) {   // chi ghi khi dang cham de tan cong
+        int32_t vx = (int32_t)mx; il2::f_field_static_set(g_main_mousex_field, &vx);
+        int32_t vy = (int32_t)my; il2::f_field_static_set(g_main_mousey_field, &vy);
+    }
+}
+
+// v3.47: hook Player.Update(int i) — game thread. Chay SAU khi input cham/dua
 // ngon tay da ghi mouseX/mouseY va TRUOC khi Player.Update/ItemCheck doc mouse
 // de ngam => ghi dich vao day thang cuon ca khi dang vuot man hinh.
 static void hook_PlayerUpdate(void* self, int32_t i) {
     if (g_aim_enabled && g_aim_orig_pupd &&
-        __atomic_load_n(&g_aim_valid_atomic, __ATOMIC_RELAXED) &&
-        __atomic_load_n(&g_aim_aff_ok, __ATOMIC_RELAXED) == 1 &&
-        g_main_mousex_field && g_main_mousey_field &&
-        il2::f_field_static_get && il2::f_field_static_set) {
-        AimVec2 A = AimUnpack(__atomic_load_n(&g_aim_aff_a, __ATOMIC_RELAXED));
-        AimVec2 B = AimUnpack(__atomic_load_n(&g_aim_aff_b, __ATOMIC_RELAXED));
-        if (fabsf(B.x) > 0.02f && fabsf(B.y) > 0.02f) {
-            AimVec2 t = AimTargetGet();
-            float mx = (t.x - A.x) / B.x;
-            float my = (t.y - A.y) / B.y;
-            uint8_t ml = 1;
-            if (g_main_mouseleft_field) il2::f_field_static_get(g_main_mouseleft_field, &ml);
-            if (!g_main_mouseleft_field || ml) {   // chi ghi khi dang cham de tan cong
-                int32_t vx = (int32_t)mx; il2::f_field_static_set(g_main_mousex_field, &vx);
-                int32_t vy = (int32_t)my; il2::f_field_static_set(g_main_mousey_field, &vy);
-            }
-        }
-        if (++g_aim_calib_timer >= 120u) AimCalibrate();   // calib lai moi ~2s (zoom co the doi)
+        __atomic_load_n(&g_aim_valid_atomic, __ATOMIC_RELAXED)) {
+        if (__atomic_load_n(&g_aim_aff_ok, __ATOMIC_RELAXED) != 1 || ++g_aim_calib_timer >= 120u)
+            AimCalibrate();   // calib lai moi ~2s (zoom co the doi)
+        AimGameTickWriteMouse();
     }
     if (g_aim_orig_pupd) g_aim_orig_pupd(self, i);
 }
@@ -1538,6 +1621,7 @@ static void AimScan(void) {
     if (!g_aim_enabled || menu_open || show_exit_confirm || IsInGameMenu()) {
         AimSetTarget(0, 0.0f, 0.0f);
         g_aim_scr_valid = false;
+        __atomic_store_n(&g_aim_mouse_valid_atomic, 0, __ATOMIC_RELAXED);
         return;
     }
     static int s_aim_faults = 0;
@@ -1631,24 +1715,17 @@ static void AimScan(void) {
             g_aim_pscr_x = (pcx - cam.x) * zx;
             g_aim_pscr_y = (pcy - cam.y) * zy;
             g_aim_scr_valid = true;
-            // v3.46: fallback ghi mouse tu render thread (khi Player.Update chua hook)
-            if (!g_aim_pupd_hooked && __atomic_load_n(&g_aim_aff_ok, __ATOMIC_RELAXED) == 1 &&
-                g_main_mousex_field && g_main_mousey_field && il2::f_field_static_get && il2::f_field_static_set) {
-                AimVec2 A = AimUnpack(__atomic_load_n(&g_aim_aff_a, __ATOMIC_RELAXED));
-                AimVec2 B = AimUnpack(__atomic_load_n(&g_aim_aff_b, __ATOMIC_RELAXED));
-                if (fabsf(B.x) > 0.02f && fabsf(B.y) > 0.02f) {
-                    float mfx = (bwx - A.x) / B.x, mfy = (bwy - A.y) / B.y;
-                    uint8_t ml = 1;
-                    if (g_main_mouseleft_field) il2::f_field_static_get(g_main_mouseleft_field, &ml);
-                    if (!g_main_mouseleft_field || ml) {
-                        int32_t vx = (int32_t)mfx; il2::f_field_static_set(g_main_mousex_field, &vx);
-                        int32_t vy = (int32_t)mfy; il2::f_field_static_set(g_main_mousey_field, &vy);
-                    }
-                }
+            // v3.47: mouse coords bac 2 cho game thread (dung khi chua calib duoc)
+            {
+                AimVec2 ms; ms.x = g_aim_scr_x; ms.y = g_aim_scr_y;
+                __atomic_store_n(&g_aim_mouse_atomic, AimPack(ms), __ATOMIC_RELAXED);
+                __atomic_store_n(&g_aim_mouse_valid_atomic, 1, __ATOMIC_RELAXED);
             }
+            if (!g_aim_pupd_hooked) AimGameTickWriteMouse();   // fallback ghi tu render thread
         } else {
             AimSetTarget(0, 0.0f, 0.0f);
             g_aim_scr_valid = false;
+            __atomic_store_n(&g_aim_mouse_valid_atomic, 0, __ATOMIC_RELAXED);
         }
     } while (0);
     g_in_esp_scan = 0;
@@ -1668,11 +1745,26 @@ static void AimScan(void) {
 // Cai hook get_MouseWorld / get_MouseWorld2 (1 lan). Uu tien methodPointer doc
 // tu Il2CppMethodInfo (offset 0), kiem tra bang dladdr con thuoc libil2cpp; neu
 // khong duoc thi dung base + RVA lay tu dump.cs cua dung ban game nay.
+static void* AimHookOne(void* fn, void* repl, void** orig, const char* tag);   // v3.47: fwd
+
 static void AimEnsureHooks(void) {
     if (g_aim_hook_done) return;
     if (!EspInitRuntime() || !g_main_class || !il2::f_method_from_name) return;
     static int s_aim_tries = 0;
-    if (++s_aim_tries > 180) { g_aim_hook_done = true; LOGE("Aim: bo cuoc hook sau 180 lan thu"); return; }
+    if (++s_aim_tries > 600) { g_aim_hook_done = true; LOGE("Aim: bo cuoc hook sau 600 lan thu"); return; }
+
+    if (!sh_func_addr_api || !sh_sym_addr_api) {
+        void* shh = dlopen("libshadowhook.so", RTLD_LAZY | RTLD_GLOBAL);
+        if (shh) {
+            if (!sh_func_addr_api) sh_func_addr_api = (AimHookApi)dlsym(shh, "shadowhook_hook_func_addr");
+            if (!sh_sym_addr_api)  sh_sym_addr_api  = (AimHookApi)dlsym(shh, "shadowhook_hook_sym_addr");
+            if (!sh_get_errno)     sh_get_errno     = (int (*)(void))dlsym(shh, "shadowhook_get_errno");
+            if (!sh_errno_var)     sh_errno_var     = (int*)dlsym(shh, "shadowhook_errno");
+        }
+        if (s_aim_tries == 1)
+            LOGI("Aim: shadowhook API func_addr=%s sym_addr=%s",
+                 sh_func_addr_api ? "CO" : "KHONG", sh_sym_addr_api ? "CO" : "KHONG");
+    }
 
     void* h = dlopen("libil2cpp.so", RTLD_LAZY | RTLD_GLOBAL);
     if (!h) { if (s_aim_tries == 1) LOGE("Aim: khong mo duoc libil2cpp.so"); return; }
@@ -1710,18 +1802,35 @@ static void AimEnsureHooks(void) {
     }
     if (!fn3) fn3 = (void*)(base + 0x12F5B70ULL);   // RVA Player.Update(int i) (dump.cs)
 
-    void* r1 = shadowhook_hook_sym_addr(fn1, (void*)hook_MouseWorld,  (void**)&g_aim_orig_mw);
-    void* r2 = shadowhook_hook_sym_addr(fn2, (void*)hook_MouseWorld2, (void**)&g_aim_orig_mw2);
-    void* r3 = shadowhook_hook_sym_addr(fn3, (void*)hook_PlayerUpdate, (void**)&g_aim_orig_pupd);
+    void* r1 = AimHookOne(fn1, (void*)hook_MouseWorld,   (void**)&g_aim_orig_mw,  "MouseWorld");
+    void* r2 = AimHookOne(fn2, (void*)hook_MouseWorld2,  (void**)&g_aim_orig_mw2, "MouseWorld2");
+    void* r3 = AimHookOne(fn3, (void*)hook_PlayerUpdate, (void**)&g_aim_orig_pupd, "PlayerUpdate");
     g_aim_pupd_hooked = (r3 != nullptr);
     if (r1 && r3) {
         g_aim_hook_done = true;
-        LOGI("Aim: hook OK (MouseWorld=%p PlayerUpdate=%p MW2=%s calib=%s)",
+        LOGI("Aim: hook OK (MouseWorld=%p PlayerUpdate=%p MW2=%s mousefield=%s)",
              fn1, fn3, r2 ? "OK" : "FAIL", g_main_mousex_field ? "OK" : "THIEU-FIELD");
     } else {
         static bool s_logged_fail = false;
-        if (!s_logged_fail) { s_logged_fail = true; LOGE("Aim: hook loi (r1=%p r2=%p r3=%p) — se thu lai", r1, r2, r3); }
+        if (!s_logged_fail) { s_logged_fail = true; LOGE("Aim: hook chua OK (r1=%p r2=%p r3=%p) — se thu lai", r1, r2, r3); }
     }
+}
+
+// v3.47: hook 1 dia chi — thu func_addr roi sym_addr, cuoi cung la hook thu cong
+static void* AimHookOne(void* fn, void* repl, void** orig, const char* tag) {
+    void* r = nullptr;
+    if (sh_func_addr_api) r = sh_func_addr_api(fn, repl, orig);
+    if (!r && sh_sym_addr_api) r = sh_sym_addr_api(fn, repl, orig);
+    if (r) return r;
+    int e = -1;
+    if (sh_get_errno) e = sh_get_errno();
+    else if (sh_errno_var) e = *sh_errno_var;
+    if (AimManualHook(fn, repl, orig)) {
+        LOGI("Aim: hook THU CONG %s OK (target=%p, shadowhook errno=%d)", tag, fn, e);
+        return (void*)0x1;   // khac 0 = co hook
+    }
+    LOGE("Aim: hook %s THAT BAI ca 2 kieu (shadowhook errno=%d)", tag, e);
+    return nullptr;
 }
 
 // ==================== SUMMON v3.30 ====================
@@ -3528,7 +3637,7 @@ static void DrawMenu() {
                                   IM_COL32(235, 240, 255, 235), 1.5f);
             }
             AddTextShadowed(dl, bfont, 16.0f, ImVec2(sb_min.x + 52.0f, fy + 4.0f), UI_TEXT, "Terraria");
-            AddTextShadowed(dl, font, 13.0f, ImVec2(sb_min.x + 52.0f, fy + 25.0f), UI_TEXT_DIM, "Mod v3.46");
+            AddTextShadowed(dl, font, 13.0f, ImVec2(sb_min.x + 52.0f, fy + 25.0f), UI_TEXT_DIM, "Mod v3.47");
         }
     }
 
@@ -3769,7 +3878,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v3.46 aim-pupd-calib (2026-12-22) ===");
+    LOGI("=== native-lib v3.47 aim-funcaddr-manual-hook (2026-12-22) ===");
     return JNI_VERSION_1_6;
 }
 
