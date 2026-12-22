@@ -3139,7 +3139,7 @@ static void DrawMenu() {
         if (pressed) current_tab = id;
     };
     NavItem("ESP", 0, "VISUALS");
-    NavItem("Aim", 1, "COMBAT");
+    NavItem("Player", 1, "Players");
     NavItem("Function", 2, "MISC");
     NavItem("Item", 3, nullptr);
     NavItem("Summon", 4, "SPAWN");
@@ -3290,8 +3290,8 @@ if (g_scroll_momentum && !down) {
             EndPanel();
         } else if (current_tab == 1) {
             static bool aim_enabled = false;
-            BeginPanel("AIMBOT", IM_COL32(130, 160, 255, 255));
-            CustomCheckbox("Aim Enabled", &aim_enabled);
+            BeginPanel("Aim", IM_COL32(130, 160, 255, 255));
+            CustomCheckbox("Aimbot", &aim_enabled);
             EndPanel();
         }
         else if (current_tab == 2) {
