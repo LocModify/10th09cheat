@@ -1647,47 +1647,37 @@ il2::f_field_get_value(self, g_player_pos_field, &ppos);
         il2::f_field_set_value(self, g_player_direction_field, &dir);
 }
 
-static void hook_PlayerUpdate(void* self, int32_t i) {
-    // v3.49: ghi _currentAim + itemRotation + direction TRƯỚC orig
-    // → ItemCheck bên trong Update dùng hướng aim khi tính rotation
-    if (g_aim_enabled && __atomic_load_n(&g_aim_valid_atomic, __ATOMIC_RELAXED)) {
-        AimVec2 t = AimTargetGet();
-        // 3a) PlayerInput._currentAim = target (Vector2 world coords)
-        if (g_playerinput_currentaim_field && il2::f_field_static_set) {
-            V2 aim = {t.x, t.y};
-            il2::f_field_static_set(g_playerinput_currentaim_field, &aim);
-        }
-        // 3b) itemRotation + direction (fallback nếu game đọc trực tiếp)
-        if (g_player_itemrotation_field && g_player_pos_field &&
-            il2::f_field_get_value && il2::f_field_set_value) {
-            V2 pp = {0.0f, 0.0f};
-            il2::f_field_get_value(self, g_player_pos_field, &pp);
-            int32_t pw = 20, ph = 42;
-            if (g_player_width_field)  ReadI32(self, g_player_width_field,  &pw);
-            if (g_player_height_field) ReadI32(self, g_player_height_field, &ph);
-            if (pw <= 0) pw = 20;
-            if (ph <= 0) ph = 42;
-            float pcx = pp.x + pw * 0.5f;
-            float pcy = pp.y + ph * 0.5f;
-            float dx = t.x - pcx, dy = t.y - pcy;
-            int32_t dir = (dx >= 0.0f) ? 1 : -1;
-            float rot = atan2f(dy, dx);
-            if (dir < 0) rot -= 3.14159265f;
-            il2::f_field_set_value(self, g_player_itemrotation_field, &rot);
-            if (g_player_direction_field)
-                il2::f_field_set_value(self, g_player_direction_field, &dir);
-        }
-    }
-    // giữ path MouseWorld (đã OK)
-    if (g_aim_enabled && g_aim_orig_pupd &&
-        __atomic_load_n(&g_aim_valid_atomic, __ATOMIC_RELAXED)) {
-        if (__atomic_load_n(&g_aim_aff_ok, __ATOMIC_RELAXED) != 1 || ++g_aim_calib_timer >= 120u)
-            AimCalibrate();
-        AimGameTickWriteMouse();
-    }
-    if (g_aim_orig_pupd) g_aim_orig_pupd(self, i);
+// v3.50: helper ghi rotation + direction từ target
+static void AimWriteRotation(void* self) {
+    if (!g_aim_enabled || !__atomic_load_n(&g_aim_valid_atomic, __ATOMIC_RELAXED)) return;
+    if (!g_player_itemrotation_field || !g_player_pos_field ||
+        !il2::f_field_get_value || !il2::f_field_set_value) return;
+    AimVec2 t = AimTargetGet();
+    V2 pp = {0.0f, 0.0f};
+    il2::f_field_get_value(self, g_player_pos_field, &pp);
+    int32_t pw = 20, ph = 42;
+    if (g_player_width_field)  ReadI32(self, g_player_width_field,  &pw);
+    if (g_player_height_field) ReadI32(self, g_player_height_field, &ph);
+    if (pw <= 0) pw = 20;
+    if (ph <= 0) ph = 42;
+    float pcx = pp.x + pw * 0.5f;
+    float pcy = pp.y + ph * 0.5f;
+    float dx = t.x - pcx, dy = t.y - pcy;
+    int32_t dir = (dx >= 0.0f) ? 1 : -1;
+    float rot = atan2f(dy, dx);
+    if (dir < 0) rot -= 3.14159265f;
+    il2::f_field_set_value(self, g_player_itemrotation_field, &rot);
+    if (g_player_direction_field)
+        il2::f_field_set_value(self, g_player_direction_field, &dir);
 }
-// Quet NPC moi frame, tim dich gan nhat (kem player center). Chay tren render
+
+static void hook_PlayerUpdate(void* self, int32_t i) {
+    // TRƯỚC orig: ghi rotation từ target frame trước — weapon đọc trong orig
+    AimWriteRotation(self);
+    if (g_aim_orig_pupd) g_aim_orig_pupd(self, i);
+    // SAU orig: ghi lại — giữ hướng địch cho frame sau (orig tính lại từ stick)
+    AimWriteRotation(self);
+}// Quet NPC moi frame, tim dich gan nhat (kem player center). Chay tren render
 // thread, dung cung co che chan loi siglongjmp nhu ESP (cung thread, khong long).
 static void AimScan(void) {
     if (!g_aim_enabled || menu_open || show_exit_confirm || IsInGameMenu()) {
