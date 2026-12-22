@@ -2014,6 +2014,23 @@ static int EspGroupHead(int32_t netID) {
 // chieudai con boss. Nguon: phan lon nhat lam seed; moi vong hap thu phan than keo
 // lien (tam nam trong seed box + margin); lap den khi khong con hap thu duoc.
 // Boss cung loai dung xa nhau (khong ket noi chuoi) van giu khung rieng.
+// v3.51: gom theo TÊN cho worm nhiều đốt khi netID không nằm trong bảng boss
+// (World Feeder name lấy từ Lang theo index khác, không phải 10-12)
+static int WormNameGroup(const char* nm) {
+    if (!nm || !nm[0]) return 0;
+    static const char* kws[] = {
+        "worm", "feeder", "devourer", "serpent", "digger", "tunneler",
+        "eater of worlds", "wyvern", "leech", "crawler"
+    };
+    bool match = false;
+    for (int i = 0; i < (int)(sizeof(kws) / sizeof(kws[0])); i++) {
+        if (il2::ContainsCI(nm, kws[i])) { match = true; break; }
+    }
+    if (!match) return 0;
+    uint32_t h = 2166136261u;
+    for (const char* p = nm; *p; p++) { h ^= (uint8_t)*p; h *= 16777619u; }
+    return -(int)(h & 0x3FFFFFFF) - 1;   // group âm, khác 0
+}
 static void DedupeEspTargets(float zoom) {
     int n = (int)g_esp_targets.size();
     if (n <= 1) return;
@@ -2021,10 +2038,12 @@ static void DedupeEspTargets(float zoom) {
     int grp[256];
     uint8_t done[256];
     memset(done, 0, sizeof(done));
-    for (int i = 0; i < n; i++) {
-        int32_t id = g_esp_targets[i].net_id;
-        grp[i] = (id > 0) ? EspGroupHead(id) : -1;
-    }
+for (int i = 0; i < n; i++) {
+    int32_t id = g_esp_targets[i].net_id;
+    int g = (id > 0) ? EspGroupHead(id) : -1;
+    if (g < 0) g = WormNameGroup(g_esp_targets[i].name);   // v3.51: fallback theo tên
+    grp[i] = g;
+}
     
     // v3.50 debug: log group cho worm
 static double s_last_log = -100.0;
@@ -2042,7 +2061,7 @@ if (now_l - s_last_log > 5.0) {
     
     float m = 300.0f * (zoom > 0.01f ? zoom : 1.0f);   // v3.50: 120 -> 300 (worm dài)
     for (int i = 0; i < n; i++) {
-        if (grp[i] < 0 || done[i] || g_esp_targets[i].skip) continue;
+        if (grp[i] == 0 || done[i] || g_esp_targets[i].skip) continue;
         int seed = i;
         float bestA = g_esp_targets[i].w * g_esp_targets[i].h;
         for (int j = i + 1; j < n; j++)
