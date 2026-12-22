@@ -2025,7 +2025,22 @@ static void DedupeEspTargets(float zoom) {
         int32_t id = g_esp_targets[i].net_id;
         grp[i] = (id > 0) ? EspGroupHead(id) : -1;
     }
-    float m = 120.0f * (zoom > 0.01f ? zoom : 1.0f);   // margin noi giua 2 phan ke nhau
+    
+    // v3.50 debug: log group cho worm
+static double s_last_log = -100.0;
+double now_l = ImGui::GetTime();
+if (now_l - s_last_log > 5.0) {
+    s_last_log = now_l;
+    int wf_cnt = 0, wf_grp = -1;
+    for (int i = 0; i < n; i++) {
+        if (g_esp_targets[i].net_id >= 10 && g_esp_targets[i].net_id <= 12) {
+            wf_cnt++; wf_grp = grp[i];
+        }
+    }
+    if (wf_cnt > 0) LOGI("Dedupe: WorldFeeder count=%d grp=%d", wf_cnt, wf_grp);
+}
+    
+    float m = 300.0f * (zoom > 0.01f ? zoom : 1.0f);   // v3.50: 120 -> 300 (worm dài)
     for (int i = 0; i < n; i++) {
         if (grp[i] < 0 || done[i] || g_esp_targets[i].skip) continue;
         int seed = i;
