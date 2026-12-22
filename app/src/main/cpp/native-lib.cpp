@@ -1615,8 +1615,9 @@ static void hook_ItemCheck_HandleInput(void* self) {
     if (!g_aim_enabled || !__atomic_load_n(&g_aim_valid_atomic, __ATOMIC_RELAXED)) return;
     AimVec2 t = AimTargetGet();
     V2 ppos = {0.0f, 0.0f};
-    if (!g_player_pos_field || !il2::f_field_get_value) return;
-    if (!il2::f_field_get_value(self, g_player_pos_field, &ppos)) return;
+    if (!g_player_pos_field) return;
+    ppos.x = 0.0f; ppos.y = 0.0f;
+il2::f_field_get_value(self, g_player_pos_field, &ppos);
     int32_t pw = 20, ph = 42;
     if (g_player_width_field)  ReadI32(self, g_player_width_field,  &pw);
     if (g_player_height_field) ReadI32(self, g_player_height_field, &ph);
@@ -1634,7 +1635,6 @@ static void hook_ItemCheck_HandleInput(void* self) {
         il2::f_field_set_value(self, g_player_direction_field, &dir);
 }
 
-static void hook_PlayerUpdate(void* self, int32_t i) {
 static void hook_PlayerUpdate(void* self, int32_t i) {
     if (g_aim_enabled && g_aim_orig_pupd &&
         __atomic_load_n(&g_aim_valid_atomic, __ATOMIC_RELAXED)) {
