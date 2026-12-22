@@ -85,17 +85,25 @@ static int   s_scroll_tab = 0;
 static bool  s_menu_was_open = false;
 static bool g_need_restore_scroll = false;
 
+// v3.44 FIX: bỏ town Mechanic (netID 124) — chỉ giữ Bound Mechanic (netID 123).
+// Match theo netID bên dưới để không lẫn town/bound.
 static const char* npc_names[] = {
-    // Town NPCs (giữ nguyên)
     "Golfer", "Bound Wizard", "Tortured Soul", "Skeleton Merchant",
-    "Mechanic", "Tavernkeep", "Bound Goblin",
-    // v3.38: bound NPCs còn thiếu
+    "Tavernkeep", "Bound Goblin",
     "Bound Mechanic", "Webbed Stylist", "Sleeping Angler",
     "Unconscious Man", "Old Shaking Chest", "Clumsy Balloon Slime",
     "Mystic Frog"
 };
 static const int npc_count = sizeof(npc_names) / sizeof(npc_names[0]);
 static bool npc_toggles[14] = {false};
+// netID tương ứng cho từng toggle — dùng match chính xác (Lang.npcName bound có thể
+// là "Bound Mechanic" hoặc "Mechanic" tuỳ ngôn ngữ, netID check loại ambiguity)
+static const int32_t npc_toggle_ids[] = {
+    588, 106, 534, 453,   // Golfer, Bound Wizard, Tortured Soul, Skeleton Merchant
+    550, 105,             // Tavernkeep, Bound Goblin
+    123, 354, 376,        // Bound Mechanic, Webbed Stylist, Sleeping Angler
+    579, 685, 686, 687    // Unconscious Man, Old Shaking Chest, Clumsy Balloon Slime, Mystic Frog
+};
 
 static const ImU32 COL_TEXT_WHITE = IM_COL32(255, 255, 255, 255);
 // v3.36 UI: TRONG SUOT THAT SU — giam toan bo cac lop chong (bong do 105 +
@@ -1297,7 +1305,15 @@ static void ScanESPInner(float sw, float sh) {
             LOGI("ESP: name test | type=%d netID=%d idx=%d got=%d nm='%s'", type, netID, nameIdx, got_name, nm);
         }
 
-        bool nameHit = npcFilterOn && got_name && NameMatchesToggled(nm);
+        bool nameHit = false;
+if (npcFilterOn) {
+    // match theo netID trước — chính xác, không lẫn town/bound
+    for (int k = 0; k < npc_count; k++) {
+        if (npc_toggles[k] && netID == npc_toggle_ids[k]) { nameHit = true; break; }
+    }
+    // fallback: name match (cho trường hợp netID lạ hoặc ngôn ngữ khác)
+    if (!nameHit && got_name && NameMatchesToggled(nm)) nameHit = true;
+}
 if (town) {
     if (!nameHit) continue;
 } else if (nameHit) {
