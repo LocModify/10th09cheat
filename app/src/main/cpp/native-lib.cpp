@@ -75,6 +75,11 @@ typedef AimVec2 (*AimMwFn)();
 
 static volatile uint64_t g_aim_pos_atomic = 0;    // toa do world target (2 float) — render ghi, game doc
 static volatile int32_t  g_aim_valid_atomic = 0;  // 1 = co target hop le
+// v3.55: tinh chinh aim — ban kinh ngam + du doan di chuyen
+static float g_aim_range_px = 1920.0f;            // ban kinh ngam (px, 1920 = 32 tiles)
+static float g_aim_lead_sec = 0.12f;              // du doan di chuyen (giay)
+static float g_aim_pred_scr_x = 0.0f, g_aim_pred_scr_y = 0.0f;  // diem ngam du doan (screen)
+static void* g_f_vel = nullptr;                   // NPC.velocity (Vector2)
 static AimMwFn g_aim_orig_mw  = nullptr;          // trampoline get_MouseWorld
 static AimMwFn g_aim_orig_mw2 = nullptr;          // trampoline get_MouseWorld2
 static bool    g_aim_hook_done = false;
@@ -1120,6 +1125,8 @@ static bool EspInitRuntime() {
         if (!g_f_friendly)  g_f_friendly  = il2::find_field_fuzzy(g_npc_class, "friendly");
         if (!g_f_pos)       g_f_pos       = Field(g_npc_class, "position");
         if (!g_f_pos)       g_f_pos       = il2::find_field_fuzzy(g_npc_class, "position");
+        if (!g_f_vel)       g_f_vel       = Field(g_npc_class, "velocity");
+        if (!g_f_vel)       g_f_vel       = il2::find_field_fuzzy(g_npc_class, "velocity");
         if (!g_f_width)     g_f_width     = Field(g_npc_class, "width");
         if (!g_f_height)    g_f_height    = Field(g_npc_class, "height");
         if (!g_f_name)      g_f_name      = Field(g_npc_class, "name");
@@ -1754,9 +1761,52 @@ static void AimScan(void) {
         float zx = zoomV.x > 0.01f ? zoomV.x : 1.0f;
         float zy = zoomV.y > 0.01f ? zoomV.y : 1.0f;
 
-        float best_d2 = 1920.0f * 1920.0f;   // gioi han 120 tiles
+        float best_d2 = g_aim_range_px * g_aim_range_px;   // v3.55: ban kinh tuy chinh
         float bwx = 0.0f, bwy = 0.0f, bww = 0.0f, bwh = 0.0f;
+        float bvx = 0.0f, bvy = 0.0f;
+        int   bi = -1;
         bool found = false;
+
+        // v3.55: KHOA MUC TIEU — giu dich dang ngam den khi chet hoac ra khoi
+        // 1.3x ban kinh. Chi doi dich moi neu gan hon 2.5 lan dich hien tai
+        // (chong rung giua 2 dich gan nhau — nguyen nhan chinh cua "khong dinh").
+        static int s_lock_i = -1;
+        if (s_lock_i >= 0 && s_lock_i < npcLen) {
+            void* npc = ((void**)npcData)[s_lock_i];
+            if (npc && ((uintptr_t)npc & 0x7) == 0 && (uintptr_t)npc >= 0x10000) {
+                void* k = *(void**)npc;
+                if (!il2::f_class_is_assignable || !g_npc_class ||
+                    (k && il2::f_class_is_assignable(g_npc_class, k))) {
+                    uint8_t active = 0; int32_t life = 0;
+                    uint8_t town = 0, fr = 0;
+                    if (g_f_townnpc) ReadU8(npc, g_f_townnpc, &town);
+                    if (g_f_friendly) ReadU8(npc, g_f_friendly, &fr);
+                    if (ReadU8(npc, g_f_active, &active) && active &&
+                        ReadI32(npc, g_f_life, &life) && life > 0 && !town && !fr) {
+                        V2 pos = {0.0f, 0.0f};
+                        if (ReadF2(npc, g_f_pos, &pos) && pos.x == pos.x && pos.y == pos.y) {
+                            int32_t w = 0, h = 0;
+                            ReadI32(npc, g_f_width, &w);
+                            ReadI32(npc, g_f_height, &h);
+                            if (w > 0 && h > 0 && w <= 8192 && h <= 8192) {
+                                float wx = pos.x + w * 0.5f, wy = pos.y + h * 0.5f;
+                                float ddx = wx - pcx, ddy = wy - pcy;
+                                float hys = g_aim_range_px * 1.3f;
+                                if (ddx * ddx + ddy * ddy < hys * hys) {
+                                    best_d2 = ddx * ddx + ddy * ddy;
+                                    bi = s_lock_i;
+                                    bwx = wx; bwy = wy;
+                                    bww = (float)w; bwh = (float)h;
+                                    if (g_f_vel) { V2 vel = {0.0f, 0.0f}; ReadF2(npc, g_f_vel, &vel); bvx = vel.x; bvy = vel.y; }
+                                    found = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (!found) s_lock_i = -1;
 
         for (int i = 0; i < npcLen; i++) {
             void* npc = ((void**)npcData)[i];
@@ -1792,30 +1842,50 @@ static void AimScan(void) {
             float wx = pos.x + w * 0.5f, wy = pos.y + h * 0.5f;
             float dx = wx - pcx, dy = wy - pcy;
             float d2 = dx * dx + dy * dy;
-            if (d2 < best_d2) {
-                best_d2 = d2;
+            // v3.55: khi da khoa dich, chi doi neu dich moi gan hon 2.5 lan
+            float switch_d2 = (bi >= 0) ? best_d2 * 0.4f : best_d2;
+            if (d2 < switch_d2) {
+                best_d2 = d2; bi = i;
                 bwx = wx; bwy = wy; bww = (float)w; bwh = (float)h;
+                if (g_f_vel) { V2 vel = {0.0f, 0.0f}; ReadF2(npc, g_f_vel, &vel); bvx = vel.x; bvy = vel.y; }
                 found = true;
             }
         }
+        if (found) s_lock_i = bi;
 
         if (found) {
-            AimSetTarget(1, bwx, bwy);
+            // v3.55: DU DOAN (lead) — ngam truoc vi tri dich se den. Gioi han
+            // do lech 220px (~3.7 tiles) de khong ngam lac khi dich bay nhanh.
+            float lead_t = g_aim_lead_sec * 60.0f;
+            float px = bwx + bvx * lead_t;
+            float py = bwy + bvy * lead_t;
+            float ldx = px - bwx, ldy = py - bwy;
+            float ld = sqrtf(ldx * ldx + ldy * ldy);
+            if (ld > 220.0f) {
+                float sc = 220.0f / ld;
+                px = bwx + ldx * sc;
+                py = bwy + ldy * sc;
+            }
+            AimSetTarget(1, px, py);
             g_aim_scr_x = (bwx - cam.x) * zx;
             g_aim_scr_y = (bwy - cam.y) * zy;
             g_aim_scr_w = bww * zx * ESP_BOX_SCALE_W;
             g_aim_scr_h = bwh * zy * ESP_BOX_SCALE_H;
             g_aim_pscr_x = (pcx - cam.x) * zx;
             g_aim_pscr_y = (pcy - cam.y) * zy;
+            g_aim_pred_scr_x = (px - cam.x) * zx;
+            g_aim_pred_scr_y = (py - cam.y) * zy;
             g_aim_scr_valid = true;
             // v3.47: mouse coords bac 2 cho game thread (dung khi chua calib duoc)
+            // v3.55: dung vi tri DU DOAN de con tro chuot trung diem dich se den
             {
-                AimVec2 ms; ms.x = g_aim_scr_x; ms.y = g_aim_scr_y;
+                AimVec2 ms; ms.x = g_aim_pred_scr_x; ms.y = g_aim_pred_scr_y;
                 __atomic_store_n(&g_aim_mouse_atomic, AimPack(ms), __ATOMIC_RELAXED);
                 __atomic_store_n(&g_aim_mouse_valid_atomic, 1, __ATOMIC_RELAXED);
             }
             if (!g_aim_pupd_hooked) AimGameTickWriteMouse();   // fallback ghi tu render thread
         } else {
+            g_aim_pred_scr_x = 0.0f; g_aim_pred_scr_y = 0.0f;
             AimSetTarget(0, 0.0f, 0.0f);
             g_aim_scr_valid = false;
             __atomic_store_n(&g_aim_mouse_valid_atomic, 0, __ATOMIC_RELAXED);
@@ -3368,8 +3438,14 @@ if (esp_settings[0]) dl->AddLine(origin, ImVec2(e.cx, by), line_col, 1.3f);
             adl->AddLine(ImVec2(x1, y1), ImVec2(x1, y1 - L), red, 2.0f);
             adl->AddLine(ImVec2(g_aim_pscr_x, g_aim_pscr_y), ImVec2(g_aim_scr_x, g_aim_scr_y),
                          IM_COL32(255, 55, 55, 170), 1.6f);
-            adl->AddCircle(ImVec2(g_aim_scr_x, g_aim_scr_y), 7.0f, IM_COL32(255, 55, 55, 220), 24, 1.6f);
-            adl->AddCircleFilled(ImVec2(g_aim_scr_x, g_aim_scr_y), 2.2f, IM_COL32(255, 90, 90, 230), 12);
+            // v3.55: vong ngam cam tro vao DIEM DU DOAN (dich se den) — thay
+            // bang do do neu lead = 0 (khong du doan) thi ve tai vi tri that
+            float vx2 = g_aim_pred_scr_x, vy2 = g_aim_pred_scr_y;
+            if (vx2 == 0.0f && vy2 == 0.0f) { vx2 = g_aim_scr_x; vy2 = g_aim_scr_y; }
+            adl->AddLine(ImVec2(g_aim_scr_x, g_aim_scr_y), ImVec2(vx2, vy2),
+                         IM_COL32(255, 140, 60, 200), 1.4f);
+            adl->AddCircle(ImVec2(vx2, vy2), 7.0f, IM_COL32(255, 140, 60, 230), 24, 1.6f);
+            adl->AddCircleFilled(ImVec2(vx2, vy2), 2.2f, IM_COL32(255, 170, 90, 240), 12);
         }
     }
 
@@ -3783,7 +3859,7 @@ static void DrawMenu() {
                                   IM_COL32(235, 240, 255, 235), 1.5f);
             }
             AddTextShadowed(dl, bfont, 16.0f, ImVec2(sb_min.x + 52.0f, fy + 4.0f), UI_TEXT, "Terraria");
-            AddTextShadowed(dl, font, 13.0f, ImVec2(sb_min.x + 52.0f, fy + 25.0f), UI_TEXT_DIM, "Mod v3.54");
+            AddTextShadowed(dl, font, 13.0f, ImVec2(sb_min.x + 52.0f, fy + 25.0f), UI_TEXT_DIM, "Mod v3.55");
         }
     }
 
@@ -3918,6 +3994,13 @@ if (g_scroll_momentum && !down) {
             BeginPanel("Aim", IM_COL32(130, 160, 255, 255));
             CustomCheckbox("Aimbot", &g_aim_enabled);
             CustomCheckbox("Draw Target", &g_aim_draw);
+            // v3.55: tinh chinh aim
+            {
+                float tiles = g_aim_range_px / 60.0f;
+                if (ImGui::SliderFloat("Ban kinh ngam", &tiles, 8.0f, 80.0f, "%.0f tiles"))
+                    g_aim_range_px = tiles * 60.0f;
+            }
+            ImGui::SliderFloat("Du doan di chuyen", &g_aim_lead_sec, 0.0f, 0.4f, "%.2f s");
             EndPanel();
         }
         else if (current_tab == 2) {
@@ -4024,7 +4107,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v3.54 aim-field-argorder-fix (2026-12-23) ===");
+    LOGI("=== native-lib v3.55 aim-lock-lead (2026-12-23) ===");
     return JNI_VERSION_1_6;
 }
 
