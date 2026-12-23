@@ -1718,6 +1718,16 @@ static void AimGameTickWriteMouse(void) {
         AimVec2 t = AimTargetGet();
         mx = (t.x - A.x) / B.x;
         my = (t.y - A.y) / B.y;
+        // A chua vi tri camera luc calib, di chuyen la bi cu => do lai moi lan ghi
+        void* gs = AimGameState();
+        if (gs && g_aim_orig_mw) {
+            int32_t cx = 0, cy = 0;
+            il2::f_field_get_value(gs, g_gs_mousex_field, &cx);
+            il2::f_field_get_value(gs, g_gs_mousey_field, &cy);
+            AimVec2 w = g_aim_orig_mw();
+            mx = (float)cx + (t.x - w.x) / B.x;
+            my = (float)cy + (t.y - w.y) / B.y;
+        }
     } else {
         if (!__atomic_load_n(&g_aim_mouse_valid_atomic, __ATOMIC_RELAXED)) return;
         AimVec2 m = AimUnpack(__atomic_load_n(&g_aim_mouse_atomic, __ATOMIC_RELAXED));
@@ -2812,9 +2822,20 @@ static bool EnsureSummonReady() {
 
 // v3.32 UI: vuot de cuon menu thi KHONG tinh la bam nut (chan bam nham khi cuon)
 // Y tuong: khi nha ra, neu tay da keo xa vi tri bam (>10px) -> do la hanh dong cuon
+static bool g_ui_tap_cancel = false;   // cu cham nay la cuon, khong phai bam
+static void UiTrackTap() {
+    static ImVec2 start;
+    ImGuiIO& io = ImGui::GetIO();
+    if (ImGui::IsMouseClicked(0)) {
+        start = io.MousePos;
+        g_ui_tap_cancel = g_scroll_momentum;   // cham de dung da truot => khong bam
+    } else if (ImGui::IsMouseDown(0) || ImGui::IsMouseReleased(0)) {
+        float dx = io.MousePos.x - start.x, dy = io.MousePos.y - start.y;
+        if (dx * dx + dy * dy > 64.0f) g_ui_tap_cancel = true;
+    }
+}
 static bool UiTapBlocked() {
-    ImVec2 d = ImGui::GetMouseDragDelta(0, 0.0f);
-    return (d.x * d.x + d.y * d.y) > 100.0f;
+    return g_ui_tap_cancel;
 }
 
 static bool StyledButton(const char* label, ImVec2 size, float fontSize = 20.0f) {
@@ -2850,39 +2871,31 @@ static bool SummonButton(const char* label, ImVec2 size, float fontSize, ImU32 b
     bool pressed = ImGui::ButtonBehavior(bb, id, &hovered, &held);
     if (pressed && UiTapBlocked()) pressed = false;
     ImDrawList* dl = window->DrawList;
-    const float r = 16.0f;
-    ImU32 rgb = base_col & 0x00FFFFFFu;
     ImGuiStorage* st = ImGui::GetStateStorage();
-    if (pressed) st->SetFloat(id + 7919u, (float)ImGui::GetTime()); // moc thoi diem vua bam -> chay flash
-    // v3.33 UI: glass card bo tron 16 — nen sang hon, mau nhot ro hon
-    dl->AddRectFilled(ImVec2(bb.Min.x + 2, bb.Min.y + 5), ImVec2(bb.Max.x + 2, bb.Max.y + 5),
-                      IM_COL32(0, 0, 0, 90), r);
-    dl->AddRectFilled(bb.Min, bb.Max, IM_COL32(255, 255, 255, held ? 52 : (hovered ? 36 : 20)), r);
-    ImU32 tint_a = held ? 0x5A000000u : (hovered ? 0x3C000000u : 0x26000000u);
-    dl->AddRectFilled(bb.Min, bb.Max, rgb | tint_a, r);
-    // mat kinh: tia sang mong phia tren
-    dl->AddRectFilled(ImVec2(bb.Min.x + 12, bb.Min.y + 2), ImVec2(bb.Max.x - 12, bb.Min.y + 3.5f),
-                      rgb | 0x50000000u, 1.5f);
-    // vung sang 2: glow mau nhot o day nut
-    dl->AddRectFilled(ImVec2(bb.Min.x + 6, bb.Max.y - 7), ImVec2(bb.Max.x - 6, bb.Max.y - 2),
-                      rgb | 0x2E000000u, 3.0f);
-    dl->AddRect(bb.Min, bb.Max, rgb | ((hovered || held) ? 0xD9000000u : 0x78000000u), r, 0,
-                (hovered || held) ? 1.8f : 1.2f);
-    // cham accent ben trai (co quang mo)
-    dl->AddCircleFilled(ImVec2(bb.Min.x + 18, (bb.Min.y + bb.Max.y) * 0.5f), 7.5f, rgb | 0x30000000u, 12);
-    dl->AddCircleFilled(ImVec2(bb.Min.x + 18, (bb.Min.y + bb.Max.y) * 0.5f), 4.0f, rgb | 0xE6000000u, 12);
-    // HOAT ANH: flash vien sac mau lo dan 0.28s sau khi bam (khong phai animation nen)
-    float pt = st->GetFloat(id + 7919u, -1000.0f);
-    float age = (float)ImGui::GetTime() - pt;
-    if (age >= 0.0f && age < 0.28f) {
-        float k = age / 0.28f;
-        int fa = (int)(170.0f * (1.0f - k));
-        dl->AddRect(bb.Min, bb.Max, rgb | ((ImU32)fa << 24), r, 0, 3.0f * (1.0f - k) + 0.8f);
-        dl->AddRect(ImVec2(bb.Min.x - 2.5f * k, bb.Min.y - 2.5f * k),
-                    ImVec2(bb.Max.x + 2.5f * k, bb.Max.y + 2.5f * k),
-                    rgb | ((ImU32)(fa / 2) << 24), r + 3.0f * k, 0, 1.6f);
-    }
-    DrawCenterText(dl, bb.Min, size, fontSize, label, IM_COL32(255, 255, 255, 255), g_font_bold);
+    if (pressed) st->SetFloat(id + 7919u, (float)ImGui::GetTime());
+    float age = (float)ImGui::GetTime() - st->GetFloat(id + 7919u, -1000.0f);
+    float flash = (age >= 0.0f && age < 0.3f) ? 1.0f - age / 0.3f : 0.0f;
+    bool down = held && !UiTapBlocked();
+    float in = down ? 2.0f : 0.0f;   // lun nhe khi nhan
+    ImVec2 a(bb.Min.x + in, bb.Min.y + in), b(bb.Max.x - in, bb.Max.y - in);
+    ImU32 rgb = base_col & 0x00FFFFFFu;
+    const float r = 14.0f;
+    dl->AddRectFilled(ImVec2(a.x, a.y + 3.0f), ImVec2(b.x, b.y + 3.0f), IM_COL32(0, 0, 0, 80), r);
+    dl->AddRectFilled(a, b, down ? IM_COL32(62, 74, 108, 235) : IM_COL32(32, 39, 62, 205), r);
+    if (flash > 0.0f) dl->AddRectFilled(a, b, IM_COL32(25, 195, 255, (int)(70.0f * flash)), r);
+    dl->AddRect(a, b, rgb | (down ? 0xE0000000u : 0x60000000u), r, 0, 1.3f);
+    // huy hieu dau cong ben trai
+    ImVec2 c(a.x + 24.0f, (a.y + b.y) * 0.5f);
+    dl->AddCircleFilled(c, 13.0f, IM_COL32(25, 195, 255, 50 + (int)(150.0f * flash)), 20);
+    dl->AddLine(ImVec2(c.x - 5.5f, c.y), ImVec2(c.x + 5.5f, c.y), IM_COL32(190, 235, 255, 255), 2.4f);
+    dl->AddLine(ImVec2(c.x, c.y - 5.5f), ImVec2(c.x, c.y + 5.5f), IM_COL32(190, 235, 255, 255), 2.4f);
+    // ten: tu thu nho neu dai
+    ImFont* f = g_font_bold ? g_font_bold : ImGui::GetFont();
+    float room = (b.x - a.x) - 52.0f;
+    ImVec2 ts = f->CalcTextSizeA(fontSize, 100000.0f, 0.0f, label);
+    float fs = (ts.x > room && ts.x > 0.0f) ? fontSize * room / ts.x : fontSize;
+    ts = f->CalcTextSizeA(fs, 100000.0f, 0.0f, label);
+    AddTextShadowed(dl, f, fs, ImVec2(a.x + 44.0f + (room - ts.x) * 0.5f, c.y - ts.y * 0.5f), UI_TEXT, label);
     return pressed;
 }
 
@@ -2941,12 +2954,11 @@ static void DrawNavIcon(ImDrawList* dl, const ImVec2& c, int id, ImU32 col) {
         dl->AddCircleFilled(ImVec2(c.x + 1.2f, c.y + 4.9f), 3.0f, dark, 10);
         dl->AddCircle(ImVec2(c.x + 1.2f, c.y + 4.9f), 3.0f, col, 10, 2.0f);
         break; }
-    case 3: { // Item: hop qua co noi
-        dl->AddRectFilled(ImVec2(c.x - 7.5f, c.y - 4.2f), ImVec2(c.x + 7.5f, c.y + 8.2f), col, 2.0f);
-        dl->AddRectFilled(ImVec2(c.x - 8.6f, c.y - 8.2f), ImVec2(c.x + 8.6f, c.y - 3.8f), col, 2.0f);
-        dl->AddRectFilled(ImVec2(c.x - 1.5f, c.y - 8.2f), ImVec2(c.x + 1.5f, c.y + 8.2f), dark, 0.0f);
-        dl->AddCircleFilled(ImVec2(c.x - 3.0f, c.y - 9.6f), 1.8f, col, 8);
-        dl->AddCircleFilled(ImVec2(c.x + 3.0f, c.y - 9.6f), 1.8f, col, 8);
+    case 3: { // Item: balo
+        dl->AddCircle(ImVec2(c.x, c.y - 6.0f), 3.6f, col, 14, 2.0f);
+        dl->AddRectFilled(ImVec2(c.x - 8.0f, c.y - 5.5f), ImVec2(c.x + 8.0f, c.y + 9.0f), col, 5.0f);
+        dl->AddRectFilled(ImVec2(c.x - 5.0f, c.y + 1.5f), ImVec2(c.x + 5.0f, c.y + 6.5f), dark, 2.0f);
+        dl->AddLine(ImVec2(c.x - 8.0f, c.y - 1.0f), ImVec2(c.x + 8.0f, c.y - 1.0f), dark, 1.4f);
         break; }
     case 4: { // NPC: nha
         dl->AddTriangleFilled(ImVec2(c.x, c.y - 9.5f), ImVec2(c.x - 9.5f, c.y - 0.5f), ImVec2(c.x + 9.5f, c.y - 0.5f), col);
@@ -2974,31 +2986,42 @@ static void DrawNavIcon(ImDrawList* dl, const ImVec2& c, int id, ImU32 col) {
         dl->AddRectFilled(ImVec2(c.x - 1.5f, c.y + 3.4f), ImVec2(c.x - 0.3f, c.y + 6.8f), dark, 0.0f);
         dl->AddRectFilled(ImVec2(c.x + 0.3f, c.y + 3.4f), ImVec2(c.x + 1.5f, c.y + 6.8f), dark, 0.0f);
         break; }
-    case 8: { // Melee: 2 kiem cheo
-        dl->AddLine(ImVec2(c.x - 7.6f, c.y + 7.6f), ImVec2(c.x + 8.6f, c.y - 8.6f), col, 2.4f);
-        dl->AddLine(ImVec2(c.x + 7.6f, c.y + 7.6f), ImVec2(c.x - 8.6f, c.y - 8.6f), col, 2.4f);
-        dl->AddLine(ImVec2(c.x - 6.0f, c.y + 1.0f), ImVec2(c.x - 1.0f, c.y + 6.0f), col, 2.0f);
-        dl->AddLine(ImVec2(c.x + 6.0f, c.y + 1.0f), ImVec2(c.x + 1.0f, c.y + 6.0f), col, 2.0f);
+    case 8: { // Melee: kiem
+        dl->AddTriangleFilled(ImVec2(c.x + 10.0f, c.y - 10.0f), ImVec2(c.x + 2.5f, c.y - 7.5f), ImVec2(c.x + 7.5f, c.y - 2.5f), col);
+        dl->AddQuadFilled(ImVec2(c.x + 2.5f, c.y - 7.5f), ImVec2(c.x + 7.5f, c.y - 2.5f),
+                          ImVec2(c.x - 1.0f, c.y + 6.0f), ImVec2(c.x - 6.0f, c.y + 1.0f), col);
+        dl->AddLine(ImVec2(c.x - 8.0f, c.y - 2.0f), ImVec2(c.x + 2.0f, c.y + 8.0f), col, 3.0f);
+        dl->AddLine(ImVec2(c.x - 3.5f, c.y + 3.5f), ImVec2(c.x - 8.0f, c.y + 8.0f), col, 3.0f);
+        dl->AddCircleFilled(ImVec2(c.x - 8.5f, c.y + 8.5f), 2.2f, col, 10);
         break; }
-    case 9: { // Ranged: cung + ten
-        dl->AddCircle(ImVec2(c.x + 3.0f, c.y), 8.6f, col, 20, 2.2f);
-        dl->AddLine(ImVec2(c.x + 3.0f, c.y - 8.6f), ImVec2(c.x + 3.0f, c.y + 8.6f), col, 1.6f);
-        dl->AddLine(ImVec2(c.x - 8.6f, c.y), ImVec2(c.x + 5.4f, c.y), col, 2.0f);
-        dl->AddTriangleFilled(ImVec2(c.x + 9.0f, c.y), ImVec2(c.x + 4.6f, c.y - 3.1f), ImVec2(c.x + 4.6f, c.y + 3.1f), col);
+    case 9: { // Ranged: cay cung + mui ten
+        dl->PathArcTo(ImVec2(c.x - 4.0f, c.y), 10.0f, -1.25f, 1.25f, 20);
+        dl->PathStroke(col, 0, 2.6f);
+        ImVec2 top(c.x - 0.8f, c.y - 9.5f), bot(c.x - 0.8f, c.y + 9.5f), nock(c.x - 6.0f, c.y);
+        dl->AddLine(top, nock, col, 1.2f);
+        dl->AddLine(nock, bot, col, 1.2f);
+        dl->AddLine(nock, ImVec2(c.x + 7.0f, c.y), col, 1.8f);
+        dl->AddTriangleFilled(ImVec2(c.x + 11.0f, c.y), ImVec2(c.x + 6.0f, c.y - 3.2f), ImVec2(c.x + 6.0f, c.y + 3.2f), col);
+        dl->AddLine(nock, ImVec2(c.x - 9.5f, c.y - 3.0f), col, 1.6f);
+        dl->AddLine(nock, ImVec2(c.x - 9.5f, c.y + 3.0f), col, 1.6f);
         break; }
-    case 10: { // Magic: sao 4 canh + hoi sang
-        dl->AddTriangleFilled(ImVec2(c.x, c.y - 9.6f), ImVec2(c.x - 2.7f, c.y), ImVec2(c.x + 2.7f, c.y), col);
-        dl->AddTriangleFilled(ImVec2(c.x, c.y + 9.6f), ImVec2(c.x - 2.7f, c.y), ImVec2(c.x + 2.7f, c.y), col);
-        dl->AddTriangleFilled(ImVec2(c.x - 9.6f, c.y), ImVec2(c.x, c.y - 2.7f), ImVec2(c.x, c.y + 2.7f), col);
-        dl->AddTriangleFilled(ImVec2(c.x + 9.6f, c.y), ImVec2(c.x, c.y - 2.7f), ImVec2(c.x, c.y + 2.7f), col);
-        dl->AddCircleFilled(ImVec2(c.x + 5.6f, c.y - 5.6f), 1.5f, col, 8);
-        dl->AddCircleFilled(ImVec2(c.x - 6.2f, c.y + 4.6f), 1.1f, col, 8);
+    case 10: { // Magic: gay phep + sao
+        dl->AddLine(ImVec2(c.x - 8.5f, c.y + 8.5f), ImVec2(c.x + 1.0f, c.y - 1.0f), col, 2.8f);
+        ImVec2 s(c.x + 4.0f, c.y - 4.0f);
+        dl->AddTriangleFilled(ImVec2(s.x, s.y - 6.5f), ImVec2(s.x - 2.2f, s.y), ImVec2(s.x + 2.2f, s.y), col);
+        dl->AddTriangleFilled(ImVec2(s.x, s.y + 6.5f), ImVec2(s.x - 2.2f, s.y), ImVec2(s.x + 2.2f, s.y), col);
+        dl->AddTriangleFilled(ImVec2(s.x - 6.5f, s.y), ImVec2(s.x, s.y - 2.2f), ImVec2(s.x, s.y + 2.2f), col);
+        dl->AddTriangleFilled(ImVec2(s.x + 6.5f, s.y), ImVec2(s.x, s.y - 2.2f), ImVec2(s.x, s.y + 2.2f), col);
+        dl->AddCircleFilled(ImVec2(c.x - 5.5f, c.y - 6.0f), 1.4f, col, 8);
+        dl->AddCircleFilled(ImVec2(c.x + 7.0f, c.y + 5.0f), 1.4f, col, 8);
         break; }
-    case 11: { // Minion: qua tri soi
-        dl->AddLine(ImVec2(c.x + 3.2f, c.y + 9.2f), ImVec2(c.x - 2.0f, c.y - 2.6f), col, 2.2f);
-        dl->AddCircle(ImVec2(c.x - 3.6f, c.y - 6.0f), 6.4f, col, 14, 1.2f);
-        dl->AddCircleFilled(ImVec2(c.x - 3.6f, c.y - 6.0f), 4.2f, col, 14);
-        dl->AddCircleFilled(ImVec2(c.x + 5.8f, c.y + 2.2f), 1.4f, col, 8);
+    case 11: { // Minion: linh thu (ma nho)
+        dl->AddCircleFilled(ImVec2(c.x, c.y - 1.5f), 8.0f, col, 20);
+        dl->AddRectFilled(ImVec2(c.x - 8.0f, c.y - 1.5f), ImVec2(c.x + 8.0f, c.y + 6.0f), col, 0.0f);
+        for (int k = -1; k <= 1; k++)
+            dl->AddCircleFilled(ImVec2(c.x + 5.4f * k, c.y + 6.0f), 2.7f, col, 10);
+        dl->AddCircleFilled(ImVec2(c.x - 2.8f, c.y - 2.0f), 1.9f, dark, 10);
+        dl->AddCircleFilled(ImVec2(c.x + 2.8f, c.y - 2.0f), 1.9f, dark, 10);
         break; }
     }
 }
@@ -3865,7 +3888,7 @@ static void DrawSummonTab(int which) {
         if (hs) {
             double now = ImGui::GetTime();
             if (held) {
-                if (hs->next_t <= 0.0) hs->next_t = now + 0.35;
+                if (hs->next_t <= 0.0) hs->next_t = now + 0.50;
                 if (now >= hs->next_t) {
                     hs->fired = true;
                     // v3.38: boss spam chậm hơn (400ms vs 120ms) → giảm race với game main thread
@@ -3976,14 +3999,10 @@ if (esp_settings[0]) dl->AddLine(origin, ImVec2(e.cx, by), line_col, 1.3f);
             adl->AddLine(ImVec2(x0, y1), ImVec2(x0, y1 - L), red, 2.0f);
             adl->AddLine(ImVec2(x1, y1), ImVec2(x1 - L, y1), red, 2.0f);
             adl->AddLine(ImVec2(x1, y1), ImVec2(x1, y1 - L), red, 2.0f);
-            adl->AddLine(ImVec2(g_aim_pscr_x, g_aim_pscr_y), ImVec2(g_aim_scr_x, g_aim_scr_y),
-                         IM_COL32(255, 55, 55, 170), 1.6f);
             // v3.55: vong ngam cam tro vao DIEM DU DOAN (dich se den) — thay
             // bang do do neu lead = 0 (khong du doan) thi ve tai vi tri that
             float vx2 = g_aim_pred_scr_x, vy2 = g_aim_pred_scr_y;
             if (vx2 == 0.0f && vy2 == 0.0f) { vx2 = g_aim_scr_x; vy2 = g_aim_scr_y; }
-            adl->AddLine(ImVec2(g_aim_scr_x, g_aim_scr_y), ImVec2(vx2, vy2),
-                         IM_COL32(255, 140, 60, 200), 1.4f);
             adl->AddCircle(ImVec2(vx2, vy2), 7.0f, IM_COL32(255, 140, 60, 230), 24, 1.6f);
             adl->AddCircleFilled(ImVec2(vx2, vy2), 2.2f, IM_COL32(255, 170, 90, 240), 12);
         }
@@ -4276,6 +4295,7 @@ static void DrawMenu() {
     ImVec2 p = ImGui::GetWindowPos(); ImVec2 sz = ImGui::GetWindowSize();
     ImDrawList* dl = ImGui::GetWindowDrawList(); ImFont* font = ImGui::GetFont();
     if (!font) { ImGui::End(); return; }
+    UiTrackTap();
 
     // ---- v3.34 UI: kinh TRONG SUOT thuc su, khong orb, goc sach se khong trung net ----
     const float RND = 24.0f;
@@ -4407,7 +4427,7 @@ static void DrawMenu() {
     NavItem("Bound", 5, nullptr);
     NavItem("Boss", 6, nullptr);
     NavItem("Enemies", 7, nullptr);
-    NavItem("Melee", 8, "WEAPONS");
+    NavItem("Melee", 8, nullptr);
     NavItem("Ranged", 9, nullptr);
     NavItem("Magic", 10, nullptr);
     NavItem("Minion", 11, nullptr);
@@ -4449,13 +4469,13 @@ static void DrawMenu() {
         } else if (menu_reopened || current_tab != s_scroll_tab) {
             ImGui::SetScrollY(s_tab_scroll[current_tab]);
             s_scroll_tab = current_tab;
+            g_scroll_vel = 0.0f; g_scroll_momentum = false;
         } else {
             s_tab_scroll[current_tab] = ImGui::GetScrollY();
             g_saved_scroll_y = s_tab_scroll[current_tab];
         }
         g_dbg_scroll_y = ImGui::GetScrollY();
         g_dbg_scroll_max = ImGui::GetScrollMaxY();
-        s_scroll_target = ImGui::GetScrollY();   // v3.39: dong bo target khi doi tab/mo lai menu
         // v3.34: VUOT DE CUON THAT — keo tay len/xuong trong vung noi dung de cuon
         // menu (ke ca khi bat dau tay tren 1 dong toggle); tap nhe <6px van la bam.
         // v3.34 fix: DUNG rect test thay IsWindowHovered — khi bat dau vuot tren 1
@@ -4472,51 +4492,41 @@ bool down = ImGui::IsMouseDown(0);
 bool was_down = (s_swipe_was_down != 0.0f);
 float sdt = io_s.DeltaTime;
 if (sdt <= 0.0f || sdt > 0.1f) sdt = 1.0f / 60.0f;
+static bool s_press_in_child = false;
 if (down && !was_down) {
     s_swipe = false; s_swipe_y0 = io_s.MousePos.y; s_swipe_last = io_s.MousePos.y;
+    s_press_in_child = in_child && io_s.MousePos.x < cmin.x + csz.x - ImGui::GetStyle().ScrollbarSize;
     s_scroll_target = ImGui::GetScrollY();
     g_scroll_vel = 0.0f; g_scroll_momentum = false;
 }
 s_swipe_was_down = down ? 1.0f : 0.0f;
-if (in_child && !modal_open && down) {
-    if (!s_swipe && ImFabs(io_s.MousePos.y - s_swipe_y0) > 6.0f) {
+float scroll_max = ImGui::GetScrollMaxY();
+if (down && s_press_in_child && !modal_open) {
+    if (!s_swipe && ImFabs(io_s.MousePos.y - s_swipe_y0) > 8.0f) {
         s_swipe = true;
+        s_swipe_last = io_s.MousePos.y;   // khong bi giat luc bat dau
         s_scroll_target = ImGui::GetScrollY();
     }
     if (s_swipe) {
         float dy = io_s.MousePos.y - s_swipe_last;
         s_swipe_last = io_s.MousePos.y;
-        if (dy != 0.0f) {
-            s_scroll_target -= dy;
-            g_scroll_vel = dy * 0.8f + g_scroll_vel * 0.2f;  // vel lam phang cho momentum
-        }
+        s_scroll_target = ImClamp(s_scroll_target - dy, 0.0f, scroll_max);
+        ImGui::SetScrollY(s_scroll_target);   // bam sat ngon tay
+        g_scroll_vel = (dy / (sdt * 60.0f)) * 0.5f + g_scroll_vel * 0.5f;
     }
-} else if (!down) s_swipe = false;
-// v3.39: cuon MUOT — khong set scroll truc tiep tung px cua ngon tay nua (nguyen nhan
-// menu khung khi ngon tay rung/nhay sample). Chi di chuyen dan dan ve target qua lerp,
-// ty le theo dt nen khong phu thuoc fps. Giu nguyen nhung gi cu: vuot >6px moi cuon,
-// tap nhe van la bam, momentum sau khi nha tay.
-float scroll_k = fminf(1.0f, sdt * 30.0f);
-float scroll_max = ImGui::GetScrollMaxY();
-if (s_scroll_target < 0.0f) s_scroll_target = 0.0f;
-if (s_scroll_target > scroll_max) s_scroll_target = scroll_max;
-if (down && s_swipe) {
-    float cur = ImGui::GetScrollY();
-    ImGui::SetScrollY(cur + (s_scroll_target - cur) * scroll_k);
 }
-if (!down && was_down && ImFabs(g_scroll_vel) > 8.0f) {
-    g_scroll_momentum = true;
-}
-if (g_scroll_momentum && !down) {
-    s_scroll_target -= g_scroll_vel * (sdt * 60.0f);
-    g_scroll_vel *= expf(-sdt * 6.0f);
-    if (s_scroll_target < 0.0f) s_scroll_target = 0.0f;
-    if (s_scroll_target > scroll_max) s_scroll_target = scroll_max;
-    float cur = ImGui::GetScrollY();
-    ImGui::SetScrollY(cur + (s_scroll_target - cur) * scroll_k);
-    if (ImFabs(g_scroll_vel) < 0.3f) {
-        g_scroll_momentum = false;
-        g_scroll_vel = 0.0f;
+if (!down) {
+    if (was_down && s_swipe && ImFabs(g_scroll_vel) > 2.0f) g_scroll_momentum = true;
+    s_swipe = false;
+    if (g_scroll_momentum) {
+        s_scroll_target -= g_scroll_vel * (sdt * 60.0f);
+        g_scroll_vel *= expf(-sdt * 4.0f);
+        if (s_scroll_target <= 0.0f || s_scroll_target >= scroll_max || ImFabs(g_scroll_vel) < 0.3f) {
+            g_scroll_momentum = false;
+            g_scroll_vel = 0.0f;
+        }
+        s_scroll_target = ImClamp(s_scroll_target, 0.0f, scroll_max);
+        ImGui::SetScrollY(s_scroll_target);
     }
 }
             if (g_dbg_swipe_dump) {
