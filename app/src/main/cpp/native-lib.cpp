@@ -1,4 +1,5 @@
 #include <jni.h>
+#include <time.h>
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
 #include "icon_data.h"
@@ -78,10 +79,13 @@ static volatile int32_t  g_aim_valid_atomic = 0;  // 1 = co target hop le
 // v3.56: du doan huong di chuyen tu dong — GOP CHUNG VAO Aimbot (khong UI).
 // Ban kinh ngam la hang so noi bo. Thong so ten de tinh lead:
 static float g_aim_range_px = 1920.0f;            // ban kinh ngam (px, 1920 = 32 tiles)
-static float g_aim_pred_scr_x = 0.0f, g_aim_pred_scr_y = 0.0f;  // diem ngam du doan (screen)
+static float g_aim_pred_scr_x = 0.0f, g_aim_pred_scr_y = 0.0f;  // reticle: diem du doan cua dich
+static float g_aim_mouse_scr_x = 0.0f, g_aim_mouse_scr_y = 0.0f;  // v3.59: diem ngam ballistic cho chuot
 static void* g_f_vel = nullptr;                   // NPC.velocity (Vector2)
+static void* g_f_helditem = nullptr;              // v3.59: Player.HeldItem
+static void* g_f_shootspd = nullptr;              // v3.59: Item.shootSpeed
 static const float AIM_PROJ_SPEED_PXS = 390.0f;   // ten bay ~6.5 px/tick (~390px/s)
-static const float AIM_PROJ_GRAV     = 0.08f;     // trong luc trung binh cua ten (buoi roi)
+static const float AIM_PROJ_GRAV     = 0.05f;     // v3.59: trong luc ten aiStyle 1 (apex ~s^2/2g ~ 27 tiles)
 
 // v3.57: tra vu khi vao inventory — Item.netDefaults(int) (ban mobile KHONG
 // co SetDefaults(int) 1 tham so; netDefaults la ham chuan 1 tham so)
@@ -750,6 +754,10 @@ static bool ReadI32(void* obj, void* f, int32_t* out) {
 static bool ReadF2(void* obj, void* f, V2* out) {
     if (!obj || !f || !il2::f_field_get_value) return false;
     out->x = 0.0f; out->y = 0.0f; il2::f_field_get_value(obj, f, out); return true;
+}
+static bool ReadF1(void* obj, void* f, float* out) {
+    if (!obj || !f || !il2::f_field_get_value) return false;
+    *out = 0.0f; il2::f_field_get_value(obj, f, out); return true;
 }
 static bool ReadRef(void* obj, void* f, void** out) {
     if (!obj || !f || !il2::f_field_get_value) return false;
@@ -1802,6 +1810,30 @@ static void AimScan(void) {
         static int s_lock_i = -1;
         static float s_svx = 0.0f, s_svy = 0.0f;    // v3.56: van toc lam muot cua dich bi khoa
         static float s_last_lx = 0.0f, s_last_ly = 0.0f;  // v3.57: vi tri dich khoa frame truoc
+        static float s_rvx = 0.0f, s_rvy = 0.0f;          // v3.59: vel tho frame truoc (tinh gia toc)
+        static uint8_t s_rvel_ok = 0;
+        static float s_acc_x = 0.0f, s_acc_y = 0.0f;      // v3.59: gia toc lam muot (px/tick^2)
+        static double s_scan_t = 0.0;                      // v3.59: gio thuc giua 2 lan quet
+        static float g_shoot_spd = 6.5f;                   // v3.59: shootSpeed vu khi dang cam (px/tick)
+        static double s_spd_chk_t = 0.0;
+        struct timespec ts59; clock_gettime(CLOCK_MONOTONIC, &ts59);
+        double now59 = (double)ts59.tv_sec + (double)ts59.tv_nsec * 1e-9;
+        float dt_ticks = (float)(now59 - s_scan_t) * 60.0f;
+        if (!(dt_ticks > 0.2f) || dt_ticks > 12.0f) dt_ticks = 1.0f;
+        s_scan_t = now59;
+        // v3.59: toc do dan THEO VU KHI DANG CAM (Item.shootSpeed, px/tick)
+        if (now59 - s_spd_chk_t > 0.5) {
+            s_spd_chk_t = now59;
+            if (!g_f_helditem && g_player_class) g_f_helditem = il2::find_field_fuzzy(g_player_class, "HeldItem");
+            if (!g_f_shootspd && g_item_class) g_f_shootspd = il2::find_field_fuzzy(g_item_class, "shootSpeed");
+            void* pl59 = GetLocalPlayer();
+            void* held59 = nullptr;
+            if (pl59 && g_f_helditem && ReadRef(pl59, g_f_helditem, &held59) && held59 && g_f_shootspd) {
+                float sp59 = 0.0f;
+                ReadF1(held59, g_f_shootspd, &sp59);
+                if (sp59 > 1.5f && sp59 < 30.0f) g_shoot_spd = sp59;
+            }
+        }
         if (s_lock_i >= 0 && s_lock_i < npcLen) {
             void* npc = ((void**)npcData)[s_lock_i];
             if (npc && ((uintptr_t)npc & 0x7) == 0 && (uintptr_t)npc >= 0x10000) {
@@ -1893,59 +1925,100 @@ static void AimScan(void) {
             if (bi != s_lock_i) {
                 s_svx = bvx; s_svy = bvy;
                 s_last_lx = bwx; s_last_ly = bwy;
+                s_rvx = bvx; s_rvy = bvy; s_rvel_ok = 0;
+                s_acc_x = 0.0f; s_acc_y = 0.0f;
             } else {
                 float jx = bwx - s_last_lx, jy = bwy - s_last_ly;
                 s_last_lx = bwx; s_last_ly = bwy;
                 if (jx * jx + jy * jy > 600.0f * 600.0f) {
                     s_svx = bvx; s_svy = bvy;
+                    s_rvx = bvx; s_rvy = bvy; s_rvel_ok = 0;
+                    s_acc_x = 0.0f; s_acc_y = 0.0f;
                 } else if (s_svx * bvx + s_svy * bvy < 0.0f &&
                            bvx * bvx + bvy * bvy > 0.25f) {
                     s_svx = bvx; s_svy = bvy;
+                    s_rvx = bvx; s_rvy = bvy; s_rvel_ok = 0;
+                    s_acc_x = 0.0f; s_acc_y = 0.0f;
                 } else {
-                    // v3.58: dich nhanh (|v| > 3 px/tick) => EMA nang hon,
-                    // khong con lag di sau khi dich tang/giam toc bat ngo
+                    // v3.58: dich nhanh (|v| > 3 px/tick) => EMA nang hon
                     float w = (bvx * bvx + bvy * bvy) > 9.0f ? 0.72f : 0.45f;
                     s_svx = s_svx * (1.0f - w) + bvx * w;
                     s_svy = s_svy * (1.0f - w) + bvy * w;
+                    // v3.59: gia toc cua dich — bat quy dao cong (dich bay vong)
+                    if (s_rvel_ok && dt_ticks > 0.2f) {
+                        float arx = (bvx - s_rvx) / dt_ticks;
+                        float ary = (bvy - s_rvy) / dt_ticks;
+                        if (arx * arx + ary * ary < 0.8f * 0.8f) {
+                            s_acc_x = s_acc_x * 0.82f + arx * 0.18f;
+                            s_acc_y = s_acc_y * 0.82f + ary * 0.18f;
+                        }
+                    } else {
+                        s_rvel_ok = 1;
+                    }
+                    s_rvx = bvx; s_rvy = bvy;
                 }
             }
             s_lock_i = bi;
         }
 
         if (found) {
-            // v3.58: DU DOAN TU DONG — lead LAP 2 LAN: t tinh theo khoang
-            // cach den DIEM DU DOAN (dung cho dich nhanh / bay, truoc day t
-            // tinh theo vi tri hien tai nen luon lead thieu); t cap 0.5s, do
-            // lech lead cap 320px (~5.3 tiles).
-            float dist = sqrtf((bwx - pcx) * (bwx - pcx) + (bwy - pcy) * (bwy - pcy));
-            float px = bwx, py = bwy;
-            float lead_t = 0.0f;
-            if (sqrtf(s_svx * s_svx + s_svy * s_svy) > 0.35f) {
-                lead_t = dist / AIM_PROJ_SPEED_PXS;
-                for (int k = 0; k < 2; k++) {
-                    if (lead_t > 0.5f) lead_t = 0.5f;
-                    float ax = bwx + s_svx * lead_t * 60.0f;
-                    float ay = bwy + s_svy * lead_t * 60.0f;
-                    lead_t = sqrtf((ax - pcx) * (ax - pcx) + (ay - pcy) * (ay - pcy)) / AIM_PROJ_SPEED_PXS;
+            // v3.59: GIAI GOC BAN BALLISTIC — mui ten co trong luc
+            // (AIM_PROJ_GRAV px/tick^2), s = shootSpeed vu khi dang cam.
+            // Du doan dich: pos + v*T + 0.5*a*T^2 (a lam muot, dong gop cap
+            // 72px/truc). Goc ban: H = D*u + g*D^2*(1+u^2)/(2 s^2) =>
+            // A*u^2 + D*u + (A - H) = 0, nghiem cung thap (phang):
+            // u = (-D + sqrt(D^2 - 4A(A-H))) / (2A). Lap 4 lan T co dampling
+            // (khong dao dong khi dich lao toi nhanh). Diem ngam = player +
+            // dir*420px => game sinh velocity DUNG goc (khong con cap 0.5s
+            // nhu truoc — day la nguyen nhan bắn luon lech xa).
+            // Ngoai tam (disc < 0): dich ben tren -> cung 45 do, khong -> thang.
+            float px = pcx, py = pcy;
+            float pex = bwx, pey = bwy;   // diem du doan cua dich (reticle)
+            {
+                float spd = g_shoot_spd;
+                float d059 = sqrtf((bwx - pcx) * (bwx - pcx) + (bwy - pcy) * (bwy - pcy));
+                float T = d059 / spd;
+                if (T > 90.0f) T = 90.0f;
+                float dirx = 0.0f, diry = -1.0f;
+                for (int it = 0; it < 4; it++) {
+                    float ax59 = s_acc_x * 0.5f * T * T;
+                    if (ax59 > 72.0f) ax59 = 72.0f; else if (ax59 < -72.0f) ax59 = -72.0f;
+                    float ay59 = s_acc_y * 0.5f * T * T;
+                    if (ay59 > 72.0f) ay59 = 72.0f; else if (ay59 < -72.0f) ay59 = -72.0f;
+                    pex = bwx + s_svx * T + ax59;
+                    pey = bwy + s_svy * T + ay59;
+                    float D = pex - pcx;
+                    float H = pey - pcy;
+                    float Dm = fabsf(D);
+                    if (Dm < 24.0f) {
+                        float dd = sqrtf(D * D + H * H);
+                        if (dd < 1.0f) dd = 1.0f;
+                        dirx = D / dd; diry = H / dd;
+                        break;
+                    }
+                    float A = AIM_PROJ_GRAV * Dm * Dm / (2.0f * spd * spd);
+                    float disc = Dm * Dm - 4.0f * A * (A - H);
+                    if (disc < 0.0f) {
+                        // ngoai tam xac: dich nam cao hon => ngam 45 do len
+                        if (H < -20.0f) { dirx = (D >= 0.0f ? 0.7071f : -0.7071f); diry = -0.7071f; }
+                        else {
+                            float dd = sqrtf(D * D + H * H);
+                            if (dd < 1.0f) dd = 1.0f;
+                            dirx = D / dd; diry = H / dd;
+                        }
+                        break;
+                    }
+                    float u = (-Dm + sqrtf(disc)) / (2.0f * A);
+                    if (u > 2.2f) u = 2.2f; else if (u < -2.2f) u = -2.2f;
+                    float inv = 1.0f / sqrtf(1.0f + u * u);
+                    dirx = (D >= 0.0f ? 1.0f : -1.0f) * inv;
+                    diry = u * inv;
+                    float Tn = Dm / (spd * inv);
+                    if (Tn > 90.0f) Tn = 90.0f;
+                    T = 0.35f * Tn + 0.65f * T;
                 }
-                if (lead_t > 0.5f) lead_t = 0.5f;
-                px = bwx + s_svx * lead_t * 60.0f;
-                py = bwy + s_svy * lead_t * 60.0f;
-                float ldx = px - bwx, ldy = py - bwy;
-                float ld = sqrtf(ldx * ldx + ldy * ldy);
-                if (ld > 320.0f) {
-                    float sc = 320.0f / ld;
-                    px = bwx + ldx * sc;
-                    py = bwy + ldy * sc;
-                }
-            }
-            // buoi roi cua ten trong luc (chi khi dan bay xa hon 4 tiles):
-            // ngam cao hon 0.6x do roi de ten trung tam dich, cap 100px
-            if (dist > 240.0f) {
-                float ticks = lead_t * 60.0f;
-                float drop = 0.5f * AIM_PROJ_GRAV * ticks * ticks * 0.6f;
-                if (drop > 100.0f) drop = 100.0f;
-                py -= drop;
+                px = pcx + dirx * 420.0f;
+                py = pcy + diry * 420.0f;
             }
             AimSetTarget(1, px, py);
             g_aim_scr_x = (bwx - cam.x) * zx;
@@ -1954,19 +2027,22 @@ static void AimScan(void) {
             g_aim_scr_h = bwh * zy * ESP_BOX_SCALE_H;
             g_aim_pscr_x = (pcx - cam.x) * zx;
             g_aim_pscr_y = (pcy - cam.y) * zy;
-            g_aim_pred_scr_x = (px - cam.x) * zx;
-            g_aim_pred_scr_y = (py - cam.y) * zy;
+            g_aim_pred_scr_x = (pex - cam.x) * zx;
+            g_aim_pred_scr_y = (pey - cam.y) * zy;
+            g_aim_mouse_scr_x = (px - cam.x) * zx;
+            g_aim_mouse_scr_y = (py - cam.y) * zy;
             g_aim_scr_valid = true;
             // v3.47: mouse coords bac 2 cho game thread (dung khi chua calib duoc)
             // v3.55: dung vi tri DU DOAN de con tro chuot trung diem dich se den
             {
-                AimVec2 ms; ms.x = g_aim_pred_scr_x; ms.y = g_aim_pred_scr_y;
+                AimVec2 ms; ms.x = g_aim_mouse_scr_x; ms.y = g_aim_mouse_scr_y;
                 __atomic_store_n(&g_aim_mouse_atomic, AimPack(ms), __ATOMIC_RELAXED);
                 __atomic_store_n(&g_aim_mouse_valid_atomic, 1, __ATOMIC_RELAXED);
             }
             if (!g_aim_pupd_hooked) AimGameTickWriteMouse();   // fallback ghi tu render thread
         } else {
             g_aim_pred_scr_x = 0.0f; g_aim_pred_scr_y = 0.0f;
+            g_aim_mouse_scr_x = 0.0f; g_aim_mouse_scr_y = 0.0f;
             AimSetTarget(0, 0.0f, 0.0f);
             g_aim_scr_valid = false;
             __atomic_store_n(&g_aim_mouse_valid_atomic, 0, __ATOMIC_RELAXED);
@@ -2840,72 +2916,89 @@ static void EndPanel() {
 
 static void DrawNavIcon(ImDrawList* dl, const ImVec2& c, int id, ImU32 col) {
     if (!dl) return;
+    const ImU32 dark = IM_COL32(10, 13, 22, 255);  // mau "khoet" cho chi tiet
     switch (id) {
-    case 0: // ESP: eye
-        dl->AddCircle(c, 6.5f, col, 24, 2.0f);
-        dl->AddCircleFilled(c, 2.7f, col, 12);
-        break;
-    case 1: // Aim: crosshair
-        dl->AddCircle(c, 6.0f, col, 24, 2.0f);
-        dl->AddLine(ImVec2(c.x - 9.5f, c.y), ImVec2(c.x - 4.5f, c.y), col, 2.0f);
-        dl->AddLine(ImVec2(c.x + 4.5f, c.y), ImVec2(c.x + 9.5f, c.y), col, 2.0f);
-        dl->AddLine(ImVec2(c.x, c.y - 9.5f), ImVec2(c.x, c.y - 4.5f), col, 2.0f);
-        dl->AddLine(ImVec2(c.x, c.y + 4.5f), ImVec2(c.x, c.y + 9.5f), col, 2.0f);
-        break;
-    case 2: // Function: sliders
-        dl->AddLine(ImVec2(c.x - 8.5f, c.y - 4.0f), ImVec2(c.x + 8.5f, c.y - 4.0f), col, 2.0f);
-        dl->AddLine(ImVec2(c.x - 8.5f, c.y + 4.0f), ImVec2(c.x + 8.5f, c.y + 4.0f), col, 2.0f);
-        dl->AddCircleFilled(ImVec2(c.x + 2.5f, c.y - 4.0f), 3.1f, col, 10);
-        dl->AddCircleFilled(ImVec2(c.x - 3.5f, c.y + 4.0f), 3.1f, col, 10);
-        break;
-    case 3: // Item: box
-        dl->AddRect(ImVec2(c.x - 6.8f, c.y - 6.8f), ImVec2(c.x + 6.8f, c.y + 6.8f), col, 2.0f, 0, 2.0f);
-        dl->AddLine(ImVec2(c.x - 6.8f, c.y - 2.0f), ImVec2(c.x + 6.8f, c.y - 2.0f), col, 1.7f);
-        dl->AddLine(ImVec2(c.x - 2.0f, c.y - 6.8f), ImVec2(c.x - 2.0f, c.y - 2.0f), col, 1.7f);
-        break;
-    case 4: { // NPC: nha
-        dl->AddTriangleFilled(ImVec2(c.x, c.y - 8.5f), ImVec2(c.x - 8.5f, c.y - 1.0f), ImVec2(c.x + 8.5f, c.y - 1.0f), col);
-        dl->AddRectFilled(ImVec2(c.x - 6.0f, c.y - 1.0f), ImVec2(c.x + 6.0f, c.y + 8.0f), col, 2.0f);
+    case 0: { // ESP: mat
+        ImVec2 e[6] = {
+            ImVec2(c.x - 9.5f, c.y), ImVec2(c.x - 4.0f, c.y - 5.4f), ImVec2(c.x + 4.0f, c.y - 5.4f),
+            ImVec2(c.x + 9.5f, c.y), ImVec2(c.x + 4.0f, c.y + 5.4f), ImVec2(c.x - 4.0f, c.y + 5.4f) };
+        dl->AddConvexPolyFilled(e, 6, col, 0);
+        dl->AddCircleFilled(c, 3.2f, dark, 12);
+        dl->AddCircleFilled(ImVec2(c.x + 0.9f, c.y - 0.9f), 1.4f, col, 8);
         break; }
-    case 5: { // Bound NPC: nguoi + xich
-        dl->AddCircle(ImVec2(c.x, c.y - 4.0f), 3.2f, col, 14, 1.8f);
-        dl->AddLine(ImVec2(c.x, c.y - 0.5f), ImVec2(c.x, c.y + 8.5f), col, 1.8f);
-        dl->AddCircle(ImVec2(c.x + 5.5f, c.y + 3.5f), 2.6f, col, 12, 1.4f);
+    case 1: { // Player: bung siu nguoi
+        dl->AddCircleFilled(ImVec2(c.x, c.y - 4.2f), 3.6f, col, 14);
+        dl->AddRectFilled(ImVec2(c.x - 7.6f, c.y + 0.4f), ImVec2(c.x + 7.6f, c.y + 8.6f), col, 4.5f);
+        break; }
+    case 2: { // Function: 3 thanh truot
+        dl->AddRectFilled(ImVec2(c.x - 8.5f, c.y - 5.9f), ImVec2(c.x + 8.5f, c.y - 3.9f), col, 1.0f);
+        dl->AddRectFilled(ImVec2(c.x - 8.5f, c.y - 1.0f), ImVec2(c.x + 8.5f, c.y + 1.0f), col, 1.0f);
+        dl->AddRectFilled(ImVec2(c.x - 8.5f, c.y + 3.9f), ImVec2(c.x + 8.5f, c.y + 5.9f), col, 1.0f);
+        dl->AddCircleFilled(ImVec2(c.x + 3.2f, c.y - 4.9f), 3.0f, dark, 10);
+        dl->AddCircle(ImVec2(c.x + 3.2f, c.y - 4.9f), 3.0f, col, 10, 2.0f);
+        dl->AddCircleFilled(ImVec2(c.x - 3.8f, c.y), 3.0f, dark, 10);
+        dl->AddCircle(ImVec2(c.x - 3.8f, c.y), 3.0f, col, 10, 2.0f);
+        dl->AddCircleFilled(ImVec2(c.x + 1.2f, c.y + 4.9f), 3.0f, dark, 10);
+        dl->AddCircle(ImVec2(c.x + 1.2f, c.y + 4.9f), 3.0f, col, 10, 2.0f);
+        break; }
+    case 3: { // Item: hop qua co noi
+        dl->AddRectFilled(ImVec2(c.x - 7.5f, c.y - 4.2f), ImVec2(c.x + 7.5f, c.y + 8.2f), col, 2.0f);
+        dl->AddRectFilled(ImVec2(c.x - 8.6f, c.y - 8.2f), ImVec2(c.x + 8.6f, c.y - 3.8f), col, 2.0f);
+        dl->AddRectFilled(ImVec2(c.x - 1.5f, c.y - 8.2f), ImVec2(c.x + 1.5f, c.y + 8.2f), dark, 0.0f);
+        dl->AddCircleFilled(ImVec2(c.x - 3.0f, c.y - 9.6f), 1.8f, col, 8);
+        dl->AddCircleFilled(ImVec2(c.x + 3.0f, c.y - 9.6f), 1.8f, col, 8);
+        break; }
+    case 4: { // NPC: nha
+        dl->AddTriangleFilled(ImVec2(c.x, c.y - 9.5f), ImVec2(c.x - 9.5f, c.y - 0.5f), ImVec2(c.x + 9.5f, c.y - 0.5f), col);
+        dl->AddRectFilled(ImVec2(c.x - 7.2f, c.y - 0.5f), ImVec2(c.x + 7.2f, c.y + 8.5f), col, 1.5f);
+        dl->AddRectFilled(ImVec2(c.x - 2.1f, c.y + 2.4f), ImVec2(c.x + 2.1f, c.y + 8.5f), dark, 1.0f);
+        break; }
+    case 5: { // Bound NPC: 2 lien khau xich
+        dl->AddCircle(ImVec2(c.x - 3.4f, c.y - 2.9f), 4.8f, col, 16, 2.2f);
+        dl->AddCircle(ImVec2(c.x + 3.4f, c.y + 2.9f), 4.8f, col, 16, 2.2f);
         break; }
     case 6: { // Boss: vuong mien
-        dl->AddRectFilled(ImVec2(c.x - 8.0f, c.y + 2.0f), ImVec2(c.x + 8.0f, c.y + 8.0f), col, 1.5f);
-        dl->AddTriangleFilled(ImVec2(c.x - 8.0f, c.y + 2.0f), ImVec2(c.x - 8.0f, c.y - 7.0f), ImVec2(c.x - 2.5f, c.y + 1.0f), col);
-        dl->AddTriangleFilled(ImVec2(c.x + 8.0f, c.y + 2.0f), ImVec2(c.x + 8.0f, c.y - 7.0f), ImVec2(c.x + 2.5f, c.y + 1.0f), col);
-        dl->AddTriangleFilled(ImVec2(c.x - 3.0f, c.y + 1.5f), ImVec2(c.x, c.y - 8.0f), ImVec2(c.x + 3.0f, c.y + 1.5f), col);
+        dl->AddTriangleFilled(ImVec2(c.x - 9.2f, c.y + 1.0f), ImVec2(c.x - 9.2f, c.y - 8.2f), ImVec2(c.x - 3.0f, c.y - 1.0f), col);
+        dl->AddTriangleFilled(ImVec2(c.x + 9.2f, c.y + 1.0f), ImVec2(c.x + 9.2f, c.y - 8.2f), ImVec2(c.x + 3.0f, c.y - 1.0f), col);
+        dl->AddTriangleFilled(ImVec2(c.x - 3.6f, c.y - 0.5f), ImVec2(c.x, c.y - 9.2f), ImVec2(c.x + 3.6f, c.y - 0.5f), col);
+        dl->AddRectFilled(ImVec2(c.x - 9.2f, c.y + 1.0f), ImVec2(c.x + 9.2f, c.y + 8.2f), col, 2.0f);
+        dl->AddCircleFilled(ImVec2(c.x - 5.0f, c.y + 4.6f), 1.4f, dark, 8);
+        dl->AddCircleFilled(ImVec2(c.x, c.y + 4.6f), 1.4f, dark, 8);
+        dl->AddCircleFilled(ImVec2(c.x + 5.0f, c.y + 4.6f), 1.4f, dark, 8);
         break; }
     case 7: { // Enemies: dau lau
-        dl->AddCircle(c, 7.5f, col, 18, 1.8f);
-        dl->AddCircleFilled(ImVec2(c.x - 3.0f, c.y - 1.5f), 1.8f, col, 10);
-        dl->AddCircleFilled(ImVec2(c.x + 3.0f, c.y - 1.5f), 1.8f, col, 10);
-        dl->AddLine(ImVec2(c.x - 2.5f, c.y + 5.0f), ImVec2(c.x - 2.5f, c.y + 7.5f), col, 1.4f);
-        dl->AddLine(ImVec2(c.x, c.y + 5.0f), ImVec2(c.x, c.y + 7.5f), col, 1.4f);
-        dl->AddLine(ImVec2(c.x + 2.5f, c.y + 5.0f), ImVec2(c.x + 2.5f, c.y + 7.5f), col, 1.4f);
+        dl->AddCircleFilled(ImVec2(c.x, c.y - 2.4f), 7.0f, col, 16);
+        dl->AddRectFilled(ImVec2(c.x - 4.6f, c.y + 2.2f), ImVec2(c.x + 4.6f, c.y + 8.2f), col, 2.0f);
+        dl->AddCircleFilled(ImVec2(c.x - 3.0f, c.y - 2.6f), 2.2f, dark, 10);
+        dl->AddCircleFilled(ImVec2(c.x + 3.0f, c.y - 2.6f), 2.2f, dark, 10);
+        dl->AddRectFilled(ImVec2(c.x - 1.5f, c.y + 3.4f), ImVec2(c.x - 0.3f, c.y + 6.8f), dark, 0.0f);
+        dl->AddRectFilled(ImVec2(c.x + 0.3f, c.y + 3.4f), ImVec2(c.x + 1.5f, c.y + 6.8f), dark, 0.0f);
         break; }
-    case 8: { // Melee: kiem 2 lua
-        dl->AddLine(ImVec2(c.x - 6.5f, c.y + 6.5f), ImVec2(c.x + 7.5f, c.y - 7.5f), col, 2.2f);
-        dl->AddLine(ImVec2(c.x - 4.5f, c.y + 2.5f), ImVec2(c.x - 1.0f, c.y + 6.0f), col, 1.6f);
-        dl->AddLine(ImVec2(c.x + 1.5f, c.y - 2.0f), ImVec2(c.x + 5.0f, c.y + 1.5f), col, 1.6f);
+    case 8: { // Melee: 2 kiem cheo
+        dl->AddLine(ImVec2(c.x - 7.6f, c.y + 7.6f), ImVec2(c.x + 8.6f, c.y - 8.6f), col, 2.4f);
+        dl->AddLine(ImVec2(c.x + 7.6f, c.y + 7.6f), ImVec2(c.x - 8.6f, c.y - 8.6f), col, 2.4f);
+        dl->AddLine(ImVec2(c.x - 6.0f, c.y + 1.0f), ImVec2(c.x - 1.0f, c.y + 6.0f), col, 2.0f);
+        dl->AddLine(ImVec2(c.x + 6.0f, c.y + 1.0f), ImVec2(c.x + 1.0f, c.y + 6.0f), col, 2.0f);
         break; }
     case 9: { // Ranged: cung + ten
-        dl->AddCircle(ImVec2(c.x + 2.5f, c.y), 7.5f, col, 14, 1.8f);
-        dl->AddLine(ImVec2(c.x + 2.5f, c.y - 7.5f), ImVec2(c.x + 2.5f, c.y + 7.5f), col, 1.3f);
-        dl->AddLine(ImVec2(c.x - 7.5f, c.y), ImVec2(c.x + 5.5f, c.y), col, 1.5f);
+        dl->AddCircle(ImVec2(c.x + 3.0f, c.y), 8.6f, col, 20, 2.2f);
+        dl->AddLine(ImVec2(c.x + 3.0f, c.y - 8.6f), ImVec2(c.x + 3.0f, c.y + 8.6f), col, 1.6f);
+        dl->AddLine(ImVec2(c.x - 8.6f, c.y), ImVec2(c.x + 5.4f, c.y), col, 2.0f);
+        dl->AddTriangleFilled(ImVec2(c.x + 9.0f, c.y), ImVec2(c.x + 4.6f, c.y - 3.1f), ImVec2(c.x + 4.6f, c.y + 3.1f), col);
         break; }
-    case 10: { // Magic: sao 8 canh
-        dl->AddLine(ImVec2(c.x, c.y - 8.0f), ImVec2(c.x, c.y + 8.0f), col, 1.8f);
-        dl->AddLine(ImVec2(c.x - 8.0f, c.y), ImVec2(c.x + 8.0f, c.y), col, 1.8f);
-        dl->AddLine(ImVec2(c.x - 5.5f, c.y - 5.5f), ImVec2(c.x + 5.5f, c.y + 5.5f), col, 1.3f);
-        dl->AddLine(ImVec2(c.x + 5.5f, c.y - 5.5f), ImVec2(c.x - 5.5f, c.y + 5.5f), col, 1.3f);
+    case 10: { // Magic: sao 4 canh + hoi sang
+        dl->AddTriangleFilled(ImVec2(c.x, c.y - 9.6f), ImVec2(c.x - 2.7f, c.y), ImVec2(c.x + 2.7f, c.y), col);
+        dl->AddTriangleFilled(ImVec2(c.x, c.y + 9.6f), ImVec2(c.x - 2.7f, c.y), ImVec2(c.x + 2.7f, c.y), col);
+        dl->AddTriangleFilled(ImVec2(c.x - 9.6f, c.y), ImVec2(c.x, c.y - 2.7f), ImVec2(c.x, c.y + 2.7f), col);
+        dl->AddTriangleFilled(ImVec2(c.x + 9.6f, c.y), ImVec2(c.x, c.y - 2.7f), ImVec2(c.x, c.y + 2.7f), col);
+        dl->AddCircleFilled(ImVec2(c.x + 5.6f, c.y - 5.6f), 1.5f, col, 8);
+        dl->AddCircleFilled(ImVec2(c.x - 6.2f, c.y + 4.6f), 1.1f, col, 8);
         break; }
-    case 11: { // Minion: tri soi qua qua
-        dl->AddLine(ImVec2(c.x, c.y + 8.5f), ImVec2(c.x, c.y - 2.0f), col, 1.8f);
-        dl->AddCircleFilled(ImVec2(c.x, c.y - 5.5f), 3.8f, col, 14);
-        dl->AddCircle(ImVec2(c.x - 4.5f, c.y + 4.0f), 2.2f, col, 10, 1.3f);
+    case 11: { // Minion: qua tri soi
+        dl->AddLine(ImVec2(c.x + 3.2f, c.y + 9.2f), ImVec2(c.x - 2.0f, c.y - 2.6f), col, 2.2f);
+        dl->AddCircle(ImVec2(c.x - 3.6f, c.y - 6.0f), 6.4f, col, 14, 1.2f);
+        dl->AddCircleFilled(ImVec2(c.x - 3.6f, c.y - 6.0f), 4.2f, col, 14);
+        dl->AddCircleFilled(ImVec2(c.x + 5.8f, c.y + 2.2f), 1.4f, col, 8);
         break; }
     }
 }
@@ -4257,17 +4350,34 @@ static void DrawMenu() {
     ImVec2 sb_max(p.x + pad + sidebar_w, p.y + sz.y - pad);
     dl->AddRectFilled(sb_min, sb_max, IM_COL32(14, 17, 28, 56), 16.0f);
     dl->AddRect(sb_min, sb_max, UI_BORDER, 16.0f, 0, 1.0f);
-    float nav_y = sb_min.y + 10.0f;
+    // v3.59: thanh tab doc CUON DUOC — keo vao vung trong sidebar de cuon
+    static float s_nav_scroll = 0.0f, s_nav_total = 0.0f, s_nav_drag_y = -1.0e9f;
+    if (s_nav_scroll < 0.0f) s_nav_scroll = 0.0f;
+    {
+        ImGui::PushID(9977);
+        ImGui::SetCursorPos(ImVec2(sb_min.x - p.x, sb_min.y - p.y));
+        ImGui::InvisibleButton("##navdrag", ImVec2(sidebar_w, sb_max.y - sb_min.y));
+        ImGui::PopID();
+        if (ImGui::IsItemActive()) {
+            float my59 = ImGui::GetIO().MousePos.y;
+            if (s_nav_drag_y > -1.0e8f) s_nav_scroll -= my59 - s_nav_drag_y;
+            s_nav_drag_y = my59;
+        } else {
+            s_nav_drag_y = -1.0e9f;
+        }
+    }
+    dl->PushClipRect(sb_min, sb_max, true);
+    float nav_y = sb_min.y + 10.0f - s_nav_scroll;
     ImFont* bfont = g_font_bold ? g_font_bold : font;
         auto NavItem = [&](const char* label, int id, const char* group) {
         if (group && group[0]) {
             AddTextCrisp(dl, bfont, 15.0f, ImVec2(sb_min.x + 15, nav_y + 2), IM_COL32(205, 224, 255, 235), group, true);
-            nav_y += 20.0f;
+            nav_y += 23.0f;
         }
-        ImVec2 bmin(sb_min.x + 8.0f, nav_y), bmax(sb_min.x + sidebar_w - 8.0f, nav_y + 36.0f);
+        ImVec2 bmin(sb_min.x + 8.0f, nav_y), bmax(sb_min.x + sidebar_w - 8.0f, nav_y + 44.0f);
         ImGui::SetCursorPos(ImVec2(bmin.x - p.x, bmin.y - p.y));
         ImGui::PushID(1000 + id);
-        bool pressed = ImGui::InvisibleButton(label, ImVec2(bmax.x - bmin.x, 36.0f));
+        bool pressed = ImGui::InvisibleButton(label, ImVec2(bmax.x - bmin.x, 44.0f));
         ImGui::PopID();
         bool hov = ImGui::IsItemHovered();
         bool on = (current_tab == id);
@@ -4284,7 +4394,7 @@ static void DrawMenu() {
         float fs2 = 21.5f;
         ImVec2 tsz2 = bfont->CalcTextSizeA(fs2, 100000.0f, 0.0f, label);
         AddTextCrisp(dl, bfont, fs2, ImVec2(bmin.x + 42.0f, (bmin.y + bmax.y - tsz2.y) * 0.5f), text_col, label, true);
-        nav_y = bmax.y + 4.0f;
+        nav_y = bmax.y + 5.0f;
         if (pressed) current_tab = id;
     };
     NavItem("ESP", 0, "VISUALS");
@@ -4299,7 +4409,14 @@ static void DrawMenu() {
     NavItem("Ranged", 9, nullptr);
     NavItem("Magic", 10, nullptr);
     NavItem("Minion", 11, nullptr);
-    // footer chip giong ECSTACY: ICON MENU (3 gach ngang — giong icon cua qua bong)
+    // v3.59: clamp cuon theo tong cao nav (sau khi da layout xong)
+    s_nav_total = (nav_y + s_nav_scroll) - sb_min.y - 6.0f;
+    {
+        float nav_max = s_nav_total - (sb_max.y - sb_min.y);
+        if (nav_max < 0.0f) nav_max = 0.0f;
+        if (s_nav_scroll > nav_max) s_nav_scroll = nav_max;
+    }
+    dl->PopClipRect();    // footer chip giong ECSTACY: ICON MENU (3 gach ngang — giong icon cua qua bong)
     {
         float fy = sb_max.y - 52.0f;
         if (nav_y < fy - 6.0f) {
@@ -4313,7 +4430,7 @@ static void DrawMenu() {
                                   IM_COL32(235, 240, 255, 235), 1.5f);
             }
             AddTextShadowed(dl, bfont, 16.0f, ImVec2(sb_min.x + 52.0f, fy + 4.0f), UI_TEXT, "Terraria");
-            AddTextShadowed(dl, font, 13.0f, ImVec2(sb_min.x + 52.0f, fy + 25.0f), UI_TEXT_DIM, "Mod v3.58");
+            AddTextShadowed(dl, font, 13.0f, ImVec2(sb_min.x + 52.0f, fy + 25.0f), UI_TEXT_DIM, "Mod v3.59");
         }
     }
 
@@ -4577,7 +4694,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v3.58 summon-4tabs melee-groups aim-fast (2026-12-23) ===");
+    LOGI("=== native-lib v3.59 ballistic-aim nav-scroll new-icons (2026-12-23) ===");
     return JNI_VERSION_1_6;
 }
 
