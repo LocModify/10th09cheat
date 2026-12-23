@@ -1764,6 +1764,9 @@ static void hook_PlayerUpdate(void* self, int32_t i) {
 
 // Quet NPC moi frame, tim dich gan nhat (kem player center). Chay tren render
 // thread, dung cung co che chan loi siglongjmp nhu ESP (cung thread, khong long).
+static bool TileSolidAt(int32_t tx, int32_t ty);   // fwd: dung de doan diem roi
+static bool EnsureSummonReady();
+
 static void AimScan(void) {
     if (!g_aim_enabled || menu_open || show_exit_confirm || IsInGameMenu()) {
         AimSetTarget(0, 0.0f, 0.0f);
@@ -1826,6 +1829,8 @@ static void AimScan(void) {
         static double s_scan_t = 0.0;                      // v3.59: gio thuc giua 2 lan quet
         static float g_shoot_spd = 6.5f;                   // v3.59: shootSpeed vu khi dang cam (px/tick)
         static double s_spd_chk_t = 0.0;
+        static void* s_f_useammo = nullptr;
+        static int32_t s_use_ammo = 40;   // 40 = ten, 97 = dan, khac = bay thang
         struct timespec ts59; clock_gettime(CLOCK_MONOTONIC, &ts59);
         double now59 = (double)ts59.tv_sec + (double)ts59.tv_nsec * 1e-9;
         float dt_ticks = (float)(now59 - s_scan_t) * 60.0f;
@@ -1842,6 +1847,8 @@ static void AimScan(void) {
                 float sp59 = 0.0f;
                 ReadF1(held59, g_f_shootspd, &sp59);
                 if (sp59 > 1.5f && sp59 < 30.0f) g_shoot_spd = sp59;
+                if (!s_f_useammo && g_item_class) s_f_useammo = il2::find_field_fuzzy(g_item_class, "useAmmo");
+                if (s_f_useammo) ReadI32(held59, s_f_useammo, &s_use_ammo);
             }
         }
         if (s_lock_i >= 0 && s_lock_i < npcLen) {
@@ -1985,11 +1992,43 @@ static void AimScan(void) {
             float px = pcx, py = pcy;
             float pex = bwx, pey = bwy;   // diem du doan cua dich (reticle)
             {
+                const bool arrow = (s_use_ammo == 40);
                 float spd = g_shoot_spd;
+                if (arrow) spd += 3.0f;                             // cong toc do mui ten
+                else if (s_use_ammo == 97) spd = (spd + 4.0f) * 2.0f; // dan: 2 buoc moi tick
                 float d059 = sqrtf((bwx - pcx) * (bwx - pcx) + (bwy - pcy) * (bwy - pcy));
                 float T = d059 / spd;
                 if (T > 90.0f) T = 90.0f;
                 float dirx = 0.0f, diry = -1.0f;
+                // dich dang nhay/roi: mo phong tung tick (trong luc 0.3, roi toi da 10)
+                float jump_y[91];
+                bool jumping = false;
+                {
+                    static void* s_f_nograv = nullptr;
+                    if (!s_f_nograv && g_npc_class) s_f_nograv = il2::find_field_fuzzy(g_npc_class, "noGravity");
+                    void* tn = ((void**)npcData)[s_lock_i];
+                    uint8_t nograv = 1;
+                    if (s_f_nograv && tn) ReadU8(tn, s_f_nograv, &nograv);
+                    if (!nograv && fabsf(bvy) > 0.01f) {
+                        EnsureSummonReady();
+                        jumping = true;
+                        float y = bwy, vy = bvy;
+                        bool landed = false;
+                        jump_y[0] = y;
+                        for (int k = 1; k <= 90; k++) {
+                            if (!landed) {
+                                vy = fminf(vy + 0.3f, 10.0f);
+                                y += vy;
+                                if (vy > 0.0f) {
+                                    int32_t tx = (int32_t)((bwx + bvx * k) / 16.0f);
+                                    int32_t ty = (int32_t)((y + bwh * 0.5f) / 16.0f);
+                                    if (TileSolidAt(tx, ty)) { landed = true; y = ty * 16.0f - bwh * 0.5f; }
+                                }
+                            }
+                            jump_y[k] = y;
+                        }
+                    }
+                }
                 for (int it = 0; it < 4; it++) {
                     float ax59 = s_acc_x * 0.5f * T * T;
                     if (ax59 > 72.0f) ax59 = 72.0f; else if (ax59 < -72.0f) ax59 = -72.0f;
@@ -1997,9 +2036,17 @@ static void AimScan(void) {
                     if (ay59 > 72.0f) ay59 = 72.0f; else if (ay59 < -72.0f) ay59 = -72.0f;
                     pex = bwx + s_svx * T + ax59;
                     pey = bwy + s_svy * T + ay59;
+                    if (jumping) {
+                        pex = bwx + bvx * T;
+                        pey = jump_y[(int)fminf(90.0f, fmaxf(0.0f, T))];
+                    }
                     float D = pex - pcx;
                     float H = pey - pcy;
                     float Dm = fabsf(D);
+                    if (!arrow) {   // khong trong luc: chi don theo thoi gian bay
+                        T = fminf(90.0f, sqrtf(D * D + H * H) / spd);
+                        continue;
+                    }
                     if (Dm < 24.0f) {
                         float dd = sqrtf(D * D + H * H);
                         if (dd < 1.0f) dd = 1.0f;
@@ -2027,8 +2074,13 @@ static void AimScan(void) {
                     if (Tn > 90.0f) Tn = 90.0f;
                     T = 0.35f * Tn + 0.65f * T;
                 }
-                px = pcx + dirx * 420.0f;
-                py = pcy + diry * 420.0f;
+                if (arrow) {
+                    px = pcx + dirx * 420.0f;
+                    py = pcy + diry * 420.0f;
+                } else {            // dat chuot ngay diem don (Zenith bay toi con tro)
+                    px = pex;
+                    py = pey;
+                }
             }
             AimSetTarget(1, px, py);
             g_aim_scr_x = (bwx - cam.x) * zx;
@@ -3999,10 +4051,14 @@ if (esp_settings[0]) dl->AddLine(origin, ImVec2(e.cx, by), line_col, 1.3f);
             adl->AddLine(ImVec2(x0, y1), ImVec2(x0, y1 - L), red, 2.0f);
             adl->AddLine(ImVec2(x1, y1), ImVec2(x1 - L, y1), red, 2.0f);
             adl->AddLine(ImVec2(x1, y1), ImVec2(x1, y1 - L), red, 2.0f);
+            adl->AddLine(ImVec2(g_aim_pscr_x, g_aim_pscr_y), ImVec2(g_aim_scr_x, g_aim_scr_y),
+                         IM_COL32(255, 55, 55, 170), 1.6f);
             // v3.55: vong ngam cam tro vao DIEM DU DOAN (dich se den) — thay
             // bang do do neu lead = 0 (khong du doan) thi ve tai vi tri that
             float vx2 = g_aim_pred_scr_x, vy2 = g_aim_pred_scr_y;
             if (vx2 == 0.0f && vy2 == 0.0f) { vx2 = g_aim_scr_x; vy2 = g_aim_scr_y; }
+            adl->AddLine(ImVec2(g_aim_scr_x, g_aim_scr_y), ImVec2(vx2, vy2),
+                         IM_COL32(255, 140, 60, 200), 1.4f);
             adl->AddCircle(ImVec2(vx2, vy2), 7.0f, IM_COL32(255, 140, 60, 230), 24, 1.6f);
             adl->AddCircleFilled(ImVec2(vx2, vy2), 2.2f, IM_COL32(255, 170, 90, 240), 12);
         }
