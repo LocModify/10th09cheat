@@ -658,10 +658,8 @@ static void* g_f_name = nullptr;
 static void* g_f_givenname = nullptr;
 static void* g_player_pos_field = nullptr;
 static void* g_player_direction_field = nullptr;
-static void* g_player_itemrotation_field = nullptr;
-static void* g_playerinput_currentaim_field = nullptr;
-static void (*g_aim_orig_handleinput)(void*) = nullptr;
-static bool g_aim_handleinput_hooked = false;
+static void (*g_aim_orig_ichk)(void*) = nullptr;   // v3.52: Player.ItemCheck()
+static bool g_aim_ichk_hooked = false;
 static void* g_set_critter = nullptr;
 static void* g_set_bossbest = nullptr;
 static void* g_set_projnpc = nullptr;
@@ -1046,20 +1044,6 @@ static bool EspInitRuntime() {
         if (!g_player_direction_field) g_player_direction_field = il2::find_field_fuzzy(g_player_class, "direction");
     }
     
-    if (!g_player_itemrotation_field) g_player_itemrotation_field = Field(g_player_class, "itemRotation");
-if (!g_player_itemrotation_field) g_player_itemrotation_field = il2::find_field_fuzzy(g_player_class, "itemRotation");
-    // v3.49: PlayerInput._currentAim — nguồn hướng ngắm mobile (melee/spear/yoyo)
-if (!g_playerinput_currentaim_field) {
-    void* pi_class = il2::f_class_from_name(img, "Terraria.GameInput", "PlayerInput");
-    if (!pi_class) pi_class = il2::find_class_any_image("Terraria.GameInput", "PlayerInput");
-    if (!pi_class) pi_class = il2::find_class_any_image("", "PlayerInput");
-    if (pi_class) {
-        g_playerinput_currentaim_field = Field(pi_class, "_currentAim");
-        if (!g_playerinput_currentaim_field) g_playerinput_currentaim_field = Field(pi_class, "CurrentAim");
-        if (!g_playerinput_currentaim_field) g_playerinput_currentaim_field = il2::find_field_fuzzy(pi_class, "currentAim");
-        LOGI("Aim: PlayerInput cls=%p _currentAim=%p", pi_class, g_playerinput_currentaim_field);
-    }
-}
     if (!g_localuser_class) {
         g_localuser_class = il2::f_class_from_name(img, "", "LocalUser");
         if (!g_localuser_class) g_localuser_class = il2::find_class_any_image("", "LocalUser");
@@ -1611,73 +1595,37 @@ static void AimGameTickWriteMouse(void) {
         AimVec2 m = AimUnpack(__atomic_load_n(&g_aim_mouse_atomic, __ATOMIC_RELAXED));
         mx = m.x; my = m.y;
     }
-    uint8_t ml = 1;
-    if (g_main_mouseleft_field) il2::f_field_static_get(g_main_mouseleft_field, &ml);
-    if (!g_main_mouseleft_field || ml) {   // chi ghi khi dang cham de tan cong
-        int32_t vx = (int32_t)mx; il2::f_field_static_set(g_main_mousex_field, &vx);
-        int32_t vy = (int32_t)my; il2::f_field_static_set(g_main_mousey_field, &vy);
+    // v3.52: BO gate mouseLeft. Vu khi kieu "tha de ban" (ban khi NHA tay —
+    // mouseLeft da false tai tick game doc aim) bi gate cu chan mat ngam.
+    // Luon ghi khi Aimbot bat + co dich; mo menu thi AimScan tu vo hieu target.
+    int32_t vx = (int32_t)mx; il2::f_field_static_set(g_main_mousex_field, &vx);
+    int32_t vy = (int32_t)my; il2::f_field_static_set(g_main_mousey_field, &vy);
+}
+
+// v3.52: hook Player.ItemCheck() (0 tham so, RVA 0x1381E98) — diem ghi MUON NHAT
+// trong tick, chay ngay truoc toan bo logic ngam cua vu khi (useStyle doc mouse
+// o day). Neu co code gi ghi de mouse giua Player.Update va ItemCheck thi day
+// van thang.
+static void hook_ItemCheck(void* self) {
+    if (g_aim_enabled && __atomic_load_n(&g_aim_valid_atomic, __ATOMIC_RELAXED)) {
+        if (__atomic_load_n(&g_aim_aff_ok, __ATOMIC_RELAXED) != 1 || ++g_aim_calib_timer >= 120u)
+            AimCalibrate();
+        AimGameTickWriteMouse();
     }
-}
-
-// v3.48: hook Player.ItemCheck_HandleInput — nơi game tính itemRotation từ input
-// (mobile: PlayerInput._currentAim; PC: MouseWorld). Chạy orig xong → ghi đè
-// itemRotation + direction bằng hướng địch → kiếm/giáo/roi/boomerang aim đúng.
-static void hook_ItemCheck_HandleInput(void* self) {
-    if (g_aim_orig_handleinput) g_aim_orig_handleinput(self);
-    if (!g_aim_enabled || !__atomic_load_n(&g_aim_valid_atomic, __ATOMIC_RELAXED)) return;
-    AimVec2 t = AimTargetGet();
-    V2 ppos = {0.0f, 0.0f};
-    if (!g_player_pos_field) return;
-    ppos.x = 0.0f; ppos.y = 0.0f;
-il2::f_field_get_value(self, g_player_pos_field, &ppos);
-    int32_t pw = 20, ph = 42;
-    if (g_player_width_field)  ReadI32(self, g_player_width_field,  &pw);
-    if (g_player_height_field) ReadI32(self, g_player_height_field, &ph);
-    if (pw <= 0) pw = 20;
-    if (ph <= 0) ph = 42;
-    float pcx = ppos.x + pw * 0.5f;
-    float pcy = ppos.y + ph * 0.5f;
-    float dx = t.x - pcx, dy = t.y - pcy;
-    int32_t dir = (dx >= 0.0f) ? 1 : -1;
-    float rot = atan2f(dy, dx);
-    if (dir < 0) rot -= 3.14159265f;
-    if (g_player_itemrotation_field && il2::f_field_set_value)
-        il2::f_field_set_value(self, g_player_itemrotation_field, &rot);
-    if (g_player_direction_field && il2::f_field_set_value)
-        il2::f_field_set_value(self, g_player_direction_field, &dir);
-}
-
-// v3.50: helper ghi rotation + direction từ target
-static void AimWriteRotation(void* self) {
-    if (!g_aim_enabled || !__atomic_load_n(&g_aim_valid_atomic, __ATOMIC_RELAXED)) return;
-    if (!g_player_itemrotation_field || !g_player_pos_field ||
-        !il2::f_field_get_value || !il2::f_field_set_value) return;
-    AimVec2 t = AimTargetGet();
-    V2 pp = {0.0f, 0.0f};
-    il2::f_field_get_value(self, g_player_pos_field, &pp);
-    int32_t pw = 20, ph = 42;
-    if (g_player_width_field)  ReadI32(self, g_player_width_field,  &pw);
-    if (g_player_height_field) ReadI32(self, g_player_height_field, &ph);
-    if (pw <= 0) pw = 20;
-    if (ph <= 0) ph = 42;
-    float pcx = pp.x + pw * 0.5f;
-    float pcy = pp.y + ph * 0.5f;
-    float dx = t.x - pcx, dy = t.y - pcy;
-    int32_t dir = (dx >= 0.0f) ? 1 : -1;
-    float rot = atan2f(dy, dx);
-    if (dir < 0) rot -= 3.14159265f;
-    il2::f_field_set_value(self, g_player_itemrotation_field, &rot);
-    if (g_player_direction_field)
-        il2::f_field_set_value(self, g_player_direction_field, &dir);
+    if (g_aim_orig_ichk) g_aim_orig_ichk(self);
 }
 
 static void hook_PlayerUpdate(void* self, int32_t i) {
-    // TRƯỚC orig: ghi rotation từ target frame trước — weapon đọc trong orig
-    AimWriteRotation(self);
+    if (g_aim_enabled && g_aim_orig_pupd &&
+        __atomic_load_n(&g_aim_valid_atomic, __ATOMIC_RELAXED)) {
+        if (__atomic_load_n(&g_aim_aff_ok, __ATOMIC_RELAXED) != 1 || ++g_aim_calib_timer >= 120u)
+            AimCalibrate();
+        AimGameTickWriteMouse();
+    }
     if (g_aim_orig_pupd) g_aim_orig_pupd(self, i);
-    // SAU orig: ghi lại — giữ hướng địch cho frame sau (orig tính lại từ stick)
-    AimWriteRotation(self);
-}// Quet NPC moi frame, tim dich gan nhat (kem player center). Chay tren render
+}
+
+// Quet NPC moi frame, tim dich gan nhat (kem player center). Chay tren render
 // thread, dung cung co che chan loi siglongjmp nhu ESP (cung thread, khong long).
 static void AimScan(void) {
     if (!g_aim_enabled || menu_open || show_exit_confirm || IsInGameMenu()) {
@@ -1797,11 +1745,11 @@ static void AimScan(void) {
     if (g_aim_enabled && now3 - s_aim_status_t > 5.0) {
         s_aim_status_t = now3;
         AimVec2 tg = AimTargetGet();
-        LOGI("Aim status: target=%s w=(%.0f,%.0f) | MW=%d Pupd=%d PI=%d rot=%d",
-     g_aim_scr_valid ? "CO" : "KHONG", tg.x, tg.y,
-     g_aim_orig_mw ? 1 : 0, g_aim_pupd_hooked ? 1 : 0,
-     g_playerinput_currentaim_field ? 1 : 0,
-     g_player_itemrotation_field ? 1 : 0);
+        LOGI("Aim status: target=%s w=(%.0f,%.0f) | MW=%d MW2=%d Pupd=%d Ichk=%d calib=%d",
+             g_aim_scr_valid ? "CO" : "KHONG", tg.x, tg.y,
+             g_aim_orig_mw ? 1 : 0, g_aim_orig_mw2 ? 1 : 0,
+             g_aim_pupd_hooked ? 1 : 0, g_aim_ichk_hooked ? 1 : 0,
+             (int)__atomic_load_n(&g_aim_aff_ok, __ATOMIC_RELAXED));
     }
 }
 
@@ -1864,29 +1812,30 @@ static void AimEnsureHooks(void) {
         }
     }
     if (!fn3) fn3 = (void*)(base + 0x12F5B70ULL);   // RVA Player.Update(int i) (dump.cs)
-    // v3.48: tìm Player.ItemCheck_HandleInput (0 param)
-void* fn4 = nullptr;
-if (g_player_class) {
-    void* m4 = il2::f_method_from_name(g_player_class, "ItemCheck_HandleInput", 0);
-    if (m4) {
-        Dl_info d4; memset(&d4, 0, sizeof(d4));
-        void* p4 = *(void**)m4;
-        if (p4 && dladdr(p4, &d4) && d4.dli_fbase == di.dli_fbase) fn4 = p4;
+    // v3.52: Player.ItemCheck() — 0 tham so, co that trong dump.cs (RVA 0x1381E98)
+    void* fn5 = nullptr;
+    if (g_player_class) {
+        void* m5 = il2::f_method_from_name(g_player_class, "ItemCheck", 0);
+        if (m5) {
+            Dl_info d5; memset(&d5, 0, sizeof(d5));
+            void* p5 = *(void**)m5;
+            if (p5 && dladdr(p5, &d5) && d5.dli_fbase == di.dli_fbase) fn5 = p5;
+        }
     }
-}
+    if (!fn5) fn5 = (void*)(base + 0x1381E98ULL);   // RVA Player.ItemCheck (dump.cs)
 
     void* r1 = AimHookOne(fn1, (void*)hook_MouseWorld,   (void**)&g_aim_orig_mw,  "MouseWorld");
     void* r2 = AimHookOne(fn2, (void*)hook_MouseWorld2,  (void**)&g_aim_orig_mw2, "MouseWorld2");
     void* r3 = AimHookOne(fn3, (void*)hook_PlayerUpdate, (void**)&g_aim_orig_pupd, "PlayerUpdate");
-    g_aim_pupd_hooked = (r3 != nullptr);void* r4 = fn4 ? AimHookOne(fn4, (void*)hook_ItemCheck_HandleInput, (void**)&g_aim_orig_handleinput, "ItemCheck_HandleInput") : nullptr;
-g_aim_handleinput_hooked = (r4 != nullptr);
+    g_aim_pupd_hooked = (r3 != nullptr);
+    void* r5 = AimHookOne(fn5, (void*)hook_ItemCheck, (void**)&g_aim_orig_ichk, "ItemCheck");
+    g_aim_ichk_hooked = (r5 != nullptr);
     if (r1 && r3) {
-    g_aim_hook_done = true;
-    LOGI("Aim: hook OK (MouseWorld=%p PlayerUpdate=%p HandleInput=%s MW2=%s mousefield=%s itemRot=%s)",
-         fn1, fn3, fn4 ? "OK" : "FAIL", r2 ? "OK" : "FAIL",
-         g_main_mousex_field ? "OK" : "THIEU-FIELD",
-         g_player_itemrotation_field ? "OK" : "THIEU-FIELD");
-} else {
+        g_aim_hook_done = true;
+        LOGI("Aim: hook OK (MouseWorld=%p PlayerUpdate=%p ItemCheck=%s MW2=%s mousefield=%s)",
+             fn1, fn3, r5 ? "OK" : "FAIL", r2 ? "OK" : "FAIL",
+             g_main_mousex_field ? "OK" : "THIEU-FIELD");
+    } else {
         static bool s_logged_fail = false;
         if (!s_logged_fail) { s_logged_fail = true; LOGE("Aim: hook chua OK (r1=%p r2=%p r3=%p) — se thu lai", r1, r2, r3); }
     }
@@ -3749,7 +3698,7 @@ static void DrawMenu() {
                                   IM_COL32(235, 240, 255, 235), 1.5f);
             }
             AddTextShadowed(dl, bfont, 16.0f, ImVec2(sb_min.x + 52.0f, fy + 4.0f), UI_TEXT, "Terraria");
-            AddTextShadowed(dl, font, 13.0f, ImVec2(sb_min.x + 52.0f, fy + 25.0f), UI_TEXT_DIM, "Mod v3.47");
+            AddTextShadowed(dl, font, 13.0f, ImVec2(sb_min.x + 52.0f, fy + 25.0f), UI_TEXT_DIM, "Mod v3.52");
         }
     }
 
@@ -3990,7 +3939,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v3.47 aim-funcaddr-manual-hook (2026-12-22) ===");
+    LOGI("=== native-lib v3.52 aim-itemcheck-nogate (2026-12-23) ===");
     return JNI_VERSION_1_6;
 }
 
