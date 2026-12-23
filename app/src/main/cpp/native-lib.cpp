@@ -1036,7 +1036,8 @@ static bool EspInitRuntime() {
             if (!g_lu_active_field) g_lu_active_field = il2::find_field_fuzzy(lu, "Active");
             g_lu_gamestate_field = Field(lu, "GameState");
             if (!g_lu_gamestate_field) g_lu_gamestate_field = il2::find_field_fuzzy(lu, "GameState");
-            void* gs = il2::f_class_from_name(img, "", "LocalUserGameState");
+            void* gs = g_lugs_class;
+            if (!gs) gs = il2::f_class_from_name(img, "", "LocalUserGameState");
             if (!gs) gs = il2::find_class_any_image("", "LocalUserGameState");
             if (gs) {
                 g_gs_mousex_field = Field(gs, "mouseX");
@@ -1598,16 +1599,19 @@ static void AimWriteMouseXY(int32_t vx, int32_t vy) {
         il2::f_field_static_set(g_main_mousey_field, &vy);
     void* gs = AimGameState();
     if (!gs || !il2::f_field_get_value || !il2::f_field_set_value) return;
-    if (g_gs_mousex_field) il2::f_field_set_value(g_gs_mousex_field, gs, &vx);
-    if (g_gs_mousey_field) il2::f_field_set_value(g_gs_mousey_field, gs, &vy);
-    if (g_gs_mouseX_field) il2::f_field_set_value(g_gs_mouseX_field, gs, &vx);
-    if (g_gs_mouseY_field) il2::f_field_set_value(g_gs_mouseY_field, gs, &vy);
+    // v3.54 FIX CRASH: API instance field la (obj, field, value) — giong cac
+    // set_value ESP dang chay tot. v3.53 truyen nguoc (field, obj) => game coi
+    // FieldInfo la object => segfault ngay khi co dich.
+    if (g_gs_mousex_field) il2::f_field_set_value(gs, g_gs_mousex_field, &vx);
+    if (g_gs_mousey_field) il2::f_field_set_value(gs, g_gs_mousey_field, &vy);
+    if (g_gs_mouseX_field) il2::f_field_set_value(gs, g_gs_mouseX_field, &vx);
+    if (g_gs_mouseY_field) il2::f_field_set_value(gs, g_gs_mouseY_field, &vy);
     if (g_gs_mouseinfo_field) {
         uint8_t ms[40];
-        il2::f_field_get_value(g_gs_mouseinfo_field, gs, ms);
+        il2::f_field_get_value(gs, g_gs_mouseinfo_field, ms);
         memcpy(ms + 0, &vx, 4);
         memcpy(ms + 4, &vy, 4);
-        il2::f_field_set_value(g_gs_mouseinfo_field, gs, ms);
+        il2::f_field_set_value(gs, g_gs_mouseinfo_field, ms);
     }
 }
 
@@ -1617,8 +1621,8 @@ static void AimCalibrate(void) {
     void* gs = AimGameState();
     if (!gs) return;
     int32_t mx0 = 0, my0 = 0;
-    il2::f_field_get_value(g_gs_mousex_field, gs, &mx0);
-    il2::f_field_get_value(g_gs_mousey_field, gs, &my0);
+    il2::f_field_get_value(gs, g_gs_mousex_field, &mx0);
+    il2::f_field_get_value(gs, g_gs_mousey_field, &my0);
     g_aim_calib_timer = 0;
     if (mx0 * mx0 + my0 * my0 < 2500) {
         static bool s_skip_logged = false;
@@ -1643,8 +1647,8 @@ static void AimCalibrate(void) {
     AimVec2 B; B.x = bx; B.y = by;
     AimVec2 wv = g_aim_orig_mw();
     int32_t mxv = 0, myv = 0;
-    il2::f_field_get_value(g_gs_mousex_field, gs, &mxv);
-    il2::f_field_get_value(g_gs_mousey_field, gs, &myv);
+    il2::f_field_get_value(gs, g_gs_mousex_field, &mxv);
+    il2::f_field_get_value(gs, g_gs_mousey_field, &myv);
     float err = fabsf(A.x + bx * (float)mxv - wv.x) + fabsf(A.y + by * (float)myv - wv.y);
     if (err > 6.0f) {
         __atomic_store_n(&g_aim_aff_ok, 0, __ATOMIC_RELAXED);
@@ -3779,7 +3783,7 @@ static void DrawMenu() {
                                   IM_COL32(235, 240, 255, 235), 1.5f);
             }
             AddTextShadowed(dl, bfont, 16.0f, ImVec2(sb_min.x + 52.0f, fy + 4.0f), UI_TEXT, "Terraria");
-            AddTextShadowed(dl, font, 13.0f, ImVec2(sb_min.x + 52.0f, fy + 25.0f), UI_TEXT_DIM, "Mod v3.53");
+            AddTextShadowed(dl, font, 13.0f, ImVec2(sb_min.x + 52.0f, fy + 25.0f), UI_TEXT_DIM, "Mod v3.54");
         }
     }
 
@@ -4020,7 +4024,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v3.53 aim-gamestate-mouse (2026-12-23) ===");
+    LOGI("=== native-lib v3.54 aim-field-argorder-fix (2026-12-23) ===");
     return JNI_VERSION_1_6;
 }
 
