@@ -104,7 +104,9 @@ static bool    g_aim_hook_done = false;
 static bool g_aim_enabled = false;   // Aimbot
 static bool g_dodge_enabled = false; // tu ne chieu
 static bool g_heal_enabled = false;  // hoi mau nhanh
-static bool g_god_enabled = false;   // bat tu (creativeGodMode)
+static bool g_god_enabled = false;   // bat tu
+static bool g_mana_enabled = false;  // vo han mana
+static bool g_def_enabled = false;   // phong thu toi da
 static bool g_aim_wall = false;      // ban ca dich sau tuong
 static bool g_aim_draw = false;      // ve khung do + duong ngam
 static float g_aim_scr_x = 0.0f, g_aim_scr_y = 0.0f;     // screen pos target
@@ -1768,7 +1770,24 @@ static void hook_ItemCheck(void* self) {
 
 static void SurvivalTick(void* self);
 
+static void SurvivalPost(void* self);
+
+// Player.Hurt: tham so thu 9, 10 nam tren stack, khai bao intptr_t de chuyen nguyen ven
+typedef double (*HurtFn)(void*, void*, intptr_t, intptr_t, intptr_t, intptr_t, intptr_t, intptr_t, intptr_t, intptr_t);
+static HurtFn g_orig_hurt = nullptr;
+static double hook_Hurt(void* self, void* src, intptr_t dmg, intptr_t dir, intptr_t pvp, intptr_t quiet,
+                        intptr_t crit, intptr_t cd, intptr_t dodge, intptr_t method) {
+    if (g_god_enabled && self == GetLocalPlayer()) return 0.0;
+    return g_orig_hurt ? g_orig_hurt(self, src, dmg, dir, pvp, quiet, crit, cd, dodge, method) : 0.0;
+}
+
+static void hook_PlayerUpdateInner(void* self, int32_t i);
 static void hook_PlayerUpdate(void* self, int32_t i) {
+    hook_PlayerUpdateInner(self, i);
+    SurvivalPost(self);
+}
+
+static void hook_PlayerUpdateInner(void* self, int32_t i) {
     SurvivalTick(self);
     if (g_aim_enabled && g_aim_orig_pupd &&
         __atomic_load_n(&g_aim_valid_atomic, __ATOMIC_RELAXED)) {
@@ -2153,6 +2172,9 @@ static void AimEnsureHooks(void) {
     g_aim_pupd_hooked = (r3 != nullptr);
     void* r5 = AimHookOne(fn5, (void*)hook_ItemCheck, (void**)&g_aim_orig_ichk, "ItemCheck");
     g_aim_ichk_hooked = (r5 != nullptr);
+    if (!g_orig_hurt &&
+        !AimHookOne((void*)(base + 0x1337F9CULL), (void*)hook_Hurt, (void**)&g_orig_hurt, "Hurt"))   // RVA Player.Hurt (dump.cs)
+        LOGE("God: hook Player.Hurt that bai");
     if (r1 && r3) {
         g_aim_hook_done = true;
         LOGI("Aim: hook OK (MouseWorld=%p PlayerUpdate=%p ItemCheck=%s MW2=%s gs=%s MI=%s)",
@@ -3941,12 +3963,13 @@ static void *g_sv_projs = nullptr, *g_sv_proj_cls = nullptr, *g_sv_proj_arr = nu
 static void *g_sv_p_active, *g_sv_p_pos, *g_sv_p_vel, *g_sv_p_w, *g_sv_p_h, *g_sv_p_host, *g_sv_p_fri, *g_sv_p_dmg;
 static void *g_sv_n_vel, *g_sv_n_dmg;
 static void *g_sv_p_extra, *g_sv_p_ai, *g_sv_pl_god;
+static void *g_sv_pl_mana, *g_sv_pl_manamax, *g_sv_pl_def, *g_sv_pl_imtime, *g_sv_pl_noblink, *g_sv_pl_hurtcd;
 static void *g_sv_pl_vel, *g_sv_pl_life, *g_sv_pl_max, *g_sv_pl_immune, *g_sv_pl_dead;
 static volatile bool g_sv_ready = false;
 
 // goi tu luong ve: tim field 1 lan
 static void SurvivalInit() {
-    if (g_sv_ready || (!g_dodge_enabled && !g_heal_enabled && !g_god_enabled)) return;
+    if (g_sv_ready || (!g_dodge_enabled && !g_heal_enabled && !g_god_enabled && !g_mana_enabled && !g_def_enabled)) return;
     if (!EspInitRuntime() || !g_main_class || !g_player_class || !g_npc_class) return;
     g_sv_proj_cls = il2::find_class_any_image("Terraria", "Projectile");
     if (!g_sv_proj_cls || !il2::f_array_class_get) return;
@@ -3966,6 +3989,12 @@ static void SurvivalInit() {
     g_sv_p_extra  = Field(g_sv_proj_cls, "extraUpdates");
     g_sv_p_ai     = Field(g_sv_proj_cls, "aiStyle");
     g_sv_pl_god   = Field(g_player_class, "creativeGodMode");
+    g_sv_pl_mana    = Field(g_player_class, "statMana");
+    g_sv_pl_manamax = Field(g_player_class, "statManaMax2");
+    g_sv_pl_def     = Field(g_player_class, "statDefense");
+    g_sv_pl_imtime  = Field(g_player_class, "immuneTime");
+    g_sv_pl_noblink = Field(g_player_class, "immuneNoBlink");
+    g_sv_pl_hurtcd  = Field(g_player_class, "hurtCooldowns");
     g_sv_pl_vel    = Field(g_player_class, "velocity");
     g_sv_pl_life   = Field(g_player_class, "statLife");
     g_sv_pl_max    = Field(g_player_class, "statLifeMax2");
@@ -4067,15 +4096,8 @@ static void SvCollect(void* arrField, void* arrCls, bool isProj, float cx, float
 }
 
 static void SurvivalTick(void* self) {
-    static bool was_god = false;
-    if (!g_sv_ready || (!g_dodge_enabled && !g_heal_enabled && !g_god_enabled && !was_god)) return;
+    if (!g_sv_ready || (!g_dodge_enabled && !g_heal_enabled)) return;
     if (!self || self != GetLocalPlayer() || IsInGameMenu()) return;
-
-    if (g_sv_pl_god && (g_god_enabled || was_god)) {
-        uint8_t on = g_god_enabled ? 1 : 0;
-        il2::f_field_set_value(self, g_sv_pl_god, &on);
-        was_god = g_god_enabled;
-    }
 
     uint8_t dead = 0, immune = 0;
     ReadU8(self, g_sv_pl_dead, &dead);
@@ -4134,6 +4156,40 @@ static void SurvivalTick(void* self) {
     il2::f_field_set_value(self, g_player_pos_field, &np);
     if (bdy <= 0.1f && vel.y > 0.0f) { vel.y = 0.0f; il2::f_field_set_value(self, g_sv_pl_vel, &vel); }
     cooldown = 3;
+}
+
+// chay sau Player.Update: ResetEffects da xong nen gia tri giu den luot sau
+static void SurvivalPost(void* self) {
+    if (!g_sv_ready || (!g_god_enabled && !g_mana_enabled && !g_def_enabled)) return;
+    if (!self || self != GetLocalPlayer() || IsInGameMenu()) return;
+    uint8_t dead = 0;
+    ReadU8(self, g_sv_pl_dead, &dead);
+    if (dead) return;
+    if (g_god_enabled) {
+        uint8_t on = 1;
+        int32_t ticks = 60, maxl = 0;
+        if (g_sv_pl_god)     il2::f_field_set_value(self, g_sv_pl_god, &on);
+        il2::f_field_set_value(self, g_sv_pl_immune, &on);
+        if (g_sv_pl_imtime)  il2::f_field_set_value(self, g_sv_pl_imtime, &ticks);
+        if (g_sv_pl_noblink) il2::f_field_set_value(self, g_sv_pl_noblink, &on);
+        void* cds = nullptr;                       // int[] hurtCooldowns (boss dung rieng)
+        if (g_sv_pl_hurtcd && ReadRef(self, g_sv_pl_hurtcd, &cds)) {
+            int32_t len = *(int32_t*)((char*)cds + 0x18);
+            int32_t* v = (int32_t*)((char*)cds + 0x20);
+            for (int k = 0; k < len && k < 16; k++) v[k] = ticks;
+        }
+        ReadI32(self, g_sv_pl_max, &maxl);         // bu ca mat mau do debuff
+        if (maxl > 0) il2::f_field_set_value(self, g_sv_pl_life, &maxl);
+    }
+    if (g_mana_enabled && g_sv_pl_mana && g_sv_pl_manamax) {
+        int32_t m = 0;
+        ReadI32(self, g_sv_pl_manamax, &m);
+        if (m > 0) il2::f_field_set_value(self, g_sv_pl_mana, &m);
+    }
+    if (g_def_enabled && g_sv_pl_def) {
+        int32_t d = 9999;
+        il2::f_field_set_value(self, g_sv_pl_def, &d);
+    }
 }
 
 static void RunESP() {
@@ -4809,6 +4865,8 @@ if (!down) {
             CustomCheckbox("Auto Dodge", &g_dodge_enabled);
             CustomCheckbox("Fast Heal", &g_heal_enabled);
             CustomCheckbox("God Mode", &g_god_enabled);
+            CustomCheckbox("Infinite Mana", &g_mana_enabled);
+            CustomCheckbox("Max Defense", &g_def_enabled);
             EndPanel();
         }
         else if (current_tab == 2) {
