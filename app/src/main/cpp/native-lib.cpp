@@ -102,8 +102,10 @@ static bool    g_aim_hook_done = false;
 
 // marker (chi render thread dung)
 static bool g_aim_enabled = false;   // Aimbot
+static bool g_dodge_enabled = false; // tu ne chieu
+static bool g_heal_enabled = false;  // hoi mau nhanh
 static bool g_aim_wall = false;      // ban ca dich sau tuong
-static bool g_aim_draw = true;       // ve khung do + duong ngam
+static bool g_aim_draw = false;      // ve khung do + duong ngam
 static float g_aim_scr_x = 0.0f, g_aim_scr_y = 0.0f;     // screen pos target
 static float g_aim_scr_w = 0.0f, g_aim_scr_h = 0.0f;     // kich thuoc box target
 static float g_aim_pscr_x = 0.0f, g_aim_pscr_y = 0.0f;   // screen pos player
@@ -1763,7 +1765,10 @@ static void hook_ItemCheck(void* self) {
     if (g_aim_orig_ichk) g_aim_orig_ichk(self);
 }
 
+static void SurvivalTick(void* self);
+
 static void hook_PlayerUpdate(void* self, int32_t i) {
+    SurvivalTick(self);
     if (g_aim_enabled && g_aim_orig_pupd &&
         __atomic_load_n(&g_aim_valid_atomic, __ATOMIC_RELAXED)) {
         if (__atomic_load_n(&g_aim_aff_ok, __ATOMIC_RELAXED) != 1 || ++g_aim_calib_timer >= 120u)
@@ -2925,14 +2930,7 @@ static void EndPanel() {
 
 static void DrawNavIcon(ImDrawList* dl, const ImVec2& c, int id, ImU32 col) {
     if (!dl) return;
-    static const ImU32 kBadge[] = {
-        IM_COL32(52,152,219,255), IM_COL32(155,89,182,255), IM_COL32(26,188,156,255), IM_COL32(230,126,34,255),
-        IM_COL32(46,174,96,255),  IM_COL32(127,140,160,255), IM_COL32(214,60,75,255),  IM_COL32(120,90,200,255),
-        IM_COL32(204,110,50,255), IM_COL32(60,160,90,255),  IM_COL32(72,105,225,255), IM_COL32(200,80,160,255)};
-    const ImU32 dark = kBadge[(unsigned)id % 12u];   // mau "khoet" trung voi nen icon
-    col = IM_COL32(255, 255, 255, 255);
-    dl->AddRectFilled(ImVec2(c.x - 14.0f, c.y - 14.0f), ImVec2(c.x + 14.0f, c.y + 14.0f), dark, 9.0f);
-    dl->AddRect(ImVec2(c.x - 14.0f, c.y - 14.0f), ImVec2(c.x + 14.0f, c.y + 14.0f), IM_COL32(255, 255, 255, 110), 9.0f, 0, 1.0f);
+    const ImU32 dark = IM_COL32(10, 13, 22, 255);  // mau "khoet" cho chi tiet
     switch (id) {
     case 0: { // ESP: mat
         ImVec2 e[6] = {
@@ -3937,6 +3935,139 @@ static void DrawSummonTab(int which) {
     }
 }
 
+// ===== AUTO DODGE + FAST HEAL (chay trong tick game) =====
+static void *g_sv_projs = nullptr, *g_sv_proj_cls = nullptr, *g_sv_proj_arr = nullptr;
+static void *g_sv_p_active, *g_sv_p_pos, *g_sv_p_vel, *g_sv_p_w, *g_sv_p_h, *g_sv_p_host, *g_sv_p_fri, *g_sv_p_dmg;
+static void *g_sv_n_vel, *g_sv_n_dmg;
+static void *g_sv_pl_vel, *g_sv_pl_life, *g_sv_pl_max, *g_sv_pl_immune, *g_sv_pl_dead;
+static volatile bool g_sv_ready = false;
+
+// goi tu luong ve: tim field 1 lan
+static void SurvivalInit() {
+    if (g_sv_ready || (!g_dodge_enabled && !g_heal_enabled)) return;
+    if (!EspInitRuntime() || !g_main_class || !g_player_class || !g_npc_class) return;
+    g_sv_proj_cls = il2::find_class_any_image("Terraria", "Projectile");
+    if (!g_sv_proj_cls || !il2::f_array_class_get) return;
+    g_sv_proj_arr = il2::f_array_class_get(g_sv_proj_cls, 1);
+    g_sv_projs    = Field(g_main_class, "projectile");
+    g_sv_p_active = Field(g_sv_proj_cls, "active");
+    g_sv_p_pos    = Field(g_sv_proj_cls, "position");
+    g_sv_p_vel    = Field(g_sv_proj_cls, "velocity");
+    g_sv_p_w      = Field(g_sv_proj_cls, "width");
+    g_sv_p_h      = Field(g_sv_proj_cls, "height");
+    g_sv_p_host   = Field(g_sv_proj_cls, "hostile");
+    g_sv_p_fri    = Field(g_sv_proj_cls, "friendly");
+    g_sv_p_dmg    = Field(g_sv_proj_cls, "damage");
+    if (!g_f_friendly) g_f_friendly = Field(g_npc_class, "friendly");
+    g_sv_n_vel    = Field(g_npc_class, "velocity");
+    g_sv_n_dmg    = Field(g_npc_class, "damage");
+    g_sv_pl_vel    = Field(g_player_class, "velocity");
+    g_sv_pl_life   = Field(g_player_class, "statLife");
+    g_sv_pl_max    = Field(g_player_class, "statLifeMax2");
+    g_sv_pl_immune = Field(g_player_class, "immune");
+    g_sv_pl_dead   = Field(g_player_class, "dead");
+    EnsureSummonReady();
+    g_sv_ready = g_sv_projs && g_sv_p_active && g_sv_p_pos && g_sv_p_vel && g_sv_p_w && g_sv_p_h &&
+                 g_sv_p_host && g_sv_p_fri && g_sv_p_dmg && g_sv_n_vel && g_sv_n_dmg &&
+                 g_sv_pl_vel && g_sv_pl_life && g_sv_pl_max && g_sv_pl_immune && g_sv_pl_dead;
+}
+
+struct SvThreat { float x, y, vx, vy, hw, hh; };
+
+// khung nguoi choi tai (x,y) co bi moi de doa nao cham trong 18 tick toi khong
+static bool SvWillHit(const SvThreat* th, int n, float x, float y, float hw, float hh) {
+    for (int i = 0; i < n; i++) {
+        for (int k = 0; k <= 18; k += 2) {
+            float dx = th[i].x + th[i].vx * k - x, dy = th[i].y + th[i].vy * k - y;
+            if (fabsf(dx) < hw + th[i].hw + 4.0f && fabsf(dy) < hh + th[i].hh + 4.0f) return true;
+        }
+    }
+    return false;
+}
+
+static bool SvBlocked(float x, float y, float hw, float hh) {
+    for (int a = -1; a <= 1; a++)
+        for (int b = -1; b <= 1; b++)
+            if (TileSolidAt((int32_t)((x + a * (hw - 1.0f)) / 16.0f), (int32_t)((y + b * (hh - 1.0f)) / 16.0f)))
+                return true;
+    return false;
+}
+
+static void SvCollect(void* arrField, void* arrCls, bool isProj, float cx, float cy, SvThreat* th, int* n) {
+    void* arr = nullptr;
+    il2::f_field_static_get(arrField, &arr);
+    void* data = nullptr; int len = 0;
+    if (!arr || !ReadArrayHeader(arr, arrCls, &data, &len)) return;
+    for (int i = 0; i < len && i < 1001 && *n < 64; i++) {
+        void* o = ((void**)data)[i];
+        if (!o) continue;
+        uint8_t act = 0, fri = 0, host = 1;
+        if (!ReadU8(o, isProj ? g_sv_p_active : g_f_active, &act) || !act) continue;
+        ReadU8(o, isProj ? g_sv_p_fri : g_f_friendly, &fri);
+        if (isProj) ReadU8(o, g_sv_p_host, &host);
+        int32_t dmg = 0, w = 0, h = 0;
+        ReadI32(o, isProj ? g_sv_p_dmg : g_sv_n_dmg, &dmg);
+        if (fri || !host || dmg <= 0) continue;
+        V2 pos = {0.0f, 0.0f}, vel = {0.0f, 0.0f};
+        if (!ReadF2(o, isProj ? g_sv_p_pos : g_f_pos, &pos)) continue;
+        ReadF2(o, isProj ? g_sv_p_vel : g_sv_n_vel, &vel);
+        ReadI32(o, isProj ? g_sv_p_w : g_f_width, &w);
+        ReadI32(o, isProj ? g_sv_p_h : g_f_height, &h);
+        float x = pos.x + w * 0.5f, y = pos.y + h * 0.5f;
+        if (fabsf(x - cx) > 500.0f || fabsf(y - cy) > 500.0f) continue;
+        th[(*n)++] = { x, y, vel.x, vel.y, w * 0.5f, h * 0.5f };
+    }
+}
+
+static void SurvivalTick(void* self) {
+    if (!g_sv_ready || (!g_dodge_enabled && !g_heal_enabled)) return;
+    if (!self || self != GetLocalPlayer() || IsInGameMenu()) return;
+    uint8_t dead = 0, immune = 0;
+    ReadU8(self, g_sv_pl_dead, &dead);
+    int32_t life = 0, maxl = 0;
+    ReadI32(self, g_sv_pl_life, &life);
+    ReadI32(self, g_sv_pl_max, &maxl);
+    if (dead || life <= 0) return;
+
+    if (g_heal_enabled && life < maxl) {
+        int32_t nl = life + 4;              // ~240 mau/giay
+        if (nl > maxl) nl = maxl;
+        il2::f_field_set_value(self, g_sv_pl_life, &nl);
+    }
+
+    static int cooldown = 0;
+    if (cooldown > 0) { cooldown--; return; }
+    ReadU8(self, g_sv_pl_immune, &immune);
+    if (!g_dodge_enabled || immune) return;  // dang bat tu thi khong can ne
+
+    V2 pos = {0.0f, 0.0f}, vel = {0.0f, 0.0f};
+    int32_t w = 20, h = 42;
+    if (!ReadF2(self, g_player_pos_field, &pos)) return;
+    ReadF2(self, g_sv_pl_vel, &vel);
+    if (g_player_width_field)  ReadI32(self, g_player_width_field, &w);
+    if (g_player_height_field) ReadI32(self, g_player_height_field, &h);
+    float hw = w * 0.5f, hh = h * 0.5f, cx = pos.x + hw, cy = pos.y + hh;
+
+    SvThreat th[64]; int n = 0;
+    SvCollect(g_sv_projs, g_sv_proj_arr, true, cx, cy, th, &n);
+    SvCollect(g_main_npc_field, g_npc_arr_class, false, cx, cy, th, &n);
+    if (!n || !SvWillHit(th, n, cx, cy, hw, hh)) return;
+
+    static const float dir[8][2] = {{0,-1},{-1,0},{1,0},{-0.7f,-0.7f},{0.7f,-0.7f},{0,1},{-0.7f,0.7f},{0.7f,0.7f}};
+    for (float dist = 48.0f; dist <= 112.0f; dist += 32.0f) {
+        for (const auto& d : dir) {
+            float nx = cx + d[0] * dist, ny = cy + d[1] * dist;
+            if (SvBlocked(nx, ny, hw, hh) || SvBlocked((cx + nx) * 0.5f, (cy + ny) * 0.5f, hw, hh)) continue;
+            if (SvWillHit(th, n, nx, ny, hw, hh)) continue;
+            V2 np = {nx - hw, ny - hh};
+            il2::f_field_set_value(self, g_player_pos_field, &np);
+            if (d[1] < 0.0f && vel.y > 0.0f) { vel.y = 0.0f; il2::f_field_set_value(self, g_sv_pl_vel, &vel); }
+            cooldown = 8;
+            return;
+        }
+    }
+}
+
 static void RunESP() {
     static bool esp_was_on = false;
     if (esp_enabled && !esp_was_on) {
@@ -4439,10 +4570,10 @@ static void DrawMenu() {
         }
         ImU32 icon_col = on ? IM_COL32(255, 255, 255, 255) : IM_COL32(232, 240, 255, 235);
         ImU32 text_col = on ? IM_COL32(255, 255, 255, 255) : IM_COL32(242, 247, 255, 242);
-        DrawNavIcon(dl, ImVec2(bmin.x + 21.0f, (bmin.y + bmax.y) * 0.5f), id, icon_col);
+        DrawNavIcon(dl, ImVec2(bmin.x + 23.0f, (bmin.y + bmax.y) * 0.5f), id, icon_col);
         float fs2 = 21.5f;
         ImVec2 tsz2 = bfont->CalcTextSizeA(fs2, 100000.0f, 0.0f, label);
-        AddTextCrisp(dl, bfont, fs2, ImVec2(bmin.x + 43.0f, (bmin.y + bmax.y - tsz2.y) * 0.5f), text_col, label, true);
+        AddTextCrisp(dl, bfont, fs2, ImVec2(bmin.x + 42.0f, (bmin.y + bmax.y - tsz2.y) * 0.5f), text_col, label, true);
         nav_y = bmax.y + 5.0f;
         if (pressed && !s_nav_moved) current_tab = id;
     };
@@ -4606,6 +4737,10 @@ if (!down) {
             CustomCheckbox("Draw Target", &g_aim_draw);
             CustomCheckbox("Aim Through Walls", &g_aim_wall);
             EndPanel();
+            BeginPanel("SURVIVAL", IM_COL32(255, 140, 120, 255));
+            CustomCheckbox("Auto Dodge", &g_dodge_enabled);
+            CustomCheckbox("Fast Heal", &g_heal_enabled);
+            EndPanel();
         }
         else if (current_tab == 2) {
             BeginPanel("FUNCTION", UI_ACCENT);
@@ -4697,6 +4832,7 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
                 glViewport(0, 0, width, height);
                 ImGui_ImplOpenGL3_NewFrame(); ImGui::NewFrame();
                 AimEnsureHooks();   // v3.45: cai hook MouseWorld 1 lan
+                SurvivalInit();
                 AimScan();          // v3.45: tim dich gan nhat moi frame
                 RunESP();
                 SummonTick();
