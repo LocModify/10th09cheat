@@ -75,11 +75,13 @@ typedef AimVec2 (*AimMwFn)();
 
 static volatile uint64_t g_aim_pos_atomic = 0;    // toa do world target (2 float) — render ghi, game doc
 static volatile int32_t  g_aim_valid_atomic = 0;  // 1 = co target hop le
-// v3.55: tinh chinh aim — ban kinh ngam + du doan di chuyen
+// v3.56: du doan huong di chuyen tu dong — GOP CHUNG VAO Aimbot (khong UI).
+// Ban kinh ngam la hang so noi bo. Thong so ten de tinh lead:
 static float g_aim_range_px = 1920.0f;            // ban kinh ngam (px, 1920 = 32 tiles)
-static float g_aim_lead_sec = 0.12f;              // du doan di chuyen (giay)
 static float g_aim_pred_scr_x = 0.0f, g_aim_pred_scr_y = 0.0f;  // diem ngam du doan (screen)
 static void* g_f_vel = nullptr;                   // NPC.velocity (Vector2)
+static const float AIM_PROJ_SPEED_PXS = 390.0f;   // ten bay ~6.5 px/tick (~390px/s)
+static const float AIM_PROJ_GRAV     = 0.08f;     // trong luc trung binh cua ten (buoi roi)
 static AimMwFn g_aim_orig_mw  = nullptr;          // trampoline get_MouseWorld
 static AimMwFn g_aim_orig_mw2 = nullptr;          // trampoline get_MouseWorld2
 static bool    g_aim_hook_done = false;
@@ -1771,6 +1773,7 @@ static void AimScan(void) {
         // 1.3x ban kinh. Chi doi dich moi neu gan hon 2.5 lan dich hien tai
         // (chong rung giua 2 dich gan nhau — nguyen nhan chinh cua "khong dinh").
         static int s_lock_i = -1;
+        static float s_svx = 0.0f, s_svy = 0.0f;   // v3.56: van toc lam muot cua dich bi khoa
         if (s_lock_i >= 0 && s_lock_i < npcLen) {
             void* npc = ((void**)npcData)[s_lock_i];
             if (npc && ((uintptr_t)npc & 0x7) == 0 && (uintptr_t)npc >= 0x10000) {
@@ -1851,20 +1854,40 @@ static void AimScan(void) {
                 found = true;
             }
         }
-        if (found) s_lock_i = bi;
+        if (found) {
+            // v3.56: "doan huong di chuyen" — van toc lam muot (EMA 0.6/0.4)
+            // giam do lech khi dich quay dau bat huong. Moi khoa => dat lai.
+            if (bi != s_lock_i) { s_svx = bvx; s_svy = bvy; }
+            else {
+                s_svx = s_svx * 0.6f + bvx * 0.4f;
+                s_svy = s_svy * 0.6f + bvy * 0.4f;
+            }
+            s_lock_i = bi;
+        }
 
         if (found) {
-            // v3.55: DU DOAN (lead) — ngam truoc vi tri dich se den. Gioi han
-            // do lech 220px (~3.7 tiles) de khong ngam lac khi dich bay nhanh.
-            float lead_t = g_aim_lead_sec * 60.0f;
-            float px = bwx + bvx * lead_t;
-            float py = bwy + bvy * lead_t;
+            // v3.56: DU DOAN TU DONG (gop chung vao Aimbot) — thoi gian dan
+            // bay t = khoang_cach / toc_do_ten; ngam truoc diem dich se den
+            // sau t giay; gioi han do lech 220px khi dich bay nhanh.
+            float dist = sqrtf((bwx - pcx) * (bwx - pcx) + (bwy - pcy) * (bwy - pcy));
+            float lead_t = dist / AIM_PROJ_SPEED_PXS;
+            if (lead_t > 0.35f) lead_t = 0.35f;
+            float px = bwx + s_svx * lead_t * 60.0f;
+            float py = bwy + s_svy * lead_t * 60.0f;
             float ldx = px - bwx, ldy = py - bwy;
             float ld = sqrtf(ldx * ldx + ldy * ldy);
             if (ld > 220.0f) {
                 float sc = 220.0f / ld;
                 px = bwx + ldx * sc;
                 py = bwy + ldy * sc;
+            }
+            // buoi roi cua ten trong luc (chi khi dan bay xa hon 4 tiles):
+            // ngam cao hon 0.75x do roi de ten trung tam dich, cap 120px
+            if (dist > 240.0f) {
+                float ticks = lead_t * 60.0f;
+                float drop = 0.5f * AIM_PROJ_GRAV * ticks * ticks * 0.75f;
+                if (drop > 120.0f) drop = 120.0f;
+                py -= drop;
             }
             AimSetTarget(1, px, py);
             g_aim_scr_x = (bwx - cam.x) * zx;
@@ -3859,7 +3882,7 @@ static void DrawMenu() {
                                   IM_COL32(235, 240, 255, 235), 1.5f);
             }
             AddTextShadowed(dl, bfont, 16.0f, ImVec2(sb_min.x + 52.0f, fy + 4.0f), UI_TEXT, "Terraria");
-            AddTextShadowed(dl, font, 13.0f, ImVec2(sb_min.x + 52.0f, fy + 25.0f), UI_TEXT_DIM, "Mod v3.55");
+            AddTextShadowed(dl, font, 13.0f, ImVec2(sb_min.x + 52.0f, fy + 25.0f), UI_TEXT_DIM, "Mod v3.56");
         }
     }
 
@@ -3994,13 +4017,6 @@ if (g_scroll_momentum && !down) {
             BeginPanel("Aim", IM_COL32(130, 160, 255, 255));
             CustomCheckbox("Aimbot", &g_aim_enabled);
             CustomCheckbox("Draw Target", &g_aim_draw);
-            // v3.55: tinh chinh aim
-            {
-                float tiles = g_aim_range_px / 60.0f;
-                if (ImGui::SliderFloat("Ban kinh ngam", &tiles, 8.0f, 80.0f, "%.0f tiles"))
-                    g_aim_range_px = tiles * 60.0f;
-            }
-            ImGui::SliderFloat("Du doan di chuyen", &g_aim_lead_sec, 0.0f, 0.4f, "%.2f s");
             EndPanel();
         }
         else if (current_tab == 2) {
@@ -4107,7 +4123,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v3.55 aim-lock-lead (2026-12-23) ===");
+    LOGI("=== native-lib v3.56 aim-autolead-merged (2026-12-23) ===");
     return JNI_VERSION_1_6;
 }
 
