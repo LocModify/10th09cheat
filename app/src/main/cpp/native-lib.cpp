@@ -104,6 +104,7 @@ static bool    g_aim_hook_done = false;
 static bool g_aim_enabled = false;   // Aimbot
 static bool g_dodge_enabled = false; // tu ne chieu
 static bool g_heal_enabled = false;  // hoi mau nhanh
+static bool g_god_enabled = false;   // bat tu (creativeGodMode)
 static bool g_aim_wall = false;      // ban ca dich sau tuong
 static bool g_aim_draw = false;      // ve khung do + duong ngam
 static float g_aim_scr_x = 0.0f, g_aim_scr_y = 0.0f;     // screen pos target
@@ -3939,12 +3940,13 @@ static void DrawSummonTab(int which) {
 static void *g_sv_projs = nullptr, *g_sv_proj_cls = nullptr, *g_sv_proj_arr = nullptr;
 static void *g_sv_p_active, *g_sv_p_pos, *g_sv_p_vel, *g_sv_p_w, *g_sv_p_h, *g_sv_p_host, *g_sv_p_fri, *g_sv_p_dmg;
 static void *g_sv_n_vel, *g_sv_n_dmg;
+static void *g_sv_p_extra, *g_sv_p_ai, *g_sv_pl_god;
 static void *g_sv_pl_vel, *g_sv_pl_life, *g_sv_pl_max, *g_sv_pl_immune, *g_sv_pl_dead;
 static volatile bool g_sv_ready = false;
 
 // goi tu luong ve: tim field 1 lan
 static void SurvivalInit() {
-    if (g_sv_ready || (!g_dodge_enabled && !g_heal_enabled)) return;
+    if (g_sv_ready || (!g_dodge_enabled && !g_heal_enabled && !g_god_enabled)) return;
     if (!EspInitRuntime() || !g_main_class || !g_player_class || !g_npc_class) return;
     g_sv_proj_cls = il2::find_class_any_image("Terraria", "Projectile");
     if (!g_sv_proj_cls || !il2::f_array_class_get) return;
@@ -3961,6 +3963,9 @@ static void SurvivalInit() {
     if (!g_f_friendly) g_f_friendly = Field(g_npc_class, "friendly");
     g_sv_n_vel    = Field(g_npc_class, "velocity");
     g_sv_n_dmg    = Field(g_npc_class, "damage");
+    g_sv_p_extra  = Field(g_sv_proj_cls, "extraUpdates");
+    g_sv_p_ai     = Field(g_sv_proj_cls, "aiStyle");
+    g_sv_pl_god   = Field(g_player_class, "creativeGodMode");
     g_sv_pl_vel    = Field(g_player_class, "velocity");
     g_sv_pl_life   = Field(g_player_class, "statLife");
     g_sv_pl_max    = Field(g_player_class, "statLifeMax2");
@@ -3972,17 +3977,50 @@ static void SurvivalInit() {
                  g_sv_pl_vel && g_sv_pl_life && g_sv_pl_max && g_sv_pl_immune && g_sv_pl_dead;
 }
 
-struct SvThreat { float x, y, vx, vy, hw, hh; };
+struct SvThreat { float x, y, vx, vy, hw, hh, lx, ly; };   // lx,ly != 0: tia laser
 
-// khung nguoi choi tai (x,y) co bi moi de doa nao cham trong 18 tick toi khong
-static bool SvWillHit(const SvThreat* th, int n, float x, float y, float hw, float hh) {
+static const float SV_HORIZON = 30.0f;   // nhin truoc 30 tick
+
+// tick som nhat bi cham neu dung tai (x,y); khong bi cham tra ve SV_HORIZON
+static float SvHitTime(const SvThreat* th, int n, float x, float y, float hw, float hh) {
+    float best = SV_HORIZON;
     for (int i = 0; i < n; i++) {
-        for (int k = 0; k <= 18; k += 2) {
-            float dx = th[i].x + th[i].vx * k - x, dy = th[i].y + th[i].vy * k - y;
-            if (fabsf(dx) < hw + th[i].hw + 4.0f && fabsf(dy) < hh + th[i].hh + 4.0f) return true;
+        const SvThreat& s = th[i];
+        if (s.lx != 0.0f || s.ly != 0.0f) {   // khoang cach toi doan thang
+            float px = x - s.x, py = y - s.y;
+            float u = fminf(2400.0f, fmaxf(0.0f, px * s.lx + py * s.ly));
+            float dx = px - s.lx * u, dy = py - s.ly * u;
+            float r = s.hw + fmaxf(hw, hh) + 24.0f;
+            if (dx * dx + dy * dy < r * r) return 0.0f;
+            continue;
         }
+        // quet lien tuc (slab) nen dan nhanh khong lot qua giua 2 tick
+        float p[2] = {s.x - x, s.y - y}, v[2] = {s.vx, s.vy};
+        float e[2] = {hw + s.hw + 6.0f, hh + s.hh + 6.0f};
+        float t0 = 0.0f, t1 = best;
+        for (int a = 0; a < 2 && t0 <= t1; a++) {
+            if (fabsf(v[a]) < 0.001f) {
+                if (fabsf(p[a]) >= e[a]) t1 = -1.0f;
+                continue;
+            }
+            float ta = (-e[a] - p[a]) / v[a], tb = (e[a] - p[a]) / v[a];
+            t0 = fmaxf(t0, fminf(ta, tb));
+            t1 = fminf(t1, fmaxf(ta, tb));
+        }
+        if (t0 <= t1) best = t0;
     }
-    return false;
+    return best;
+}
+
+// khoang trong toi moi de doa gan nhat (cang lon cang thoang)
+static float SvRoom(const SvThreat* th, int n, float x, float y) {
+    float best = 300.0f;
+    for (int i = 0; i < n; i++) {
+        if (th[i].lx != 0.0f || th[i].ly != 0.0f) continue;
+        float dx = th[i].x + th[i].vx * 8.0f - x, dy = th[i].y + th[i].vy * 8.0f - y;
+        best = fminf(best, sqrtf(dx * dx + dy * dy) - fmaxf(th[i].hw, th[i].hh));
+    }
+    return best;
 }
 
 static bool SvBlocked(float x, float y, float hw, float hh) {
@@ -3998,14 +4036,14 @@ static void SvCollect(void* arrField, void* arrCls, bool isProj, float cx, float
     il2::f_field_static_get(arrField, &arr);
     void* data = nullptr; int len = 0;
     if (!arr || !ReadArrayHeader(arr, arrCls, &data, &len)) return;
-    for (int i = 0; i < len && i < 1001 && *n < 64; i++) {
+    for (int i = 0; i < len && i < 1001 && *n < 256; i++) {
         void* o = ((void**)data)[i];
         if (!o) continue;
         uint8_t act = 0, fri = 0, host = 1;
         if (!ReadU8(o, isProj ? g_sv_p_active : g_f_active, &act) || !act) continue;
         ReadU8(o, isProj ? g_sv_p_fri : g_f_friendly, &fri);
         if (isProj) ReadU8(o, g_sv_p_host, &host);
-        int32_t dmg = 0, w = 0, h = 0;
+        int32_t dmg = 0, w = 0, h = 0, extra = 0, ai = 0;
         ReadI32(o, isProj ? g_sv_p_dmg : g_sv_n_dmg, &dmg);
         if (fri || !host || dmg <= 0) continue;
         V2 pos = {0.0f, 0.0f}, vel = {0.0f, 0.0f};
@@ -4013,15 +4051,32 @@ static void SvCollect(void* arrField, void* arrCls, bool isProj, float cx, float
         ReadF2(o, isProj ? g_sv_p_vel : g_sv_n_vel, &vel);
         ReadI32(o, isProj ? g_sv_p_w : g_f_width, &w);
         ReadI32(o, isProj ? g_sv_p_h : g_f_height, &h);
-        float x = pos.x + w * 0.5f, y = pos.y + h * 0.5f;
-        if (fabsf(x - cx) > 500.0f || fabsf(y - cy) > 500.0f) continue;
-        th[(*n)++] = { x, y, vel.x, vel.y, w * 0.5f, h * 0.5f };
+        if (isProj) { ReadI32(o, g_sv_p_extra, &extra); ReadI32(o, g_sv_p_ai, &ai); }
+        float x = pos.x + w * 0.5f, y = pos.y + h * 0.5f, hw = w * 0.5f, hh = h * 0.5f;
+        float lx = 0.0f, ly = 0.0f;
+        float vlen = sqrtf(vel.x * vel.x + vel.y * vel.y);
+        if (ai == 84 && vlen > 0.01f) {          // tia laser dai (deathray)
+            lx = vel.x / vlen; ly = vel.y / vlen;
+        } else {
+            if (fabsf(x - cx) > 900.0f || fabsf(y - cy) > 900.0f) continue;
+            if (extra > 0 && extra < 10) { vel.x *= 1 + extra; vel.y *= 1 + extra; }
+            if (ai == 64) { hw = fmaxf(hw, 80.0f); hh += 100.0f; }   // loc xoay
+        }
+        th[(*n)++] = { x, y, vel.x, vel.y, hw, hh, lx, ly };
     }
 }
 
 static void SurvivalTick(void* self) {
-    if (!g_sv_ready || (!g_dodge_enabled && !g_heal_enabled)) return;
+    static bool was_god = false;
+    if (!g_sv_ready || (!g_dodge_enabled && !g_heal_enabled && !g_god_enabled && !was_god)) return;
     if (!self || self != GetLocalPlayer() || IsInGameMenu()) return;
+
+    if (g_sv_pl_god && (g_god_enabled || was_god)) {
+        uint8_t on = g_god_enabled ? 1 : 0;
+        il2::f_field_set_value(self, g_sv_pl_god, &on);
+        was_god = g_god_enabled;
+    }
+
     uint8_t dead = 0, immune = 0;
     ReadU8(self, g_sv_pl_dead, &dead);
     int32_t life = 0, maxl = 0;
@@ -4029,8 +4084,12 @@ static void SurvivalTick(void* self) {
     ReadI32(self, g_sv_pl_max, &maxl);
     if (dead || life <= 0) return;
 
+    static float heal_acc = 0.0f;
     if (g_heal_enabled && life < maxl) {
-        int32_t nl = life + 4;              // ~240 mau/giay
+        heal_acc += 100.0f / 60.0f;          // 100 mau/giay
+        int32_t add = (int32_t)heal_acc;
+        heal_acc -= (float)add;
+        int32_t nl = life + add;
         if (nl > maxl) nl = maxl;
         il2::f_field_set_value(self, g_sv_pl_life, &nl);
     }
@@ -4038,7 +4097,7 @@ static void SurvivalTick(void* self) {
     static int cooldown = 0;
     if (cooldown > 0) { cooldown--; return; }
     ReadU8(self, g_sv_pl_immune, &immune);
-    if (!g_dodge_enabled || immune) return;  // dang bat tu thi khong can ne
+    if (!g_dodge_enabled || g_god_enabled || immune) return;
 
     V2 pos = {0.0f, 0.0f}, vel = {0.0f, 0.0f};
     int32_t w = 20, h = 42;
@@ -4048,24 +4107,33 @@ static void SurvivalTick(void* self) {
     if (g_player_height_field) ReadI32(self, g_player_height_field, &h);
     float hw = w * 0.5f, hh = h * 0.5f, cx = pos.x + hw, cy = pos.y + hh;
 
-    SvThreat th[64]; int n = 0;
+    static SvThreat th[256]; int n = 0;
     SvCollect(g_sv_projs, g_sv_proj_arr, true, cx, cy, th, &n);
     SvCollect(g_main_npc_field, g_npc_arr_class, false, cx, cy, th, &n);
-    if (!n || !SvWillHit(th, n, cx, cy, hw, hh)) return;
+    float now = n ? SvHitTime(th, n, cx, cy, hw, hh) : SV_HORIZON;
+    if (now >= 20.0f) return;                // chua nguy hiem
 
-    static const float dir[8][2] = {{0,-1},{-1,0},{1,0},{-0.7f,-0.7f},{0.7f,-0.7f},{0,1},{-0.7f,0.7f},{0.7f,0.7f}};
-    for (float dist = 48.0f; dist <= 112.0f; dist += 32.0f) {
-        for (const auto& d : dir) {
-            float nx = cx + d[0] * dist, ny = cy + d[1] * dist;
+    // cham diem 16 huong x 5 khoang cach, chon cho an toan va thoang nhat
+    float best = now * 100.0f, bx = cx, by = cy, bdy = 0.0f;
+    for (float dist = 48.0f; dist <= 240.0f; dist += 48.0f) {
+        for (int k = 0; k < 16; k++) {
+            float ang = k * 0.392699f, dx = cosf(ang), dy = sinf(ang);
+            float nx = cx + dx * dist, ny = cy + dy * dist;
+            float score = SvHitTime(th, n, nx, ny, hw, hh) * 100.0f
+                        + SvRoom(th, n, nx, ny)
+                        - dist * 0.4f
+                        - (dy < 0.0f ? -dy * 90.0f : 0.0f)   // bot bay len
+                        + fabsf(dx) * 30.0f;                 // uu tien trai/phai
+            if (score <= best) continue;
             if (SvBlocked(nx, ny, hw, hh) || SvBlocked((cx + nx) * 0.5f, (cy + ny) * 0.5f, hw, hh)) continue;
-            if (SvWillHit(th, n, nx, ny, hw, hh)) continue;
-            V2 np = {nx - hw, ny - hh};
-            il2::f_field_set_value(self, g_player_pos_field, &np);
-            if (d[1] < 0.0f && vel.y > 0.0f) { vel.y = 0.0f; il2::f_field_set_value(self, g_sv_pl_vel, &vel); }
-            cooldown = 8;
-            return;
+            best = score; bx = nx; by = ny; bdy = dy;
         }
     }
+    if (bx == cx && by == cy) return;
+    V2 np = {bx - hw, by - hh};
+    il2::f_field_set_value(self, g_player_pos_field, &np);
+    if (bdy <= 0.1f && vel.y > 0.0f) { vel.y = 0.0f; il2::f_field_set_value(self, g_sv_pl_vel, &vel); }
+    cooldown = 3;
 }
 
 static void RunESP() {
@@ -4740,6 +4808,7 @@ if (!down) {
             BeginPanel("SURVIVAL", IM_COL32(255, 140, 120, 255));
             CustomCheckbox("Auto Dodge", &g_dodge_enabled);
             CustomCheckbox("Fast Heal", &g_heal_enabled);
+            CustomCheckbox("God Mode", &g_god_enabled);
             EndPanel();
         }
         else if (current_tab == 2) {
