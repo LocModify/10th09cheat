@@ -660,6 +660,15 @@ static void* g_player_pos_field = nullptr;
 static void* g_player_direction_field = nullptr;
 static void (*g_aim_orig_ichk)(void*) = nullptr;   // v3.52: Player.ItemCheck()
 static bool g_aim_ichk_hooked = false;
+
+// v3.53: chuoi mouse thuc cua ban mobile — LocalUser.Active -> GameState
+static void* g_lu_active_field = nullptr;      // LocalUser.Active (static)
+static void* g_lu_gamestate_field = nullptr;   // LocalUser.GameState (instance)
+static void* g_gs_mousex_field = nullptr;      // LocalUserGameState.mouseX
+static void* g_gs_mousey_field = nullptr;      // LocalUserGameState.mouseY
+static void* g_gs_mouseX_field = nullptr;      // LocalUserGameState.MouseX
+static void* g_gs_mouseY_field = nullptr;      // LocalUserGameState.MouseY
+static void* g_gs_mouseinfo_field = nullptr;   // LocalUserGameState.MouseInfo
 static void* g_set_critter = nullptr;
 static void* g_set_bossbest = nullptr;
 static void* g_set_projnpc = nullptr;
@@ -1015,6 +1024,38 @@ static bool EspInitRuntime() {
     if (!g_main_mousex_field)    g_main_mousex_field    = Field(g_main_class, "mouseX");
     if (!g_main_mousey_field)    g_main_mousey_field    = Field(g_main_class, "mouseY");
     if (!g_main_mouseleft_field) g_main_mouseleft_field = Field(g_main_class, "mouseLeft");
+    // v3.53: mouse that cua ban mobile — Main.mouseX chi la property, du lieu
+    // nam trong LocalUserGameState (modlog v3.52: mousefield=THIEU-FIELD)
+    if (!g_lu_active_field) {
+        void* lu = g_localuser_class;
+        if (!lu) lu = il2::f_class_from_name(img, "", "LocalUser");
+        if (!lu) lu = il2::find_class_any_image("", "LocalUser");
+        if (lu) {
+            if (!g_localuser_class) g_localuser_class = lu;
+            g_lu_active_field = Field(lu, "Active");
+            if (!g_lu_active_field) g_lu_active_field = il2::find_field_fuzzy(lu, "Active");
+            g_lu_gamestate_field = Field(lu, "GameState");
+            if (!g_lu_gamestate_field) g_lu_gamestate_field = il2::find_field_fuzzy(lu, "GameState");
+            void* gs = il2::f_class_from_name(img, "", "LocalUserGameState");
+            if (!gs) gs = il2::find_class_any_image("", "LocalUserGameState");
+            if (gs) {
+                g_gs_mousex_field = Field(gs, "mouseX");
+                if (!g_gs_mousex_field) g_gs_mousex_field = il2::find_field_fuzzy(gs, "mouseX");
+                g_gs_mousey_field = Field(gs, "mouseY");
+                if (!g_gs_mousey_field) g_gs_mousey_field = il2::find_field_fuzzy(gs, "mouseY");
+                g_gs_mouseX_field = Field(gs, "MouseX");
+                if (!g_gs_mouseX_field) g_gs_mouseX_field = il2::find_field_fuzzy(gs, "MouseX");
+                g_gs_mouseY_field = Field(gs, "MouseY");
+                if (!g_gs_mouseY_field) g_gs_mouseY_field = il2::find_field_fuzzy(gs, "MouseY");
+                g_gs_mouseinfo_field = Field(gs, "MouseInfo");
+                if (!g_gs_mouseinfo_field) g_gs_mouseinfo_field = il2::find_field_fuzzy(gs, "MouseInfo");
+            }
+            LOGI("Aim: LU=%p Active=%p GS=%p gsCls=%p mX=%p mY=%p MX=%p MY=%p MI=%p",
+                 lu, g_lu_active_field, g_lu_gamestate_field, gs,
+                 g_gs_mousex_field, g_gs_mousey_field,
+                 g_gs_mouseX_field, g_gs_mouseY_field, g_gs_mouseinfo_field);
+        }
+    }
     if (!g_main_player_field)   g_main_player_field   = Field(g_main_class, "player");
     if (!g_main_myplayer_field) g_main_myplayer_field = Field(g_main_class, "myPlayer");
     if (!g_main_myplayer_field) g_main_myplayer_field = il2::find_field_fuzzy(g_main_class, "myPlayer");
@@ -1537,34 +1578,73 @@ static void AimSetTarget(int valid, float wx, float wy) {
 // v3.46: do "duong thang" MouseWorld = A + B*mouse bang 2 mau lieu. Chay tren
 // GAME thread (trong hook Player.Update — khong ai ghi mouse giua 2 mau) hoac
 // render thread khi fallback. Dung cho moi cong thuc zoom cua game.
+// v3.53: instance LocalUserGameState dang hoat dong (null neu chua san sang)
+static void* AimGameState(void) {
+    if (!g_lu_active_field || !g_lu_gamestate_field ||
+        !il2::f_field_static_get || !il2::f_field_get_value) return nullptr;
+    void* active = nullptr;
+    il2::f_field_static_get(g_lu_active_field, &active);
+    if (!active) return nullptr;
+    void* gs = nullptr;
+    il2::f_field_get_value(active, g_lu_gamestate_field, &gs);
+    return gs;
+}
+
+// v3.53: ghi X/Y vao MOI nguon mouse (MouseInfo la MouseState: _x@0x0, _y@0x4)
+static void AimWriteMouseXY(int32_t vx, int32_t vy) {
+    if (g_main_mousex_field && il2::f_field_static_set)
+        il2::f_field_static_set(g_main_mousex_field, &vx);
+    if (g_main_mousey_field && il2::f_field_static_set)
+        il2::f_field_static_set(g_main_mousey_field, &vy);
+    void* gs = AimGameState();
+    if (!gs || !il2::f_field_get_value || !il2::f_field_set_value) return;
+    if (g_gs_mousex_field) il2::f_field_set_value(g_gs_mousex_field, gs, &vx);
+    if (g_gs_mousey_field) il2::f_field_set_value(g_gs_mousey_field, gs, &vy);
+    if (g_gs_mouseX_field) il2::f_field_set_value(g_gs_mouseX_field, gs, &vx);
+    if (g_gs_mouseY_field) il2::f_field_set_value(g_gs_mouseY_field, gs, &vy);
+    if (g_gs_mouseinfo_field) {
+        uint8_t ms[40];
+        il2::f_field_get_value(g_gs_mouseinfo_field, gs, ms);
+        memcpy(ms + 0, &vx, 4);
+        memcpy(ms + 4, &vy, 4);
+        il2::f_field_set_value(g_gs_mouseinfo_field, gs, ms);
+    }
+}
+
 static void AimCalibrate(void) {
-    if (!g_aim_orig_mw || !g_main_mousex_field || !g_main_mousey_field ||
-        !il2::f_field_static_get || !il2::f_field_static_set) return;
+    if (!g_aim_orig_mw || !g_gs_mousex_field || !g_gs_mousey_field ||
+        !il2::f_field_get_value || !il2::f_field_set_value) return;
+    void* gs = AimGameState();
+    if (!gs) return;
     int32_t mx0 = 0, my0 = 0;
-    il2::f_field_static_get(g_main_mousex_field, &mx0);
-    il2::f_field_static_get(g_main_mousey_field, &my0);
+    il2::f_field_get_value(g_gs_mousex_field, gs, &mx0);
+    il2::f_field_get_value(g_gs_mousey_field, gs, &my0);
     g_aim_calib_timer = 0;
-    if (mx0 * mx0 + my0 * my0 < 2500) return;   // mouse gan (0,0) — khong du phan biet, thu lan sau
+    if (mx0 * mx0 + my0 * my0 < 2500) {
+        static bool s_skip_logged = false;
+        if (!s_skip_logged) { s_skip_logged = true;
+            LOGE("Aim: calib bo qua (mouse gan 0: %d,%d)", mx0, my0); }
+        return;   // mouse gan (0,0) — khong du phan biet, thu lan sau
+    }
     AimVec2 w0 = g_aim_orig_mw();
     int32_t mx1 = mx0 + 400, my1 = my0 + 300;
-    il2::f_field_static_set(g_main_mousex_field, &mx1);
-    il2::f_field_static_set(g_main_mousey_field, &my1);
+    AimWriteMouseXY(mx1, my1);
     AimVec2 w1 = g_aim_orig_mw();
-    il2::f_field_static_set(g_main_mousex_field, &mx0);   // restore
-    il2::f_field_static_set(g_main_mousey_field, &my0);
+    AimWriteMouseXY(mx0, my0);   // restore
     float bx = (w1.x - w0.x) / 400.0f;
     float by = (w1.y - w0.y) / 300.0f;
     if (!(fabsf(bx) > 0.02f && fabsf(bx) < 8.0f && fabsf(by) > 0.02f && fabsf(by) < 8.0f)) {
         __atomic_store_n(&g_aim_aff_ok, 0, __ATOMIC_RELAXED);
-        LOGE("Aim: calib LOI (bx=%.4f by=%.4f)", bx, by);
+        LOGE("Aim: calib LOI (bx=%.4f by=%.4f) w0=(%.1f,%.1f) w1=(%.1f,%.1f)",
+             bx, by, w0.x, w0.y, w1.x, w1.y);
         return;
     }
     AimVec2 A; A.x = w0.x - bx * (float)mx0; A.y = w0.y - by * (float)my0;
     AimVec2 B; B.x = bx; B.y = by;
     AimVec2 wv = g_aim_orig_mw();
     int32_t mxv = 0, myv = 0;
-    il2::f_field_static_get(g_main_mousex_field, &mxv);
-    il2::f_field_static_get(g_main_mousey_field, &myv);
+    il2::f_field_get_value(g_gs_mousex_field, gs, &mxv);
+    il2::f_field_get_value(g_gs_mousey_field, gs, &myv);
     float err = fabsf(A.x + bx * (float)mxv - wv.x) + fabsf(A.y + by * (float)myv - wv.y);
     if (err > 6.0f) {
         __atomic_store_n(&g_aim_aff_ok, 0, __ATOMIC_RELAXED);
@@ -1580,8 +1660,8 @@ static void AimCalibrate(void) {
 // v3.47: ghi mouseX/mouseY = dich. 2 bac: he so affine tu calib (chinh xac tuyet
 // doi) hoac screen coords do AimScan tinh san (cong thuc ESP dang khop man hinh).
 static void AimGameTickWriteMouse(void) {
-    if (!g_main_mousex_field || !g_main_mousey_field ||
-        !il2::f_field_static_get || !il2::f_field_static_set) return;
+    if (!g_gs_mousex_field || !g_gs_mousey_field ||
+        !il2::f_field_get_value || !il2::f_field_set_value) return;
     float mx = 0.0f, my = 0.0f;
     if (__atomic_load_n(&g_aim_aff_ok, __ATOMIC_RELAXED) == 1) {
         AimVec2 A = AimUnpack(__atomic_load_n(&g_aim_aff_a, __ATOMIC_RELAXED));
@@ -1598,8 +1678,7 @@ static void AimGameTickWriteMouse(void) {
     // v3.52: BO gate mouseLeft. Vu khi kieu "tha de ban" (ban khi NHA tay —
     // mouseLeft da false tai tick game doc aim) bi gate cu chan mat ngam.
     // Luon ghi khi Aimbot bat + co dich; mo menu thi AimScan tu vo hieu target.
-    int32_t vx = (int32_t)mx; il2::f_field_static_set(g_main_mousex_field, &vx);
-    int32_t vy = (int32_t)my; il2::f_field_static_set(g_main_mousey_field, &vy);
+    AimWriteMouseXY((int32_t)mx, (int32_t)my);
 }
 
 // v3.52: hook Player.ItemCheck() (0 tham so, RVA 0x1381E98) — diem ghi MUON NHAT
@@ -1745,10 +1824,11 @@ static void AimScan(void) {
     if (g_aim_enabled && now3 - s_aim_status_t > 5.0) {
         s_aim_status_t = now3;
         AimVec2 tg = AimTargetGet();
-        LOGI("Aim status: target=%s w=(%.0f,%.0f) | MW=%d MW2=%d Pupd=%d Ichk=%d calib=%d",
+        LOGI("Aim status: target=%s w=(%.0f,%.0f) | MW=%d MW2=%d Pupd=%d Ichk=%d GS=%d calib=%d",
              g_aim_scr_valid ? "CO" : "KHONG", tg.x, tg.y,
              g_aim_orig_mw ? 1 : 0, g_aim_orig_mw2 ? 1 : 0,
              g_aim_pupd_hooked ? 1 : 0, g_aim_ichk_hooked ? 1 : 0,
+             (g_gs_mousex_field && g_gs_mousey_field) ? 1 : 0,
              (int)__atomic_load_n(&g_aim_aff_ok, __ATOMIC_RELAXED));
     }
 }
@@ -1832,9 +1912,10 @@ static void AimEnsureHooks(void) {
     g_aim_ichk_hooked = (r5 != nullptr);
     if (r1 && r3) {
         g_aim_hook_done = true;
-        LOGI("Aim: hook OK (MouseWorld=%p PlayerUpdate=%p ItemCheck=%s MW2=%s mousefield=%s)",
+        LOGI("Aim: hook OK (MouseWorld=%p PlayerUpdate=%p ItemCheck=%s MW2=%s gs=%s MI=%s)",
              fn1, fn3, r5 ? "OK" : "FAIL", r2 ? "OK" : "FAIL",
-             g_main_mousex_field ? "OK" : "THIEU-FIELD");
+             (g_gs_mousex_field && g_gs_mousey_field) ? "OK" : "THIEU",
+             g_gs_mouseinfo_field ? "OK" : "THIEU");
     } else {
         static bool s_logged_fail = false;
         if (!s_logged_fail) { s_logged_fail = true; LOGE("Aim: hook chua OK (r1=%p r2=%p r3=%p) — se thu lai", r1, r2, r3); }
@@ -3698,7 +3779,7 @@ static void DrawMenu() {
                                   IM_COL32(235, 240, 255, 235), 1.5f);
             }
             AddTextShadowed(dl, bfont, 16.0f, ImVec2(sb_min.x + 52.0f, fy + 4.0f), UI_TEXT, "Terraria");
-            AddTextShadowed(dl, font, 13.0f, ImVec2(sb_min.x + 52.0f, fy + 25.0f), UI_TEXT_DIM, "Mod v3.52");
+            AddTextShadowed(dl, font, 13.0f, ImVec2(sb_min.x + 52.0f, fy + 25.0f), UI_TEXT_DIM, "Mod v3.53");
         }
     }
 
@@ -3939,7 +4020,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v3.52 aim-itemcheck-nogate (2026-12-23) ===");
+    LOGI("=== native-lib v3.53 aim-gamestate-mouse (2026-12-23) ===");
     return JNI_VERSION_1_6;
 }
 
