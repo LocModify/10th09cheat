@@ -229,7 +229,7 @@ static const int item_count = sizeof(item_names) / sizeof(item_names[0]);
 
 static int esp_line_origin = 0;
 static float g_saved_scroll_y = 0.0f;
-static float s_tab_scroll[9] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+static float s_tab_scroll[12] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
 float g_dbg_scroll_y = -1.0f; // v3.34: debug scroll cho harness test
 float g_dbg_scroll_max = -1.0f;
 int g_dbg_swipe_dump = 0;     // v3.34: bat log chi tiet swipe cho harness
@@ -1902,29 +1902,39 @@ static void AimScan(void) {
                            bvx * bvx + bvy * bvy > 0.25f) {
                     s_svx = bvx; s_svy = bvy;
                 } else {
-                    s_svx = s_svx * 0.55f + bvx * 0.45f;
-                    s_svy = s_svy * 0.55f + bvy * 0.45f;
+                    // v3.58: dich nhanh (|v| > 3 px/tick) => EMA nang hon,
+                    // khong con lag di sau khi dich tang/giam toc bat ngo
+                    float w = (bvx * bvx + bvy * bvy) > 9.0f ? 0.72f : 0.45f;
+                    s_svx = s_svx * (1.0f - w) + bvx * w;
+                    s_svy = s_svy * (1.0f - w) + bvy * w;
                 }
             }
             s_lock_i = bi;
         }
 
         if (found) {
-            // v3.57: DU DOAN TU DONG — t = khoang_cach / toc_do_ten; CHI lead
-            // khi dich di chuyen thuc su (van toc lam muot > 0.35 px/tick) de
-            // dich dung yen/ngam chan khong bi rung do nhieu doc; do lech
-            // lead gioi han 160px (~2.7 tiles).
+            // v3.58: DU DOAN TU DONG — lead LAP 2 LAN: t tinh theo khoang
+            // cach den DIEM DU DOAN (dung cho dich nhanh / bay, truoc day t
+            // tinh theo vi tri hien tai nen luon lead thieu); t cap 0.5s, do
+            // lech lead cap 320px (~5.3 tiles).
             float dist = sqrtf((bwx - pcx) * (bwx - pcx) + (bwy - pcy) * (bwy - pcy));
-            float lead_t = dist / AIM_PROJ_SPEED_PXS;
-            if (lead_t > 0.35f) lead_t = 0.35f;
             float px = bwx, py = bwy;
+            float lead_t = 0.0f;
             if (sqrtf(s_svx * s_svx + s_svy * s_svy) > 0.35f) {
+                lead_t = dist / AIM_PROJ_SPEED_PXS;
+                for (int k = 0; k < 2; k++) {
+                    if (lead_t > 0.5f) lead_t = 0.5f;
+                    float ax = bwx + s_svx * lead_t * 60.0f;
+                    float ay = bwy + s_svy * lead_t * 60.0f;
+                    lead_t = sqrtf((ax - pcx) * (ax - pcx) + (ay - pcy) * (ay - pcy)) / AIM_PROJ_SPEED_PXS;
+                }
+                if (lead_t > 0.5f) lead_t = 0.5f;
                 px = bwx + s_svx * lead_t * 60.0f;
                 py = bwy + s_svy * lead_t * 60.0f;
                 float ldx = px - bwx, ldy = py - bwy;
                 float ld = sqrtf(ldx * ldx + ldy * ldy);
-                if (ld > 160.0f) {
-                    float sc = 160.0f / ld;
+                if (ld > 320.0f) {
+                    float sc = 320.0f / ld;
                     px = bwx + ldx * sc;
                     py = bwy + ldy * sc;
                 }
@@ -2368,64 +2378,256 @@ static const SummonEntry kSummonEnemy[] = {
 };
 static const int kSummonEnemyCount = sizeof(kSummonEnemy) / sizeof(SummonEntry);
 
-// v3.57: vu khi — ID da verify qua ItemID trong dump.cs, xep YEU -> MANH
-// theo tier (wiki.gg/wiki/Weapons). Vu khi 1.4.1+ (Terraprisma, Blade Staff,
-// Aerial Bane, Celebration Mk2, Flying Dragon, Brand of the Inferno, Storm
-// Staff, Lunar Portal Staff, Desert Tiger Staff) khong ton tai trong ban
-// mobile nay nen bo qua.
-static const SummonEntry kSwordWeapons[] = {
-    {"Wooden Sword", 24}, {"Copper Shortsword", 3507}, {"Iron Broadsword", 4},
-    {"Lead Broadsword", 3496}, {"Starfury", 65}, {"Muramasa", 155},
-    {"Blade of Grass", 190}, {"Ice Blade", 724}, {"Bee Keeper", 1123},
-    {"Fiery Greatsword", 121}, {"Night's Edge", 273}, {"Frostbrand", 676},
-    {"Beam Sword", 723}, {"Cutlass", 672}, {"Excalibur", 368},
-    {"Mythril Sword", 484}, {"Adamantite Sword", 482}, {"Orichalcum Sword", 1192},
-    {"Titanium Sword", 1199}, {"Chlorophyte Saber", 1227}, {"Chlorophyte Claymore", 1226},
-    {"True Night's Edge", 675}, {"True Excalibur", 674}, {"Death Sickle", 1327},
-    {"Keybrand", 671}, {"Fetid Baghnakhs", 3013}, {"Psycho Knife", 3106},
-    {"Christmas Tree Sword", 1928}, {"The Horseman's Blade", 1826}, {"Seedler", 3018},
-    {"Influx Waver", 2880}, {"Solar Eruption", 3473}, {"Meowmere", 3063},
-    {"Star Wrath", 3065}, {"Zenith", 4956}
+static const SummonEntry kMeleeWeapons[] = {
+    {"SWORDS", 0},
+    {"Wooden Sword", 24},
+    {"Cactus Sword", 881},
+    {"Copper Shortsword", 3507},
+    {"Tin Shortsword", 3501},
+    {"Iron Shortsword", 6},
+    {"Lead Shortsword", 3495},
+    {"Silver Shortsword", 3513},
+    {"Tungsten Shortsword", 3489},
+    {"Gold Shortsword", 3519},
+    {"Platinum Shortsword", 3483},
+    {"Copper Broadsword", 3508},
+    {"Tin Broadsword", 3502},
+    {"Iron Broadsword", 4},
+    {"Lead Broadsword", 3496},
+    {"Silver Broadsword", 3514},
+    {"Tungsten Broadsword", 3490},
+    {"Gold Broadsword", 3520},
+    {"Platinum Broadsword", 3484},
+    {"Boreal Wood Sword", 2745},
+    {"Palm Wood Sword", 2517},
+    {"Rich Mahogany Sword", 656},
+    {"Ebonwood Sword", 653},
+    {"Shadewood Sword", 921},
+    {"Bone Sword", 1166},
+    {"Starfury", 65},
+    {"Muramasa", 155},
+    {"Blade of Grass", 190},
+    {"Ice Blade", 724},
+    {"Bee Keeper", 1123},
+    {"Falcon Blade", 2608},
+    {"Enchanted Sword", 989},
+    {"Fiery Greatsword", 121},
+    {"Night's Edge", 273},
+    {"Frostbrand", 676},
+    {"Beam Sword", 723},
+    {"Cutlass", 672},
+    {"Excalibur", 368},
+    {"Mythril Sword", 484},
+    {"Adamantite Sword", 482},
+    {"Orichalcum Sword", 1192},
+    {"Titanium Sword", 1199},
+    {"Chlorophyte Saber", 1227},
+    {"Chlorophyte Claymore", 1226},
+    {"True Night's Edge", 675},
+    {"True Excalibur", 674},
+    {"Death Sickle", 1327},
+    {"Keybrand", 671},
+    {"Bladetongue", 3211},
+    {"Fetid Baghnakhs", 3013},
+    {"Psycho Knife", 3106},
+    {"Christmas Tree Sword", 1928},
+    {"The Horseman's Blade", 1826},
+    {"Seedler", 3018},
+    {"Influx Waver", 2880},
+    {"Meowmere", 3063},
+    {"Star Wrath", 3065},
+    {"Solar Eruption", 3473},
+    {"Zenith", 4956},
+    {"YOYOS", 0},
+    {"Wooden Yoyo", 3278},
+    {"Rally", 3285},
+    {"Malaise", 3279},
+    {"Artery", 3280},
+    {"Amazon", 3281},
+    {"Code 1", 3262},
+    {"Chik", 3283},
+    {"Cascade", 3282},
+    {"Valor", 3317},
+    {"Format C", 3315},
+    {"Code 2", 3284},
+    {"Hive Five", 5294},
+    {"Red's Yoyo", 3287},
+    {"Gradient", 3316},
+    {"Valkyrie", 3288},
+    {"Amarok", 3289},
+    {"Yelets", 3286},
+    {"The Terrarian", 3389},
+    {"SPEARS", 0},
+    {"Spear", 280},
+    {"Trident", 277},
+    {"Swordfish", 2332},
+    {"Dark Lance", 274},
+    {"Obsidian Swordfish", 2331},
+    {"Gungnir", 550},
+    {"Mushroom Spear", 756},
+    {"North Pole", 1947},
+    {"Daybreak", 3543},
+    {"BOOMERANGS", 0},
+    {"Wooden Boomerang", 284},
+    {"Enchanted Boomerang", 55},
+    {"Shroomerang", 4764},
+    {"Ice Boomerang", 670},
+    {"Thorn Chakram", 191},
+    {"Fruitcake Chakram", 1918},
+    {"Bloody Machete", 1825},
+    {"Flamarang", 119},
+    {"Flying Knife", 3030},
+    {"FLAILS", 0},
+    {"Ball O' Hurt", 162},
+    {"The Meatball", 801},
+    {"Blue Moon", 163},
+    {"Chain Knife", 1325},
+    {"Sunfury", 220},
+    {"Dao of Pow", 389},
+    {"Anchor", 2424},
+    {"Chain Guillotines", 3012},
+    {"Flower Pow", 1259},
+    {"Scourge of the Corruptor", 1571},
+    {"Flairon", 2611},
+    {"OTHER", 0},
+    {"Vampire Knives", 1569},
+    {"Ham Bat", 5096},
 };
-static const int kSwordWeaponsCount = sizeof(kSwordWeapons) / sizeof(SummonEntry);
+static const int kMeleeWeaponsCount = sizeof(kMeleeWeapons) / sizeof(SummonEntry);
 
 static const SummonEntry kRangedWeapons[] = {
-    {"Wooden Bow", 39}, {"Blowpipe", 281}, {"Iron Bow", 99},
-    {"Musket", 96}, {"Flintlock Pistol", 95}, {"Boomstick", 964},
-    {"Minishark", 98}, {"Demon Bow", 44}, {"Tendon Bow", 796},
-    {"Gold Bow", 3516}, {"Handgun", 164}, {"Phoenix Blaster", 219},
-    {"Clockwork Assault Rifle", 434}, {"Hellwing Bow", 3019}, {"Molten Fury", 120},
-    {"Onyx Blaster", 3788}, {"Dart Pistol", 3007}, {"Dart Rifle", 3008},
-    {"Megashark", 533}, {"Tactical Shotgun", 679}, {"Venus Magnum", 1255},
-    {"Sniper Rifle", 1254}, {"Chain Gun", 1929}, {"Tsunami", 2624},
-    {"Daedalus Stormbow", 3029}, {"Candy Corn Rifle", 1782}, {"Elf Melter", 1910},
-    {"Super Star Shooter", 4060}, {"Electrosphere Launcher", 2796}, {"Star Cannon", 197},
-    {"Phantasm", 3540}, {"Vortex Beater", 3475}, {"S.D.M.G.", 1553},
-    {"Snowman Cannon", 1946}
+    {"BOWS", 0},
+    {"Wooden Bow", 39},
+    {"Boreal Wood Bow", 2747},
+    {"Palm Wood Bow", 2515},
+    {"Rich Mahogany Bow", 658},
+    {"Ebonwood Bow", 655},
+    {"Shadewood Bow", 923},
+    {"Copper Bow", 3504},
+    {"Tin Bow", 3498},
+    {"Iron Bow", 99},
+    {"Lead Bow", 3492},
+    {"Silver Bow", 3510},
+    {"Tungsten Bow", 3486},
+    {"Gold Bow", 3516},
+    {"Platinum Bow", 3480},
+    {"Demon Bow", 44},
+    {"Tendon Bow", 796},
+    {"Blood Rain Bow", 4381},
+    {"The Bee's Knees", 2888},
+    {"Hellwing Bow", 3019},
+    {"Molten Fury", 120},
+    {"Daedalus Stormbow", 3029},
+    {"Tsunami", 2624},
+    {"Phantasm", 3540},
+    {"REPEATERS", 0},
+    {"Hallowed Repeater", 578},
+    {"Cobalt Repeater", 435},
+    {"Mythril Repeater", 436},
+    {"Adamantite Repeater", 481},
+    {"Titanium Repeater", 1201},
+    {"Chlorophyte Shotbow", 1229},
+    {"GUNS", 0},
+    {"Musket", 96},
+    {"Flintlock Pistol", 95},
+    {"Boomstick", 964},
+    {"The Undertaker", 800},
+    {"Revolver", 2269},
+    {"Minishark", 98},
+    {"Handgun", 164},
+    {"Phoenix Blaster", 219},
+    {"Onyx Blaster", 3788},
+    {"Clockwork Assault Rifle", 434},
+    {"Megashark", 533},
+    {"Shotgun", 534},
+    {"Gatligator", 2270},
+    {"Uzi", 1265},
+    {"Venus Magnum", 1255},
+    {"Tactical Shotgun", 679},
+    {"Sniper Rifle", 1254},
+    {"Chain Gun", 1929},
+    {"Xenopopper", 2797},
+    {"S.D.M.G.", 1553},
+    {"LAUNCHERS + OTHER", 0},
+    {"Blowpipe", 281},
+    {"Dart Pistol", 3007},
+    {"Dart Rifle", 3008},
+    {"Grenade Launcher", 758},
+    {"Rocket Launcher", 759},
+    {"Proximity Mine Launcher", 760},
+    {"Nail Gun", 3107},
+    {"Flamethrower", 506},
+    {"Elf Melter", 1910},
+    {"Candy Corn Rifle", 1782},
+    {"Super Star Shooter", 4060},
+    {"Star Cannon", 197},
+    {"Stake Launcher", 1835},
+    {"Electrosphere Launcher", 2796},
+    {"Snowman Cannon", 1946},
 };
 static const int kRangedWeaponsCount = sizeof(kRangedWeapons) / sizeof(SummonEntry);
 
 static const SummonEntry kMagicWeapons[] = {
-    {"Wand of Sparking", 3069}, {"Amethyst Staff", 739}, {"Topaz Staff", 740},
-    {"Sapphire Staff", 741}, {"Emerald Staff", 742}, {"Ruby Staff", 743},
-    {"Diamond Staff", 744}, {"Water Bolt", 165}, {"Bee Gun", 1121},
-    {"Flower of Fire", 112}, {"Space Gun", 127}, {"Demon Scythe", 272},
-    {"Flower of Frost", 1264}, {"Crystal Storm", 518}, {"Cursed Flames", 519},
-    {"Golden Shower", 1336}, {"Crystal Serpent", 3209}, {"Rainbow Rod", 495},
-    {"Shadowbeam Staff", 1444}, {"Inferno Fork", 1445}, {"Bat Scepter", 1801},
-    {"Nimbus Rod", 1244}, {"Magnet Sphere", 1266}, {"Spectre Staff", 1446},
-    {"Razorpine", 1930}, {"Bubble Gun", 2623}, {"Blizzard Staff", 1931},
-    {"Nebula Arcanum", 3476}, {"Nebula Blaze", 3542}, {"Last Prism", 3541}
+    {"Wand of Sparking", 3069},
+    {"Amethyst Staff", 739},
+    {"Topaz Staff", 740},
+    {"Sapphire Staff", 741},
+    {"Emerald Staff", 742},
+    {"Ruby Staff", 743},
+    {"Diamond Staff", 744},
+    {"Vilethorn", 64},
+    {"Magic Missile", 113},
+    {"Aqua Scepter", 157},
+    {"Water Bolt", 165},
+    {"Demon Scythe", 272},
+    {"Bee Gun", 1121},
+    {"Space Gun", 127},
+    {"Nettle Burst", 788},
+    {"Flower of Fire", 112},
+    {"Flower of Frost", 1264},
+    {"Crystal Storm", 518},
+    {"Cursed Flames", 519},
+    {"Golden Shower", 1336},
+    {"Crystal Serpent", 3209},
+    {"Rainbow Rod", 495},
+    {"Nimbus Rod", 1244},
+    {"Magnet Sphere", 1266},
+    {"Shadowbeam Staff", 1444},
+    {"Inferno Fork", 1445},
+    {"Unholy Trident", 683},
+    {"Bat Scepter", 1801},
+    {"Razorpine", 1930},
+    {"Bubble Gun", 2623},
+    {"Blizzard Staff", 1931},
+    {"Spectre Staff", 1446},
+    {"Crystal Vile Shard", 3051},
+    {"Toxic Flask", 3105},
+    {"Spirit Flame", 3779},
+    {"Nebula Arcanum", 3476},
+    {"Nebula Blaze", 3542},
+    {"Lunar Flare", 3570},
+    {"Last Prism", 3541},
 };
 static const int kMagicWeaponsCount = sizeof(kMagicWeapons) / sizeof(SummonEntry);
 
 static const SummonEntry kMinionWeapons[] = {
-    {"Slime Staff", 1309}, {"Flinx Staff", 5069}, {"Hornet Staff", 2364},
-    {"Imp Staff", 2365}, {"Spider Staff", 2551}, {"Queen Spider Staff", 2366},
-    {"Optic Staff", 2535}, {"Pirate Staff", 2584}, {"Pygmy Staff", 1157},
-    {"Raven Staff", 1802}, {"Deadly Sphere Staff", 3249}, {"Xeno Staff", 2749},
-    {"Staff of the Frost Hydra", 1572}, {"Stardust Dragon Staff", 3531},
-    {"Stardust Cell Staff", 3474}, {"Rainbow Crystal Staff", 3571}
+    {"Slime Staff", 1309},
+    {"Flinx Staff", 5069},
+    {"Hornet Staff", 2364},
+    {"Imp Staff", 2365},
+    {"Spider Staff", 2551},
+    {"Queen Spider Staff", 2366},
+    {"Optic Staff", 2535},
+    {"Pirate Staff", 2584},
+    {"Pygmy Staff", 1157},
+    {"Raven Staff", 1802},
+    {"Deadly Sphere Staff", 3249},
+    {"Xeno Staff", 2749},
+    {"Staff of the Frost Hydra", 1572},
+    {"Stardust Dragon Staff", 3531},
+    {"Stardust Cell Staff", 3474},
+    {"Rainbow Crystal Staff", 3571},
+    {"Sanguine Staff", 4269},
 };
 static const int kMinionWeaponsCount = sizeof(kMinionWeapons) / sizeof(SummonEntry);
 
@@ -2661,30 +2863,50 @@ static void DrawNavIcon(ImDrawList* dl, const ImVec2& c, int id, ImU32 col) {
         dl->AddLine(ImVec2(c.x - 6.8f, c.y - 2.0f), ImVec2(c.x + 6.8f, c.y - 2.0f), col, 1.7f);
         dl->AddLine(ImVec2(c.x - 2.0f, c.y - 6.8f), ImVec2(c.x - 2.0f, c.y - 2.0f), col, 1.7f);
         break;
-    case 4: // Summon: sparkle
-        dl->AddLine(ImVec2(c.x, c.y - 8.5f), ImVec2(c.x, c.y + 8.5f), col, 2.0f);
-        dl->AddLine(ImVec2(c.x - 8.5f, c.y), ImVec2(c.x + 8.5f, c.y), col, 2.0f);
-        dl->AddLine(ImVec2(c.x - 4.5f, c.y - 4.5f), ImVec2(c.x + 4.5f, c.y + 4.5f), col, 1.5f);
-        dl->AddLine(ImVec2(c.x + 4.5f, c.y - 4.5f), ImVec2(c.x - 4.5f, c.y + 4.5f), col, 1.5f);
-        break;
-    case 5: // Sword: chuoi kiem
-        dl->AddLine(ImVec2(c.x - 7.0f, c.y + 7.0f), ImVec2(c.x + 7.0f, c.y - 7.0f), col, 2.2f);
-        dl->AddLine(ImVec2(c.x - 3.0f, c.y + 5.0f), ImVec2(c.x + 3.0f, c.y - 1.0f), col, 1.4f);
-        break;
-    case 6: // Ranged: cung va ten
-        dl->AddCircle(c, 8.0f, col, 16, 1.8f);
-        dl->AddLine(ImVec2(c.x - 7.0f, c.y + 6.5f), ImVec2(c.x + 7.0f, c.y - 6.5f), col, 1.4f);
-        break;
-    case 7: // Magic: sao 8 canh
+    case 4: { // NPC: nha
+        dl->AddTriangleFilled(ImVec2(c.x, c.y - 8.5f), ImVec2(c.x - 8.5f, c.y - 1.0f), ImVec2(c.x + 8.5f, c.y - 1.0f), col);
+        dl->AddRectFilled(ImVec2(c.x - 6.0f, c.y - 1.0f), ImVec2(c.x + 6.0f, c.y + 8.0f), col, 2.0f);
+        break; }
+    case 5: { // Bound NPC: nguoi + xich
+        dl->AddCircle(ImVec2(c.x, c.y - 4.0f), 3.2f, col, 14, 1.8f);
+        dl->AddLine(ImVec2(c.x, c.y - 0.5f), ImVec2(c.x, c.y + 8.5f), col, 1.8f);
+        dl->AddCircle(ImVec2(c.x + 5.5f, c.y + 3.5f), 2.6f, col, 12, 1.4f);
+        break; }
+    case 6: { // Boss: vuong mien
+        dl->AddRectFilled(ImVec2(c.x - 8.0f, c.y + 2.0f), ImVec2(c.x + 8.0f, c.y + 8.0f), col, 1.5f);
+        dl->AddTriangleFilled(ImVec2(c.x - 8.0f, c.y + 2.0f), ImVec2(c.x - 8.0f, c.y - 7.0f), ImVec2(c.x - 2.5f, c.y + 1.0f), col);
+        dl->AddTriangleFilled(ImVec2(c.x + 8.0f, c.y + 2.0f), ImVec2(c.x + 8.0f, c.y - 7.0f), ImVec2(c.x + 2.5f, c.y + 1.0f), col);
+        dl->AddTriangleFilled(ImVec2(c.x - 3.0f, c.y + 1.5f), ImVec2(c.x, c.y - 8.0f), ImVec2(c.x + 3.0f, c.y + 1.5f), col);
+        break; }
+    case 7: { // Enemies: dau lau
+        dl->AddCircle(c, 7.5f, col, 18, 1.8f);
+        dl->AddCircleFilled(ImVec2(c.x - 3.0f, c.y - 1.5f), 1.8f, col, 10);
+        dl->AddCircleFilled(ImVec2(c.x + 3.0f, c.y - 1.5f), 1.8f, col, 10);
+        dl->AddLine(ImVec2(c.x - 2.5f, c.y + 5.0f), ImVec2(c.x - 2.5f, c.y + 7.5f), col, 1.4f);
+        dl->AddLine(ImVec2(c.x, c.y + 5.0f), ImVec2(c.x, c.y + 7.5f), col, 1.4f);
+        dl->AddLine(ImVec2(c.x + 2.5f, c.y + 5.0f), ImVec2(c.x + 2.5f, c.y + 7.5f), col, 1.4f);
+        break; }
+    case 8: { // Melee: kiem 2 lua
+        dl->AddLine(ImVec2(c.x - 6.5f, c.y + 6.5f), ImVec2(c.x + 7.5f, c.y - 7.5f), col, 2.2f);
+        dl->AddLine(ImVec2(c.x - 4.5f, c.y + 2.5f), ImVec2(c.x - 1.0f, c.y + 6.0f), col, 1.6f);
+        dl->AddLine(ImVec2(c.x + 1.5f, c.y - 2.0f), ImVec2(c.x + 5.0f, c.y + 1.5f), col, 1.6f);
+        break; }
+    case 9: { // Ranged: cung + ten
+        dl->AddCircle(ImVec2(c.x + 2.5f, c.y), 7.5f, col, 14, 1.8f);
+        dl->AddLine(ImVec2(c.x + 2.5f, c.y - 7.5f), ImVec2(c.x + 2.5f, c.y + 7.5f), col, 1.3f);
+        dl->AddLine(ImVec2(c.x - 7.5f, c.y), ImVec2(c.x + 5.5f, c.y), col, 1.5f);
+        break; }
+    case 10: { // Magic: sao 8 canh
         dl->AddLine(ImVec2(c.x, c.y - 8.0f), ImVec2(c.x, c.y + 8.0f), col, 1.8f);
         dl->AddLine(ImVec2(c.x - 8.0f, c.y), ImVec2(c.x + 8.0f, c.y), col, 1.8f);
         dl->AddLine(ImVec2(c.x - 5.5f, c.y - 5.5f), ImVec2(c.x + 5.5f, c.y + 5.5f), col, 1.3f);
         dl->AddLine(ImVec2(c.x + 5.5f, c.y - 5.5f), ImVec2(c.x - 5.5f, c.y + 5.5f), col, 1.3f);
-        break;
-    case 8: // Minion: 2 vong sat canh
-        dl->AddCircle(ImVec2(c.x - 3.5f, c.y + 2.0f), 4.5f, col, 14, 1.7f);
-        dl->AddCircle(ImVec2(c.x + 4.0f, c.y - 2.5f), 3.2f, col, 12, 1.5f);
-        break;
+        break; }
+    case 11: { // Minion: tri soi qua qua
+        dl->AddLine(ImVec2(c.x, c.y + 8.5f), ImVec2(c.x, c.y - 2.0f), col, 1.8f);
+        dl->AddCircleFilled(ImVec2(c.x, c.y - 5.5f), 3.8f, col, 14);
+        dl->AddCircle(ImVec2(c.x - 4.5f, c.y + 4.0f), 2.2f, col, 10, 1.3f);
+        break; }
     }
 }
 
@@ -3469,12 +3691,24 @@ static void RescueStuckTownNpcs(void) {
     g_in_esp_scan = 0;
 }
 
-// v3.57: luoi nut vu khi — bam tra item vao slot trong cua inventory
+// v3.58: luoi nut vu khi — id = 0 la dong TIEU DE NHOM (SWORDS/YOYOS/...),
+// bam nut tra item vao slot trong dau tien cua inventory. Moi tab 1 mau trang.
 static void DrawWeaponTab(const SummonEntry* entries, int count, ImU32 col) {
     float spacing = 6.0f;
     float col_w = (ImGui::GetContentRegionAvail().x - spacing) * 0.5f;
     if (col_w < 100.0f) col_w = 100.0f;
+    bool pair_open = false;
     for (int i = 0; i < count; i++) {
+        if (entries[i].id == 0) {  // tieu de nhom
+            ImDrawList* dlt = ImGui::GetWindowDrawList();
+            ImFont* bf = g_font_bold ? g_font_bold : ImGui::GetFont();
+            ImVec2 tp = ImGui::GetCursorScreenPos();
+            AddTextCrisp(dlt, bf, 19.0f, ImVec2(tp.x + 4.0f, tp.y + 3.0f),
+                         IM_COL32(224, 232, 246, 240), entries[i].name, true);
+            ImGui::Dummy(ImVec2(col_w * 2.0f + spacing, 27.0f));
+            pair_open = false;
+            continue;
+        }
         ImGui::PushID(i);
         bool clicked = SummonButton(entries[i].name, ImVec2(col_w, 58), 22.0f, col);
         if (clicked && !UiTapBlocked()) {
@@ -3484,13 +3718,18 @@ static void DrawWeaponTab(const SummonEntry* entries, int count, ImU32 col) {
             LOGI("Give: %s id=%d %s", entries[i].name, entries[i].id, ok ? "OK" : "FAIL");
         }
         ImGui::PopID();
-        if (i % 2 == 0 && i + 1 < count) ImGui::SameLine(0, spacing);
+        if (!pair_open && i + 1 < count && entries[i + 1].id != 0) {
+            ImGui::SameLine(0, spacing);
+            pair_open = true;
+        } else {
+            pair_open = false;
+        }
     }
 }
 
-static void DrawSummonTab() {
+static void DrawSummonTab(int which) {
     static double s_rescue_last = 0.0;
-    if (g_rescue_enabled && ImGui::GetTime() - s_rescue_last >= 0.4) {
+    if (which == 0 && g_rescue_enabled && ImGui::GetTime() - s_rescue_last >= 0.4) {
         s_rescue_last = ImGui::GetTime();
         RescueStuckTownNpcs();
     }
@@ -3553,21 +3792,24 @@ static void DrawSummonTab() {
         if (i % 2 == 0 && i + 1 < count) ImGui::SameLine(0, spacing);
     }
 };
-    BeginPanel("TOWN NPCs", IM_COL32(0, 220, 170, 255));
-    Grid(kSummonTown, kSummonTownCount, true, false, UI_SUMMON_BTN);
-    EndPanel();
-
-    BeginPanel("BOUND NPCs", IM_COL32(180, 220, 120, 255));
-    Grid(kSummonBound, kSummonBoundCount, false, false, UI_SUMMON_BTN);
-    EndPanel();
-
-    BeginPanel("BOSSES", IM_COL32(255, 100, 150, 255));
-    Grid(kSummonBoss, kSummonBossCount, false, true, UI_SUMMON_BTN);
-    EndPanel();
-
-    BeginPanel("ENEMIES", IM_COL32(255, 165, 70, 255));
-    Grid(kSummonEnemy, kSummonEnemyCount, false, false, UI_SUMMON_BTN);
-    EndPanel();
+    // v3.58: moi tab chi 1 nhom, cung mau trang UI_SUMMON_BTN
+    if (which == 0) {
+        BeginPanel("TOWN NPC", UI_SUMMON_BTN);
+        Grid(kSummonTown, kSummonTownCount, true, false, UI_SUMMON_BTN);
+        EndPanel();
+    } else if (which == 1) {
+        BeginPanel("BOUND NPC", UI_SUMMON_BTN);
+        Grid(kSummonBound, kSummonBoundCount, false, false, UI_SUMMON_BTN);
+        EndPanel();
+    } else if (which == 2) {
+        BeginPanel("BOSS", UI_SUMMON_BTN);
+        Grid(kSummonBoss, kSummonBossCount, false, true, UI_SUMMON_BTN);
+        EndPanel();
+    } else if (which == 3) {
+        BeginPanel("ENEMIES", UI_SUMMON_BTN);
+        Grid(kSummonEnemy, kSummonEnemyCount, false, false, UI_SUMMON_BTN);
+        EndPanel();
+    }
 }
 
 static void RunESP() {
@@ -4020,12 +4262,12 @@ static void DrawMenu() {
         auto NavItem = [&](const char* label, int id, const char* group) {
         if (group && group[0]) {
             AddTextCrisp(dl, bfont, 15.0f, ImVec2(sb_min.x + 15, nav_y + 2), IM_COL32(205, 224, 255, 235), group, true);
-            nav_y += 23.0f;
+            nav_y += 20.0f;
         }
-        ImVec2 bmin(sb_min.x + 8.0f, nav_y), bmax(sb_min.x + sidebar_w - 8.0f, nav_y + 44.0f);
+        ImVec2 bmin(sb_min.x + 8.0f, nav_y), bmax(sb_min.x + sidebar_w - 8.0f, nav_y + 36.0f);
         ImGui::SetCursorPos(ImVec2(bmin.x - p.x, bmin.y - p.y));
         ImGui::PushID(1000 + id);
-        bool pressed = ImGui::InvisibleButton(label, ImVec2(bmax.x - bmin.x, 44.0f));
+        bool pressed = ImGui::InvisibleButton(label, ImVec2(bmax.x - bmin.x, 36.0f));
         ImGui::PopID();
         bool hov = ImGui::IsItemHovered();
         bool on = (current_tab == id);
@@ -4042,18 +4284,21 @@ static void DrawMenu() {
         float fs2 = 21.5f;
         ImVec2 tsz2 = bfont->CalcTextSizeA(fs2, 100000.0f, 0.0f, label);
         AddTextCrisp(dl, bfont, fs2, ImVec2(bmin.x + 42.0f, (bmin.y + bmax.y - tsz2.y) * 0.5f), text_col, label, true);
-        nav_y = bmax.y + 5.0f;
+        nav_y = bmax.y + 4.0f;
         if (pressed) current_tab = id;
     };
     NavItem("ESP", 0, "VISUALS");
     NavItem("Player", 1, "Players");
     NavItem("Function", 2, "MISC");
     NavItem("Item", 3, nullptr);
-    NavItem("Summon", 4, "SPAWN");
-    NavItem("Sword", 5, nullptr);
-    NavItem("Ranged", 6, nullptr);
-    NavItem("Magic", 7, nullptr);
-    NavItem("Minion", 8, nullptr);
+    NavItem("NPC", 4, "SPAWN");
+    NavItem("Bound", 5, nullptr);
+    NavItem("Boss", 6, nullptr);
+    NavItem("Enemies", 7, nullptr);
+    NavItem("Melee", 8, "WEAPONS");
+    NavItem("Ranged", 9, nullptr);
+    NavItem("Magic", 10, nullptr);
+    NavItem("Minion", 11, nullptr);
     // footer chip giong ECSTACY: ICON MENU (3 gach ngang — giong icon cua qua bong)
     {
         float fy = sb_max.y - 52.0f;
@@ -4068,7 +4313,7 @@ static void DrawMenu() {
                                   IM_COL32(235, 240, 255, 235), 1.5f);
             }
             AddTextShadowed(dl, bfont, 16.0f, ImVec2(sb_min.x + 52.0f, fy + 4.0f), UI_TEXT, "Terraria");
-            AddTextShadowed(dl, font, 13.0f, ImVec2(sb_min.x + 52.0f, fy + 25.0f), UI_TEXT_DIM, "Mod v3.57");
+            AddTextShadowed(dl, font, 13.0f, ImVec2(sb_min.x + 52.0f, fy + 25.0f), UI_TEXT_DIM, "Mod v3.58");
         }
     }
 
@@ -4215,25 +4460,28 @@ if (g_scroll_momentum && !down) {
             ImGui::TextDisabled("Item Settings - Coming soon");
             EndPanel();
         }
-        else if (current_tab == 4) { DrawSummonTab(); }
-        else if (current_tab == 5) {
-            BeginPanel("SWORD - MELEE", IM_COL32(255, 100, 100, 255));
-            DrawWeaponTab(kSwordWeapons, kSwordWeaponsCount, IM_COL32(255, 100, 100, 255));
-            EndPanel();
-        }
-        else if (current_tab == 6) {
-            BeginPanel("RANGED - BOW / GUN", IM_COL32(100, 200, 255, 255));
-            DrawWeaponTab(kRangedWeapons, kRangedWeaponsCount, IM_COL32(100, 200, 255, 255));
-            EndPanel();
-        }
-        else if (current_tab == 7) {
-            BeginPanel("MAGIC", IM_COL32(170, 120, 255, 255));
-            DrawWeaponTab(kMagicWeapons, kMagicWeaponsCount, IM_COL32(170, 120, 255, 255));
-            EndPanel();
-        }
+        else if (current_tab == 4) { DrawSummonTab(0); }
+        else if (current_tab == 5) { DrawSummonTab(1); }
+        else if (current_tab == 6) { DrawSummonTab(2); }
+        else if (current_tab == 7) { DrawSummonTab(3); }
         else if (current_tab == 8) {
-            BeginPanel("MINION - SUMMON", IM_COL32(120, 255, 170, 255));
-            DrawWeaponTab(kMinionWeapons, kMinionWeaponsCount, IM_COL32(120, 255, 170, 255));
+            BeginPanel("MELEE", UI_SUMMON_BTN);
+            DrawWeaponTab(kMeleeWeapons, kMeleeWeaponsCount, UI_SUMMON_BTN);
+            EndPanel();
+        }
+        else if (current_tab == 9) {
+            BeginPanel("RANGED", UI_SUMMON_BTN);
+            DrawWeaponTab(kRangedWeapons, kRangedWeaponsCount, UI_SUMMON_BTN);
+            EndPanel();
+        }
+        else if (current_tab == 10) {
+            BeginPanel("MAGIC", UI_SUMMON_BTN);
+            DrawWeaponTab(kMagicWeapons, kMagicWeaponsCount, UI_SUMMON_BTN);
+            EndPanel();
+        }
+        else if (current_tab == 11) {
+            BeginPanel("MINION", UI_SUMMON_BTN);
+            DrawWeaponTab(kMinionWeapons, kMinionWeaponsCount, UI_SUMMON_BTN);
             EndPanel();
         }
         ImGui::Unindent(4);
@@ -4329,7 +4577,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v3.57 weapons-tabs + aim-fix (2026-12-23) ===");
+    LOGI("=== native-lib v3.58 summon-4tabs melee-groups aim-fast (2026-12-23) ===");
     return JNI_VERSION_1_6;
 }
 
