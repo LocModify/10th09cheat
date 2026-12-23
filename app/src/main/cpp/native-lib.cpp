@@ -50,6 +50,7 @@ static GLuint g_icon_texture = 0;
 
 static bool menu_disabled = false;
 static bool menu_open = true;
+static float g_menu_rect[4] = {0, 0, 0, 0};   // x0 y0 x1 y1
 static bool show_ball = true;
 static bool show_exit_confirm = false;
 
@@ -78,7 +79,7 @@ static volatile uint64_t g_aim_pos_atomic = 0;    // toa do world target (2 floa
 static volatile int32_t  g_aim_valid_atomic = 0;  // 1 = co target hop le
 // v3.56: du doan huong di chuyen tu dong — GOP CHUNG VAO Aimbot (khong UI).
 // Ban kinh ngam la hang so noi bo. Thong so ten de tinh lead:
-static float g_aim_range_px = 1920.0f;            // ban kinh ngam (px, 1920 = 32 tiles)
+static float g_aim_range_px = 2800.0f;            // ban kinh ngam (px, 1920 = 32 tiles)
 static float g_aim_pred_scr_x = 0.0f, g_aim_pred_scr_y = 0.0f;  // reticle: diem du doan cua dich
 static float g_aim_mouse_scr_x = 0.0f, g_aim_mouse_scr_y = 0.0f;  // v3.59: diem ngam ballistic cho chuot
 static void* g_f_vel = nullptr;                   // NPC.velocity (Vector2)
@@ -101,6 +102,7 @@ static bool    g_aim_hook_done = false;
 
 // marker (chi render thread dung)
 static bool g_aim_enabled = false;   // Aimbot
+static bool g_aim_wall = false;      // ban ca dich sau tuong
 static bool g_aim_draw = true;       // ve khung do + duong ngam
 static float g_aim_scr_x = 0.0f, g_aim_scr_y = 0.0f;     // screen pos target
 static float g_aim_scr_w = 0.0f, g_aim_scr_h = 0.0f;     // kich thuoc box target
@@ -275,8 +277,8 @@ static const ImU32 UI_ACCENT_CYAN = IM_COL32(25, 195, 255, 255);    // #19c3ff (
 static const ImU32 UI_ACCENT_PINK = IM_COL32(255, 79, 154, 255);    // #ff4f9a (orb demo)
 static const ImU32 UI_TRACK_ON    = IM_COL32(214, 226, 248, 255);   // switch ON: trang-xanh sang nhu demo
 static const ImU32 UI_TEXT        = IM_COL32(255, 255, 255, 255);  // v3.37: trang TINH — chu sang hon, ro hon
-static const ImU32 UI_TEXT_MUTED  = IM_COL32(255, 255, 255, 205);  // v3.37: 150 -> 205
-static const ImU32 UI_TEXT_DIM    = IM_COL32(255, 255, 255, 150);  // v3.37: 100 -> 150
+static const ImU32 UI_TEXT_MUTED  = IM_COL32(255, 255, 255, 240);  // v3.37: 150 -> 205
+static const ImU32 UI_TEXT_DIM    = IM_COL32(255, 255, 255, 215);  // v3.37: 100 -> 150
 static const ImU32 UI_BORDER      = IM_COL32(255, 255, 255, 46);
 static const ImU32 UI_PANEL_BG    = IM_COL32(14, 17, 28, 64);    // v3.36: kinh toi rat nhe — game hien ro xuyen qua
 static const ImU32 UI_PANEL_BD    = IM_COL32(255, 255, 255, 32);
@@ -1786,11 +1788,22 @@ static bool AimRayClear(float x0, float y0, float x1, float y1) {
     }
     return true;
 }
+// dich bat tu / dang mien sat thuong: ban vao khong mat mau
+static bool AimImmune(void* npc) {
+    static void *f_no = nullptr, *f_im = nullptr;
+    if (!f_no && g_npc_class) f_no = il2::find_field_fuzzy(g_npc_class, "dontTakeDamage");
+    if (!f_im && g_npc_class) f_im = il2::find_field_fuzzy(g_npc_class, "immortal");
+    uint8_t a = 0, b = 0;
+    if (f_no) ReadU8(npc, f_no, &a);
+    if (f_im) ReadU8(npc, f_im, &b);
+    return a || b;
+}
 // thay duoc = nam trong man hinh va ho tam hoac dinh dau
 static bool AimCanSee(float pcx, float pcy, float wx, float wy, float h, V2 cam, float zx, float zy) {
     ImVec2 ds = ImGui::GetIO().DisplaySize;
     float sx = (wx - cam.x) * zx, sy = (wy - cam.y) * zy;
-    if (sx < 0.0f || sy < 0.0f || sx > ds.x || sy > ds.y) return false;
+    if (sx < -200.0f || sy < -200.0f || sx > ds.x + 200.0f || sy > ds.y + 200.0f) return false;
+    if (g_aim_wall) return true;
     return AimRayClear(pcx, pcy, wx, wy) || AimRayClear(pcx, pcy, wx, wy - h * 0.4f);
 }
 
@@ -1901,7 +1914,7 @@ static void AimScan(void) {
                                 float ddx = wx - pcx, ddy = wy - pcy;
                                 float hys = g_aim_range_px * 1.3f;
                                 if (ddx * ddx + ddy * ddy < hys * hys &&
-                                    AimCanSee(pcx, pcy, wx, wy, (float)h, cam, zx, zy)) {
+                                    !AimImmune(npc) && AimCanSee(pcx, pcy, wx, wy, (float)h, cam, zx, zy)) {
                                     best_d2 = ddx * ddx + ddy * ddy;
                                     bi = s_lock_i;
                                     bwx = wx; bwy = wy;
@@ -1953,7 +1966,7 @@ static void AimScan(void) {
             float d2 = dx * dx + dy * dy;
             // v3.55: khi da khoa dich, chi doi neu dich moi gan hon 2.5 lan
             float switch_d2 = (bi >= 0) ? best_d2 * 0.65f : best_d2;
-            if (d2 < switch_d2 && AimCanSee(pcx, pcy, wx, wy, (float)h, cam, zx, zy)) {
+            if (d2 < switch_d2 && !AimImmune(npc) && AimCanSee(pcx, pcy, wx, wy, (float)h, cam, zx, zy)) {
                 best_d2 = d2; bi = i;
                 bwx = wx; bwy = wy; bww = (float)w; bwh = (float)h;
                 if (g_f_vel) { V2 vel = {0.0f, 0.0f}; ReadF2(npc, g_f_vel, &vel); bvx = vel.x; bvy = vel.y; }
@@ -2295,6 +2308,10 @@ static void DedupeEspTargets(float zoom) {
 for (int i = 0; i < n; i++) {
     int32_t id = g_esp_targets[i].net_id;
     int g = (id > 0) ? EspGroupHead(id) : -1;
+    static const int16_t kWorm[][2] = {{7,9},{10,12},{13,15},{39,41},{87,92},{95,97},{98,100},
+        {117,119},{134,136},{402,404},{412,414},{454,459},{510,512},{513,515},{621,623}};
+    for (const auto& r : kWorm)
+        if (id >= r[0] && id <= r[1]) { g = r[0]; break; }
     if (g < 0) g = WormNameGroup(g_esp_targets[i].name);   // v3.51: fallback theo tên
     grp[i] = g;
 }
@@ -2347,6 +2364,9 @@ if (now_l - s_last_log > 5.0) {
             }
         }
         EspTarget& sref = g_esp_targets[seed];
+        for (int j = 0; j < n; j++)   // hien mau cua khuc bi mat mau nhieu nhat
+            if (grp[j] == grp[seed] && g_esp_targets[j].maxhp == sref.maxhp && g_esp_targets[j].hp < sref.hp)
+                sref.hp = g_esp_targets[j].hp;
         sref.cx = (minX + maxX) * 0.5f;
         sref.cy = (minY + maxY) * 0.5f;
         sref.w = maxX - minX;
@@ -2863,9 +2883,9 @@ static bool SummonButton(const char* label, ImVec2 size, float fontSize, ImU32 b
     ImVec2 a(bb.Min.x + in, bb.Min.y + in), b(bb.Max.x - in, bb.Max.y - in);
     const float r = 14.0f;
     // kinh trang sang, cung tong voi menu
-    dl->AddRectFilled(a, b, IM_COL32(255, 255, 255, down ? 110 : 62), r);
+    dl->AddRectFilled(a, b, IM_COL32(255, 255, 255, down ? 90 : 36), r);
     if (flash > 0.0f) dl->AddRectFilled(a, b, IM_COL32(255, 255, 255, (int)(90.0f * flash)), r);
-    dl->AddRect(a, b, IM_COL32(255, 255, 255, down ? 230 : 135), r, 0, 1.4f);
+    dl->AddRect(a, b, IM_COL32(255, 255, 255, down ? 230 : 150), r, 0, 1.4f);
     ImFont* f = g_font_bold ? g_font_bold : ImGui::GetFont();
     float room = (b.x - a.x) - 20.0f;
     ImVec2 ts = f->CalcTextSizeA(fontSize, 100000.0f, 0.0f, label);
@@ -2905,7 +2925,14 @@ static void EndPanel() {
 
 static void DrawNavIcon(ImDrawList* dl, const ImVec2& c, int id, ImU32 col) {
     if (!dl) return;
-    const ImU32 dark = IM_COL32(10, 13, 22, 255);  // mau "khoet" cho chi tiet
+    static const ImU32 kBadge[] = {
+        IM_COL32(52,152,219,255), IM_COL32(155,89,182,255), IM_COL32(26,188,156,255), IM_COL32(230,126,34,255),
+        IM_COL32(46,174,96,255),  IM_COL32(127,140,160,255), IM_COL32(214,60,75,255),  IM_COL32(120,90,200,255),
+        IM_COL32(204,110,50,255), IM_COL32(60,160,90,255),  IM_COL32(72,105,225,255), IM_COL32(200,80,160,255)};
+    const ImU32 dark = kBadge[(unsigned)id % 12u];   // mau "khoet" trung voi nen icon
+    col = IM_COL32(255, 255, 255, 255);
+    dl->AddRectFilled(ImVec2(c.x - 14.0f, c.y - 14.0f), ImVec2(c.x + 14.0f, c.y + 14.0f), dark, 9.0f);
+    dl->AddRect(ImVec2(c.x - 14.0f, c.y - 14.0f), ImVec2(c.x + 14.0f, c.y + 14.0f), IM_COL32(255, 255, 255, 110), 9.0f, 0, 1.0f);
     switch (id) {
     case 0: { // ESP: mat
         ImVec2 e[6] = {
@@ -4067,7 +4094,7 @@ static void init_imgui() {
         io.MouseDragThreshold = 5.0f;
         ImFontConfig font_config;
         font_config.OversampleH = 3; font_config.OversampleV = 3;
-        font_config.PixelSnapH = true; font_config.FontDataOwnedByAtlas = false;
+        font_config.PixelSnapH = true; font_config.RasterizerMultiply = 1.15f; font_config.FontDataOwnedByAtlas = false;
         LoadSystemFont();
         if (!g_font_data.empty()) {
             ImFont* f = io.Fonts->AddFontFromMemoryTTF(g_font_data.data(), g_font_data.size(), 32.0f, &font_config);
@@ -4080,6 +4107,7 @@ static void init_imgui() {
         LoadBoldFont();
         if (!g_font_bold_data.empty())
             g_font_bold = io.Fonts->AddFontFromMemoryTTF(g_font_bold_data.data(), g_font_bold_data.size(), 32.0f, &font_config);
+        if (g_font_bold) io.FontDefault = g_font_bold;
         ImGuiStyle& style = ImGui::GetStyle();
         // v3.33: ECSTACY glass theme — bo tron lon hon
         style.WindowRounding = 24.0f; style.ChildRounding = 18.0f; style.FrameRounding = 12.0f;
@@ -4278,6 +4306,10 @@ static void DrawMenu() {
     // v3.35: NoMove — menu CO DINH tuyet doi; chi di chuyen khi keo thanh tieu de
     // (truoc day keo vuot vao vung trong cung lam ImGui tu di chuyen menu)
     ImGui::Begin("##MainMenu", &menu_open, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoMove);
+    {
+        ImVec2 mp = ImGui::GetWindowPos(), ms = ImGui::GetWindowSize();
+        g_menu_rect[0] = mp.x; g_menu_rect[1] = mp.y; g_menu_rect[2] = mp.x + ms.x; g_menu_rect[3] = mp.y + ms.y;
+    }
     ImVec2 p = ImGui::GetWindowPos(); ImVec2 sz = ImGui::GetWindowSize();
     ImDrawList* dl = ImGui::GetWindowDrawList(); ImFont* font = ImGui::GetFont();
     if (!font) { ImGui::End(); return; }
@@ -4359,6 +4391,7 @@ static void DrawMenu() {
     // v3.59: thanh tab doc CUON DUOC — keo vao vung trong sidebar de cuon
     static float s_nav_scroll = 0.0f, s_nav_total = 0.0f, s_nav_y0 = 0.0f;
     static bool s_nav_press = false, s_nav_moved = false;
+    static float s_nav_vel = 0.0f;
     if (s_nav_scroll < 0.0f) s_nav_scroll = 0.0f;
     {
         // khong dung InvisibleButton phu len sidebar: no se nuot mat cu bam cua cac tab
@@ -4367,11 +4400,19 @@ static void DrawMenu() {
             s_nav_press = ImGui::IsMouseHoveringRect(sb_min, sb_max, false) && !ImGui::GetTopMostPopupModal();
             s_nav_moved = false;
             s_nav_y0 = nio.MousePos.y;
+            if (s_nav_press) { s_nav_moved = fabsf(s_nav_vel) > 1.0f; s_nav_vel = 0.0f; }
         }
-        if (!ImGui::IsMouseDown(0)) s_nav_press = false;
-        else if (s_nav_press) {
-            if (s_nav_moved) s_nav_scroll -= nio.MouseDelta.y;
-            else if (ImFabs(nio.MousePos.y - s_nav_y0) > 6.0f) s_nav_moved = true;
+        if (!ImGui::IsMouseDown(0)) {
+            s_nav_press = false;
+            s_nav_scroll -= s_nav_vel;
+            s_nav_vel *= expf(-nio.DeltaTime * 5.0f);
+            if (fabsf(s_nav_vel) < 0.3f) s_nav_vel = 0.0f;
+        } else if (s_nav_press) {
+            if (!s_nav_moved && ImFabs(nio.MousePos.y - s_nav_y0) > 6.0f) s_nav_moved = true;
+            if (s_nav_moved) {
+                s_nav_scroll -= nio.MouseDelta.y;
+                s_nav_vel = nio.MouseDelta.y * 0.6f + s_nav_vel * 0.4f;
+            }
         }
     }
     dl->PushClipRect(sb_min, sb_max, true);
@@ -4398,10 +4439,10 @@ static void DrawMenu() {
         }
         ImU32 icon_col = on ? IM_COL32(255, 255, 255, 255) : IM_COL32(232, 240, 255, 235);
         ImU32 text_col = on ? IM_COL32(255, 255, 255, 255) : IM_COL32(242, 247, 255, 242);
-        DrawNavIcon(dl, ImVec2(bmin.x + 23.0f, (bmin.y + bmax.y) * 0.5f), id, icon_col);
+        DrawNavIcon(dl, ImVec2(bmin.x + 21.0f, (bmin.y + bmax.y) * 0.5f), id, icon_col);
         float fs2 = 21.5f;
         ImVec2 tsz2 = bfont->CalcTextSizeA(fs2, 100000.0f, 0.0f, label);
-        AddTextCrisp(dl, bfont, fs2, ImVec2(bmin.x + 42.0f, (bmin.y + bmax.y - tsz2.y) * 0.5f), text_col, label, true);
+        AddTextCrisp(dl, bfont, fs2, ImVec2(bmin.x + 43.0f, (bmin.y + bmax.y - tsz2.y) * 0.5f), text_col, label, true);
         nav_y = bmax.y + 5.0f;
         if (pressed && !s_nav_moved) current_tab = id;
     };
@@ -4563,6 +4604,7 @@ if (!down) {
             BeginPanel("Aim", IM_COL32(130, 160, 255, 255));
             CustomCheckbox("Aimbot", &g_aim_enabled);
             CustomCheckbox("Draw Target", &g_aim_draw);
+            CustomCheckbox("Aim Through Walls", &g_aim_wall);
             EndPanel();
         }
         else if (current_tab == 2) {
@@ -4696,6 +4738,18 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     return JNI_VERSION_1_6;
 }
 
+// quyet dinh 1 lan luc cham xuong, giu nguyen toi khi nhac tay (tranh ket nut attack)
+static bool TouchIsOurs(int action, float x, float y) {
+    static bool ours = false;
+    ImGuiIO& io = ImGui::GetIO();
+    if (action == 0) {
+        bool in_menu = menu_open && x >= g_menu_rect[0] && y >= g_menu_rect[1] &&
+                       x <= g_menu_rect[2] && y <= g_menu_rect[3];
+        ours = in_menu || io.WantCaptureMouse || show_exit_confirm;
+    }
+    return ours;
+}
+
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_unity3d_player_UnityPlayerActivity_nativeOnTouch(JNIEnv*, jobject, jint action, jfloat x, jfloat y) {
     if (menu_disabled || !imgui_ready) return JNI_FALSE;
@@ -4703,7 +4757,7 @@ Java_com_unity3d_player_UnityPlayerActivity_nativeOnTouch(JNIEnv*, jobject, jint
     io.AddMousePosEvent(x, y);
     if (action == 0) io.AddMouseButtonEvent(0, true);
     else if (action == 1 || action == 3) io.AddMouseButtonEvent(0, false);
-    return (io.WantCaptureMouse) ? JNI_TRUE : JNI_FALSE;
+    return TouchIsOurs(action, x, y) ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT void JNICALL Java_com_andreo_terraria_MainActivity_startHook(JNIEnv*, jobject) {}
@@ -4713,7 +4767,7 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_andreo_terraria_MainActivity_nati
     io.AddMousePosEvent(x, y);
     if (action == 0) io.AddMouseButtonEvent(0, true);
     else if (action == 1 || action == 3) io.AddMouseButtonEvent(0, false);
-    return (io.WantCaptureMouse) ? JNI_TRUE : JNI_FALSE;
+    return TouchIsOurs(action, x, y) ? JNI_TRUE : JNI_FALSE;
 }
 extern "C" JNIEXPORT void JNICALL Java_com_andreo_terraria_MainActivity_initNativeCrashHandler(JNIEnv*, jobject, jstring path) {}
 extern "C" JNIEXPORT void JNICALL Java_com_andreo_terraria_MainActivity_loadFontFromAssets(JNIEnv*, jobject, jbyteArray fontData) {}
