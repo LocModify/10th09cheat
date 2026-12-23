@@ -4351,19 +4351,21 @@ static void DrawMenu() {
     dl->AddRectFilled(sb_min, sb_max, IM_COL32(14, 17, 28, 56), 16.0f);
     dl->AddRect(sb_min, sb_max, UI_BORDER, 16.0f, 0, 1.0f);
     // v3.59: thanh tab doc CUON DUOC — keo vao vung trong sidebar de cuon
-    static float s_nav_scroll = 0.0f, s_nav_total = 0.0f, s_nav_drag_y = -1.0e9f;
+    static float s_nav_scroll = 0.0f, s_nav_total = 0.0f, s_nav_y0 = 0.0f;
+    static bool s_nav_press = false, s_nav_moved = false;
     if (s_nav_scroll < 0.0f) s_nav_scroll = 0.0f;
     {
-        ImGui::PushID(9977);
-        ImGui::SetCursorPos(ImVec2(sb_min.x - p.x, sb_min.y - p.y));
-        ImGui::InvisibleButton("##navdrag", ImVec2(sidebar_w, sb_max.y - sb_min.y));
-        ImGui::PopID();
-        if (ImGui::IsItemActive()) {
-            float my59 = ImGui::GetIO().MousePos.y;
-            if (s_nav_drag_y > -1.0e8f) s_nav_scroll -= my59 - s_nav_drag_y;
-            s_nav_drag_y = my59;
-        } else {
-            s_nav_drag_y = -1.0e9f;
+        // khong dung InvisibleButton phu len sidebar: no se nuot mat cu bam cua cac tab
+        ImGuiIO& nio = ImGui::GetIO();
+        if (ImGui::IsMouseClicked(0)) {
+            s_nav_press = ImGui::IsMouseHoveringRect(sb_min, sb_max, false) && !ImGui::GetTopMostPopupModal();
+            s_nav_moved = false;
+            s_nav_y0 = nio.MousePos.y;
+        }
+        if (!ImGui::IsMouseDown(0)) s_nav_press = false;
+        else if (s_nav_press) {
+            if (s_nav_moved) s_nav_scroll -= nio.MouseDelta.y;
+            else if (ImFabs(nio.MousePos.y - s_nav_y0) > 6.0f) s_nav_moved = true;
         }
     }
     dl->PushClipRect(sb_min, sb_max, true);
@@ -4395,7 +4397,7 @@ static void DrawMenu() {
         ImVec2 tsz2 = bfont->CalcTextSizeA(fs2, 100000.0f, 0.0f, label);
         AddTextCrisp(dl, bfont, fs2, ImVec2(bmin.x + 42.0f, (bmin.y + bmax.y - tsz2.y) * 0.5f), text_col, label, true);
         nav_y = bmax.y + 5.0f;
-        if (pressed) current_tab = id;
+        if (pressed && !s_nav_moved) current_tab = id;
     };
     NavItem("ESP", 0, "VISUALS");
     NavItem("Player", 1, "Players");
