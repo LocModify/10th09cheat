@@ -82,6 +82,15 @@ static float g_aim_pred_scr_x = 0.0f, g_aim_pred_scr_y = 0.0f;  // diem ngam du 
 static void* g_f_vel = nullptr;                   // NPC.velocity (Vector2)
 static const float AIM_PROJ_SPEED_PXS = 390.0f;   // ten bay ~6.5 px/tick (~390px/s)
 static const float AIM_PROJ_GRAV     = 0.08f;     // trong luc trung binh cua ten (buoi roi)
+
+// v3.57: tra vu khi vao inventory — Item.netDefaults(int) (ban mobile KHONG
+// co SetDefaults(int) 1 tham so; netDefaults la ham chuan 1 tham so)
+static void* g_item_class = nullptr;             // Terraria.Item
+static void* g_m_item_netdefaults = nullptr;     // Item.netDefaults(int)
+static void* g_m_item_setdefs2 = nullptr;        // Item.SetDefaults(int, ItemVariant) — du phong
+static void* g_player_inventory_field = nullptr; // Player.inventory
+static void* g_item_stack_field = nullptr;       // Item.stack
+static void* g_item_arr_class = nullptr;         // Item[]
 static AimMwFn g_aim_orig_mw  = nullptr;          // trampoline get_MouseWorld
 static AimMwFn g_aim_orig_mw2 = nullptr;          // trampoline get_MouseWorld2
 static bool    g_aim_hook_done = false;
@@ -220,7 +229,7 @@ static const int item_count = sizeof(item_names) / sizeof(item_names[0]);
 
 static int esp_line_origin = 0;
 static float g_saved_scroll_y = 0.0f;
-static float s_tab_scroll[5] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+static float s_tab_scroll[9] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
 float g_dbg_scroll_y = -1.0f; // v3.34: debug scroll cho harness test
 float g_dbg_scroll_max = -1.0f;
 int g_dbg_swipe_dump = 0;     // v3.34: bat log chi tiet swipe cho harness
@@ -1031,6 +1040,24 @@ static bool EspInitRuntime() {
     if (!g_main_mousex_field)    g_main_mousex_field    = Field(g_main_class, "mouseX");
     if (!g_main_mousey_field)    g_main_mousey_field    = Field(g_main_class, "mouseY");
     if (!g_main_mouseleft_field) g_main_mouseleft_field = Field(g_main_class, "mouseLeft");
+    // v3.57: Item class + netDefaults + Player.inventory (tra vu khi)
+    if (!g_item_class) {
+        g_item_class = il2::f_class_from_name(img, "Terraria", "Item");
+        if (!g_item_class) g_item_class = il2::f_class_from_name(img, "", "Item");
+        if (!g_item_class) g_item_class = il2::find_class_any_image("Terraria", "Item");
+        if (!g_item_class) g_item_class = il2::find_class_any_image("", "Item");
+    }
+    if (g_item_class) {
+        if (!g_m_item_netdefaults) g_m_item_netdefaults = il2::f_method_from_name(g_item_class, "netDefaults", 1);
+        if (!g_m_item_setdefs2)    g_m_item_setdefs2    = il2::f_method_from_name(g_item_class, "SetDefaults", 2);
+        if (!g_item_stack_field)   g_item_stack_field   = Field(g_item_class, "stack");
+        if (!g_item_arr_class && il2::f_array_class_get)
+            g_item_arr_class = il2::f_array_class_get(g_item_class, 1);
+    }
+    if (g_player_class && !g_player_inventory_field)
+        g_player_inventory_field = Field(g_player_class, "inventory");
+    if (g_player_class && !g_player_inventory_field)
+        g_player_inventory_field = il2::find_field_fuzzy(g_player_class, "inventory");
     // v3.53: mouse that cua ban mobile — Main.mouseX chi la property, du lieu
     // nam trong LocalUserGameState (modlog v3.52: mousefield=THIEU-FIELD)
     if (!g_lu_active_field) {
@@ -1773,7 +1800,8 @@ static void AimScan(void) {
         // 1.3x ban kinh. Chi doi dich moi neu gan hon 2.5 lan dich hien tai
         // (chong rung giua 2 dich gan nhau — nguyen nhan chinh cua "khong dinh").
         static int s_lock_i = -1;
-        static float s_svx = 0.0f, s_svy = 0.0f;   // v3.56: van toc lam muot cua dich bi khoa
+        static float s_svx = 0.0f, s_svy = 0.0f;    // v3.56: van toc lam muot cua dich bi khoa
+        static float s_last_lx = 0.0f, s_last_ly = 0.0f;  // v3.57: vi tri dich khoa frame truoc
         if (s_lock_i >= 0 && s_lock_i < npcLen) {
             void* npc = ((void**)npcData)[s_lock_i];
             if (npc && ((uintptr_t)npc & 0x7) == 0 && (uintptr_t)npc >= 0x10000) {
@@ -1855,38 +1883,58 @@ static void AimScan(void) {
             }
         }
         if (found) {
-            // v3.56: "doan huong di chuyen" — van toc lam muot (EMA 0.6/0.4)
-            // giam do lech khi dich quay dau bat huong. Moi khoa => dat lai.
-            if (bi != s_lock_i) { s_svx = bvx; s_svy = bvy; }
-            else {
-                s_svx = s_svx * 0.6f + bvx * 0.4f;
-                s_svy = s_svy * 0.6f + bvy * 0.4f;
+            // v3.57: doan huong di chuyen chinh xac hon —
+            //  (a) moi khoa => dat van toc gan day;
+            //  (b) slot NPC bi tai su dung boi dich khac (vi tri nhay >600px
+            //      giua 2 frame lien tiep) => dat lai van toc;
+            //  (c) dich QUAY DAU (van toc nguoc chieu vs van toc lam muot)
+            //      => dat lai ngay thay vi trung binh lag di sau;
+            //  (d) binh thuong lam muot EMA 0.55/0.45.
+            if (bi != s_lock_i) {
+                s_svx = bvx; s_svy = bvy;
+                s_last_lx = bwx; s_last_ly = bwy;
+            } else {
+                float jx = bwx - s_last_lx, jy = bwy - s_last_ly;
+                s_last_lx = bwx; s_last_ly = bwy;
+                if (jx * jx + jy * jy > 600.0f * 600.0f) {
+                    s_svx = bvx; s_svy = bvy;
+                } else if (s_svx * bvx + s_svy * bvy < 0.0f &&
+                           bvx * bvx + bvy * bvy > 0.25f) {
+                    s_svx = bvx; s_svy = bvy;
+                } else {
+                    s_svx = s_svx * 0.55f + bvx * 0.45f;
+                    s_svy = s_svy * 0.55f + bvy * 0.45f;
+                }
             }
             s_lock_i = bi;
         }
 
         if (found) {
-            // v3.56: DU DOAN TU DONG (gop chung vao Aimbot) — thoi gian dan
-            // bay t = khoang_cach / toc_do_ten; ngam truoc diem dich se den
-            // sau t giay; gioi han do lech 220px khi dich bay nhanh.
+            // v3.57: DU DOAN TU DONG — t = khoang_cach / toc_do_ten; CHI lead
+            // khi dich di chuyen thuc su (van toc lam muot > 0.35 px/tick) de
+            // dich dung yen/ngam chan khong bi rung do nhieu doc; do lech
+            // lead gioi han 160px (~2.7 tiles).
             float dist = sqrtf((bwx - pcx) * (bwx - pcx) + (bwy - pcy) * (bwy - pcy));
             float lead_t = dist / AIM_PROJ_SPEED_PXS;
             if (lead_t > 0.35f) lead_t = 0.35f;
-            float px = bwx + s_svx * lead_t * 60.0f;
-            float py = bwy + s_svy * lead_t * 60.0f;
-            float ldx = px - bwx, ldy = py - bwy;
-            float ld = sqrtf(ldx * ldx + ldy * ldy);
-            if (ld > 220.0f) {
-                float sc = 220.0f / ld;
-                px = bwx + ldx * sc;
-                py = bwy + ldy * sc;
+            float px = bwx, py = bwy;
+            if (sqrtf(s_svx * s_svx + s_svy * s_svy) > 0.35f) {
+                px = bwx + s_svx * lead_t * 60.0f;
+                py = bwy + s_svy * lead_t * 60.0f;
+                float ldx = px - bwx, ldy = py - bwy;
+                float ld = sqrtf(ldx * ldx + ldy * ldy);
+                if (ld > 160.0f) {
+                    float sc = 160.0f / ld;
+                    px = bwx + ldx * sc;
+                    py = bwy + ldy * sc;
+                }
             }
             // buoi roi cua ten trong luc (chi khi dan bay xa hon 4 tiles):
-            // ngam cao hon 0.75x do roi de ten trung tam dich, cap 120px
+            // ngam cao hon 0.6x do roi de ten trung tam dich, cap 100px
             if (dist > 240.0f) {
                 float ticks = lead_t * 60.0f;
-                float drop = 0.5f * AIM_PROJ_GRAV * ticks * ticks * 0.75f;
-                if (drop > 120.0f) drop = 120.0f;
+                float drop = 0.5f * AIM_PROJ_GRAV * ticks * ticks * 0.6f;
+                if (drop > 100.0f) drop = 100.0f;
                 py -= drop;
             }
             AimSetTarget(1, px, py);
@@ -2270,6 +2318,41 @@ static const SummonEntry kSummonBoss[] = {
 };
 static const int kSummonBossCount = sizeof(kSummonBoss) / sizeof(SummonEntry);
 
+// v3.57: tra 1 item vao slot trong dau tien cua inventory (0-9 hotbar uu
+// tien). Dung netDefaults(int) — ham chuan cua Item trong ban mobile.
+static bool GiveItemToInventory(int32_t itemId) {
+    if (!g_player_inventory_field || !g_item_class ||
+        (!g_m_item_netdefaults && !g_m_item_setdefs2)) return false;
+    void* player = GetLocalPlayer();
+    if (!player) return false;
+    void* arr = nullptr;
+    il2::f_field_get_value(player, g_player_inventory_field, &arr);
+    if (!arr) return false;
+    void* data = nullptr; int len = 0;
+    if (!ReadArrayHeader(arr, g_item_arr_class, &data, &len)) return false;
+    int slot = -1;
+    for (int i = 0; i < 50 && i < len; i++) {
+        void* item = ((void**)data)[i];
+        if (!item) continue;
+        int32_t stack = 0;
+        if (g_item_stack_field) ReadI32(item, g_item_stack_field, &stack);
+        if (stack <= 0) { slot = i; break; }
+    }
+    if (slot < 0) return false;
+    void* item = ((void**)data)[slot];
+    if (!item) return false;
+    void* exc = nullptr;
+    if (g_m_item_netdefaults) {
+        void* args[1] = { &itemId };
+        il2::f_runtime_invoke(g_m_item_netdefaults, item, args, &exc);
+    } else {
+        void* nullVariant = nullptr;
+        void* args[2] = { &itemId, &nullVariant };
+        il2::f_runtime_invoke(g_m_item_setdefs2, item, args, &exc);
+    }
+    return exc == nullptr;
+}
+
 static const SummonEntry kSummonEnemy[] = {
     {"Blue Slime", 1}, {"Demon Eye", 2}, {"Zombie", 3}, {"Eater of Souls", 6},
     {"Goblin Scout", 73}, {"Corruptor", 94}, {"Meteor Head", 23}, {"Fire Imp", 24},
@@ -2284,6 +2367,68 @@ static const SummonEntry kSummonEnemy[] = {
     {"Tactical Skeleton", 292}, {"Diabolist", 285}, {"Skeleton Commando", 293}
 };
 static const int kSummonEnemyCount = sizeof(kSummonEnemy) / sizeof(SummonEntry);
+
+// v3.57: vu khi — ID da verify qua ItemID trong dump.cs, xep YEU -> MANH
+// theo tier (wiki.gg/wiki/Weapons). Vu khi 1.4.1+ (Terraprisma, Blade Staff,
+// Aerial Bane, Celebration Mk2, Flying Dragon, Brand of the Inferno, Storm
+// Staff, Lunar Portal Staff, Desert Tiger Staff) khong ton tai trong ban
+// mobile nay nen bo qua.
+static const SummonEntry kSwordWeapons[] = {
+    {"Wooden Sword", 24}, {"Copper Shortsword", 3507}, {"Iron Broadsword", 4},
+    {"Lead Broadsword", 3496}, {"Starfury", 65}, {"Muramasa", 155},
+    {"Blade of Grass", 190}, {"Ice Blade", 724}, {"Bee Keeper", 1123},
+    {"Fiery Greatsword", 121}, {"Night's Edge", 273}, {"Frostbrand", 676},
+    {"Beam Sword", 723}, {"Cutlass", 672}, {"Excalibur", 368},
+    {"Mythril Sword", 484}, {"Adamantite Sword", 482}, {"Orichalcum Sword", 1192},
+    {"Titanium Sword", 1199}, {"Chlorophyte Saber", 1227}, {"Chlorophyte Claymore", 1226},
+    {"True Night's Edge", 675}, {"True Excalibur", 674}, {"Death Sickle", 1327},
+    {"Keybrand", 671}, {"Fetid Baghnakhs", 3013}, {"Psycho Knife", 3106},
+    {"Christmas Tree Sword", 1928}, {"The Horseman's Blade", 1826}, {"Seedler", 3018},
+    {"Influx Waver", 2880}, {"Solar Eruption", 3473}, {"Meowmere", 3063},
+    {"Star Wrath", 3065}, {"Zenith", 4956}
+};
+static const int kSwordWeaponsCount = sizeof(kSwordWeapons) / sizeof(SummonEntry);
+
+static const SummonEntry kRangedWeapons[] = {
+    {"Wooden Bow", 39}, {"Blowpipe", 281}, {"Iron Bow", 99},
+    {"Musket", 96}, {"Flintlock Pistol", 95}, {"Boomstick", 964},
+    {"Minishark", 98}, {"Demon Bow", 44}, {"Tendon Bow", 796},
+    {"Gold Bow", 3516}, {"Handgun", 164}, {"Phoenix Blaster", 219},
+    {"Clockwork Assault Rifle", 434}, {"Hellwing Bow", 3019}, {"Molten Fury", 120},
+    {"Onyx Blaster", 3788}, {"Dart Pistol", 3007}, {"Dart Rifle", 3008},
+    {"Megashark", 533}, {"Tactical Shotgun", 679}, {"Venus Magnum", 1255},
+    {"Sniper Rifle", 1254}, {"Chain Gun", 1929}, {"Tsunami", 2624},
+    {"Daedalus Stormbow", 3029}, {"Candy Corn Rifle", 1782}, {"Elf Melter", 1910},
+    {"Super Star Shooter", 4060}, {"Electrosphere Launcher", 2796}, {"Star Cannon", 197},
+    {"Phantasm", 3540}, {"Vortex Beater", 3475}, {"S.D.M.G.", 1553},
+    {"Snowman Cannon", 1946}
+};
+static const int kRangedWeaponsCount = sizeof(kRangedWeapons) / sizeof(SummonEntry);
+
+static const SummonEntry kMagicWeapons[] = {
+    {"Wand of Sparking", 3069}, {"Amethyst Staff", 739}, {"Topaz Staff", 740},
+    {"Sapphire Staff", 741}, {"Emerald Staff", 742}, {"Ruby Staff", 743},
+    {"Diamond Staff", 744}, {"Water Bolt", 165}, {"Bee Gun", 1121},
+    {"Flower of Fire", 112}, {"Space Gun", 127}, {"Demon Scythe", 272},
+    {"Flower of Frost", 1264}, {"Crystal Storm", 518}, {"Cursed Flames", 519},
+    {"Golden Shower", 1336}, {"Crystal Serpent", 3209}, {"Rainbow Rod", 495},
+    {"Shadowbeam Staff", 1444}, {"Inferno Fork", 1445}, {"Bat Scepter", 1801},
+    {"Nimbus Rod", 1244}, {"Magnet Sphere", 1266}, {"Spectre Staff", 1446},
+    {"Razorpine", 1930}, {"Bubble Gun", 2623}, {"Blizzard Staff", 1931},
+    {"Nebula Arcanum", 3476}, {"Nebula Blaze", 3542}, {"Last Prism", 3541}
+};
+static const int kMagicWeaponsCount = sizeof(kMagicWeapons) / sizeof(SummonEntry);
+
+static const SummonEntry kMinionWeapons[] = {
+    {"Slime Staff", 1309}, {"Flinx Staff", 5069}, {"Hornet Staff", 2364},
+    {"Imp Staff", 2365}, {"Spider Staff", 2551}, {"Queen Spider Staff", 2366},
+    {"Optic Staff", 2535}, {"Pirate Staff", 2584}, {"Pygmy Staff", 1157},
+    {"Raven Staff", 1802}, {"Deadly Sphere Staff", 3249}, {"Xeno Staff", 2749},
+    {"Staff of the Frost Hydra", 1572}, {"Stardust Dragon Staff", 3531},
+    {"Stardust Cell Staff", 3474}, {"Rainbow Crystal Staff", 3571}
+};
+static const int kMinionWeaponsCount = sizeof(kMinionWeapons) / sizeof(SummonEntry);
+
 
 // v3.40: kiem tra kieu tham so cua method (Double/Int32/...) truoc khi goi, tranh
 // goi nham overload khac signature -> spawn garbage / crash.
@@ -2521,6 +2666,24 @@ static void DrawNavIcon(ImDrawList* dl, const ImVec2& c, int id, ImU32 col) {
         dl->AddLine(ImVec2(c.x - 8.5f, c.y), ImVec2(c.x + 8.5f, c.y), col, 2.0f);
         dl->AddLine(ImVec2(c.x - 4.5f, c.y - 4.5f), ImVec2(c.x + 4.5f, c.y + 4.5f), col, 1.5f);
         dl->AddLine(ImVec2(c.x + 4.5f, c.y - 4.5f), ImVec2(c.x - 4.5f, c.y + 4.5f), col, 1.5f);
+        break;
+    case 5: // Sword: chuoi kiem
+        dl->AddLine(ImVec2(c.x - 7.0f, c.y + 7.0f), ImVec2(c.x + 7.0f, c.y - 7.0f), col, 2.2f);
+        dl->AddLine(ImVec2(c.x - 3.0f, c.y + 5.0f), ImVec2(c.x + 3.0f, c.y - 1.0f), col, 1.4f);
+        break;
+    case 6: // Ranged: cung va ten
+        dl->AddCircle(c, 8.0f, col, 16, 1.8f);
+        dl->AddLine(ImVec2(c.x - 7.0f, c.y + 6.5f), ImVec2(c.x + 7.0f, c.y - 6.5f), col, 1.4f);
+        break;
+    case 7: // Magic: sao 8 canh
+        dl->AddLine(ImVec2(c.x, c.y - 8.0f), ImVec2(c.x, c.y + 8.0f), col, 1.8f);
+        dl->AddLine(ImVec2(c.x - 8.0f, c.y), ImVec2(c.x + 8.0f, c.y), col, 1.8f);
+        dl->AddLine(ImVec2(c.x - 5.5f, c.y - 5.5f), ImVec2(c.x + 5.5f, c.y + 5.5f), col, 1.3f);
+        dl->AddLine(ImVec2(c.x + 5.5f, c.y - 5.5f), ImVec2(c.x - 5.5f, c.y + 5.5f), col, 1.3f);
+        break;
+    case 8: // Minion: 2 vong sat canh
+        dl->AddCircle(ImVec2(c.x - 3.5f, c.y + 2.0f), 4.5f, col, 14, 1.7f);
+        dl->AddCircle(ImVec2(c.x + 4.0f, c.y - 2.5f), 3.2f, col, 12, 1.5f);
         break;
     }
 }
@@ -3306,6 +3469,25 @@ static void RescueStuckTownNpcs(void) {
     g_in_esp_scan = 0;
 }
 
+// v3.57: luoi nut vu khi — bam tra item vao slot trong cua inventory
+static void DrawWeaponTab(const SummonEntry* entries, int count, ImU32 col) {
+    float spacing = 6.0f;
+    float col_w = (ImGui::GetContentRegionAvail().x - spacing) * 0.5f;
+    if (col_w < 100.0f) col_w = 100.0f;
+    for (int i = 0; i < count; i++) {
+        ImGui::PushID(i);
+        bool clicked = SummonButton(entries[i].name, ImVec2(col_w, 58), 22.0f, col);
+        if (clicked && !UiTapBlocked()) {
+            bool ok = GiveItemToInventory(entries[i].id);
+            snprintf(g_summon_msg, sizeof(g_summon_msg),
+                     ok ? "Give %s" : "GIVE FAIL %s", entries[i].name);
+            LOGI("Give: %s id=%d %s", entries[i].name, entries[i].id, ok ? "OK" : "FAIL");
+        }
+        ImGui::PopID();
+        if (i % 2 == 0 && i + 1 < count) ImGui::SameLine(0, spacing);
+    }
+}
+
 static void DrawSummonTab() {
     static double s_rescue_last = 0.0;
     if (g_rescue_enabled && ImGui::GetTime() - s_rescue_last >= 0.4) {
@@ -3868,6 +4050,10 @@ static void DrawMenu() {
     NavItem("Function", 2, "MISC");
     NavItem("Item", 3, nullptr);
     NavItem("Summon", 4, "SPAWN");
+    NavItem("Sword", 5, nullptr);
+    NavItem("Ranged", 6, nullptr);
+    NavItem("Magic", 7, nullptr);
+    NavItem("Minion", 8, nullptr);
     // footer chip giong ECSTACY: ICON MENU (3 gach ngang — giong icon cua qua bong)
     {
         float fy = sb_max.y - 52.0f;
@@ -3882,7 +4068,7 @@ static void DrawMenu() {
                                   IM_COL32(235, 240, 255, 235), 1.5f);
             }
             AddTextShadowed(dl, bfont, 16.0f, ImVec2(sb_min.x + 52.0f, fy + 4.0f), UI_TEXT, "Terraria");
-            AddTextShadowed(dl, font, 13.0f, ImVec2(sb_min.x + 52.0f, fy + 25.0f), UI_TEXT_DIM, "Mod v3.56");
+            AddTextShadowed(dl, font, 13.0f, ImVec2(sb_min.x + 52.0f, fy + 25.0f), UI_TEXT_DIM, "Mod v3.57");
         }
     }
 
@@ -4030,6 +4216,26 @@ if (g_scroll_momentum && !down) {
             EndPanel();
         }
         else if (current_tab == 4) { DrawSummonTab(); }
+        else if (current_tab == 5) {
+            BeginPanel("SWORD - MELEE", IM_COL32(255, 100, 100, 255));
+            DrawWeaponTab(kSwordWeapons, kSwordWeaponsCount, IM_COL32(255, 100, 100, 255));
+            EndPanel();
+        }
+        else if (current_tab == 6) {
+            BeginPanel("RANGED - BOW / GUN", IM_COL32(100, 200, 255, 255));
+            DrawWeaponTab(kRangedWeapons, kRangedWeaponsCount, IM_COL32(100, 200, 255, 255));
+            EndPanel();
+        }
+        else if (current_tab == 7) {
+            BeginPanel("MAGIC", IM_COL32(170, 120, 255, 255));
+            DrawWeaponTab(kMagicWeapons, kMagicWeaponsCount, IM_COL32(170, 120, 255, 255));
+            EndPanel();
+        }
+        else if (current_tab == 8) {
+            BeginPanel("MINION - SUMMON", IM_COL32(120, 255, 170, 255));
+            DrawWeaponTab(kMinionWeapons, kMinionWeaponsCount, IM_COL32(120, 255, 170, 255));
+            EndPanel();
+        }
         ImGui::Unindent(4);
     } ImGui::EndChild(); ImGui::End();
 
@@ -4123,7 +4329,7 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
     pthread_t t;
     if (pthread_create(&t, nullptr, hook_worker, nullptr) == 0) pthread_detach(t);
-    LOGI("=== native-lib v3.56 aim-autolead-merged (2026-12-23) ===");
+    LOGI("=== native-lib v3.57 weapons-tabs + aim-fix (2026-12-23) ===");
     return JNI_VERSION_1_6;
 }
 
