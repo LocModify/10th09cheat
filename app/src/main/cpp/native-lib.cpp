@@ -108,8 +108,13 @@ static bool g_god_enabled = false;   // bat tu
 static bool g_mana_enabled = false;  // vo han mana
 static bool g_def_enabled = false;   // phong thu toi da
 static bool g_onehit_enabled = false, g_fly_enabled = false, g_speed_enabled = false, g_noclip_enabled = false;
-static bool g_magnet_enabled = false, g_minion_enabled = false, g_nocd_enabled = false, g_mine_enabled = false;
+static bool g_craft_enabled = false, g_minion_enabled = false, g_nocd_enabled = false, g_mine_enabled = false;
 static float g_speed_mult = 2.0f;
+static bool g_buff_enabled = false, g_invis_enabled = false, g_gravi_enabled = false;
+static bool g_calm_enabled = false, g_battle_enabled = false, g_luck_enabled = false;
+static bool g_range_enabled = false, g_respawn_enabled = false;
+static volatile bool g_tp_armed = false, g_tp_has_tap = false, g_tp_pending = false;
+static float g_tp_sx = 0.0f, g_tp_sy = 0.0f, g_tp_wx = 0.0f, g_tp_wy = 0.0f;
 static bool g_aim_wall = false;      // ban ca dich sau tuong
 static bool g_aim_draw = false;      // ve khung do + duong ngam
 static float g_aim_scr_x = 0.0f, g_aim_scr_y = 0.0f;     // screen pos target
@@ -1785,7 +1790,7 @@ static double hook_Hurt(void* self, void* src, intptr_t dmg, intptr_t dir, intpt
 }
 
 // ===== POWER: field + hook =====
-static void *g_pw_maxminion, *g_pw_maxturret, *g_pw_pick, *g_pw_tile, *g_pw_wall;
+static void *g_pw_blockrange, *g_pw_maxminion, *g_pw_maxturret, *g_pw_pick, *g_pw_tile, *g_pw_wall;
 static bool PowerPrePos(void* self, float* x, float* y);
 static void PowerPost(void* self, bool havePre, float ox, float oy);
 
@@ -1793,17 +1798,15 @@ typedef void (*ResetFn)(void*, void*);
 static ResetFn g_orig_reset = nullptr;
 static void hook_ResetEffects(void* self, void* method) {
     if (g_orig_reset) g_orig_reset(self, method);
-    if ((!g_minion_enabled && !g_mine_enabled) || self != GetLocalPlayer()) return;
+    if ((!g_minion_enabled && !g_range_enabled) || self != GetLocalPlayer()) return;
+    if (g_range_enabled && g_pw_blockrange) {
+        int32_t r = 30;
+        il2::f_field_set_value(self, g_pw_blockrange, &r);
+    }
     if (g_minion_enabled) {
         int32_t m = 100;
         if (g_pw_maxminion) il2::f_field_set_value(self, g_pw_maxminion, &m);
         if (g_pw_maxturret) il2::f_field_set_value(self, g_pw_maxturret, &m);
-    }
-    if (g_mine_enabled) {
-        float pick = 0.15f, build = 3.0f;
-        if (g_pw_pick) il2::f_field_set_value(self, g_pw_pick, &pick);
-        if (g_pw_tile) il2::f_field_set_value(self, g_pw_tile, &build);
-        if (g_pw_wall) il2::f_field_set_value(self, g_pw_wall, &build);
     }
 }
 // Player.PickAmmo: tham so thu 9 (dontConsume) nam tren stack
@@ -1812,6 +1815,35 @@ static double hook_PickAmmo(void* self, void* item, intptr_t a, intptr_t b, intp
                             intptr_t kb, intptr_t used, intptr_t dontConsume, intptr_t method) {
     if (g_nocd_enabled && self == GetLocalPlayer()) dontConsume = 1;
     return g_orig_ammo ? g_orig_ammo(self, item, a, b, c, dmg, kb, used, dontConsume, method) : 0.0;
+}
+
+// ===== FREE CRAFT: moi cong thuc deu du dieu kien, khong tru nguyen lieu =====
+static uintptr_t g_il2_base = 0;
+typedef intptr_t (*GenFn)(intptr_t, intptr_t, intptr_t, intptr_t, intptr_t);
+#define CRAFT_HOOK(name, value) \
+    static GenFn g_o_##name = nullptr; \
+    static intptr_t hk_##name(intptr_t a, intptr_t b, intptr_t c, intptr_t d, intptr_t e) { \
+        if (g_craft_enabled) return (value); \
+        return g_o_##name ? g_o_##name(a, b, c, d, e) : 0; \
+    }
+CRAFT_HOOK(EnoughR, 1)
+CRAFT_HOOK(EnoughA, 1)
+CRAFT_HOOK(TimesR, 999)
+CRAFT_HOOK(TimesA, 999)
+CRAFT_HOOK(TileReq, 1)
+CRAFT_HOOK(EnvReq, 1)
+CRAFT_HOOK(CanLocal, 1)
+// Player.AllowsRespawnTimerSkip: chuc nang an cua game "cham de hoi sinh ngay"
+static GenFn g_o_SkipRespawn = nullptr;
+static intptr_t hk_SkipRespawn(intptr_t a, intptr_t b, intptr_t c, intptr_t d, intptr_t e) {
+    if (g_respawn_enabled && (void*)a == GetLocalPlayer()) return 1;
+    return g_o_SkipRespawn ? g_o_SkipRespawn(a, b, c, d, e) : 0;
+}
+// CraftLocally(recipe, quickCraft, sources, ingredients): lam rong danh sach nguyen lieu
+static GenFn g_o_CraftLocal = nullptr;
+static intptr_t hk_CraftLocal(intptr_t a, intptr_t b, intptr_t c, intptr_t d, intptr_t e) {
+    if (g_craft_enabled && d) *(int32_t*)(d + 0x18) = 0;   // List<T>._size
+    return g_o_CraftLocal ? g_o_CraftLocal(a, b, c, d, e) : 0;
 }
 
 static void hook_PlayerUpdateInner(void* self, int32_t i);
@@ -2217,6 +2249,20 @@ static void AimEnsureHooks(void) {
     if (!g_orig_ammo &&
         !AimHookOne((void*)(base + 0x13EF048ULL), (void*)hook_PickAmmo, (void**)&g_orig_ammo, "PickAmmo"))
         LOGE("Power: hook PickAmmo that bai");
+    g_il2_base = base;
+#define CRAFT_INSTALL(name, rva) \
+    if (!g_o_##name && !AimHookOne((void*)(base + rva), (void*)hk_##name, (void**)&g_o_##name, #name)) \
+        LOGE("Craft: hook " #name " that bai");
+    CRAFT_INSTALL(EnoughR, 0x16A0BC8ULL)
+    CRAFT_INSTALL(EnoughA, 0x16A0F48ULL)
+    CRAFT_INSTALL(TimesR, 0x16A10E0ULL)
+    CRAFT_INSTALL(TimesA, 0x16A0FA8ULL)
+    CRAFT_INSTALL(TileReq, 0x16A0A4CULL)
+    CRAFT_INSTALL(EnvReq, 0x16A0A90ULL)
+    CRAFT_INSTALL(CanLocal, 0x9BA100ULL)
+    CRAFT_INSTALL(CraftLocal, 0x9B9314ULL)
+    CRAFT_INSTALL(SkipRespawn, 0x13AA12CULL)
+#undef CRAFT_INSTALL
     if (r1 && r3) {
         g_aim_hook_done = true;
         LOGI("Aim: hook OK (MouseWorld=%p PlayerUpdate=%p ItemCheck=%s MW2=%s gs=%s MI=%s)",
@@ -4243,7 +4289,9 @@ static volatile bool g_pw_ready = false;
 
 static bool PowerAny() {
     return g_onehit_enabled || g_fly_enabled || g_speed_enabled || g_noclip_enabled ||
-           g_magnet_enabled || g_minion_enabled || g_nocd_enabled || g_mine_enabled;
+           g_craft_enabled || g_minion_enabled || g_nocd_enabled || g_mine_enabled ||
+           g_buff_enabled || g_invis_enabled || g_gravi_enabled || g_calm_enabled || g_battle_enabled ||
+           g_luck_enabled || g_range_enabled || g_tp_armed || g_tp_has_tap || g_tp_pending;
 }
 
 // goi tu luong ve; field nao thieu thi chi chuc nang do khong chay
@@ -4251,6 +4299,7 @@ static void PowerInit() {
     if (g_pw_ready || !PowerAny()) return;
     if (!EspInitRuntime() || !g_main_class || !g_player_class || !g_npc_class) return;
     void* pc = g_player_class;
+    g_pw_blockrange = Field(pc, "blockRange");
     g_pw_maxminion = Field(pc, "maxMinions");  g_pw_maxturret = Field(pc, "maxTurrets");
     g_pw_pick = Field(pc, "pickSpeed");        g_pw_tile = Field(pc, "tileSpeed");
     g_pw_wall = Field(pc, "wallSpeed");
@@ -4374,18 +4423,60 @@ static void PowerPost(void* self, bool havePre, float ox, float oy) {
         }
     }
 
-    static int magnet_tick = 0;
-    if (g_magnet_enabled && g_pw_items && g_pw_item_pos && g_pw_item_active && g_pw_pos && ++magnet_tick >= 6) {
-        magnet_tick = 0;
-        V2 me = {0.0f, 0.0f};
-        void* arr = nullptr; void* data = nullptr; int len = 0;
-        il2::f_field_static_get(g_pw_items, &arr);
-        if (ReadF2(self, g_pw_pos, &me) && arr && ReadArrayHeader(arr, g_pw_item_arr, &data, &len)) {
-            for (int i = 0; i < len && i < 401; i++) {
-                void* it = ((void**)data)[i];
-                uint8_t act = 0;
-                if (!it || !ReadU8(it, g_pw_item_active, &act) || !act) continue;
-                il2::f_field_set_value(it, g_pw_item_pos, &me);
+    if (g_il2_base) {
+        static int buff_tick = 0;
+        if (++buff_tick >= 30) {
+            buff_tick = 0;
+            auto add = (void (*)(void*, int32_t, int32_t, uint8_t, void*))(g_il2_base + 0x131FBBCULL);   // Player.AddBuff
+            if (g_buff_enabled) {
+                static const int good[] = {1,2,3,4,5,6,7,8,9,11,12,14,15,16,17,29,48,93,104,105,107,108,109,
+                                           110,111,112,113,114,115,116,117,124,150,159,192,207,257};
+                for (int id : good) add(self, id, 600, 0, nullptr);
+            }
+            if (g_invis_enabled)  add(self, 10, 600, 0, nullptr);
+            if (g_gravi_enabled)  add(self, 18, 600, 0, nullptr);
+            if (g_calm_enabled)   add(self, 106, 600, 0, nullptr);
+            if (g_battle_enabled) add(self, 13, 600, 0, nullptr);
+        }
+        if (g_tp_pending) {
+            g_tp_pending = false;
+            V2 to = {g_tp_wx, g_tp_wy};
+            ((void (*)(void*, V2, int32_t, int32_t, void*))(g_il2_base + 0x1323E50ULL))(self, to, 1, 0, nullptr);   // Player.Teleport
+        }
+    }
+    if (g_luck_enabled) {
+        static void* f_luck = nullptr;
+        if (!f_luck) f_luck = Field(g_player_class, "luck");
+        float luck = 1.0f;
+        if (f_luck) il2::f_field_set_value(self, f_luck, &luck);
+    }
+
+    // danh sach cong thuc phai tinh lai khi bat/tat Free Craft
+    static bool was_craft = false;
+    if (was_craft != g_craft_enabled && g_il2_base) {
+        was_craft = g_craft_enabled;
+        ((void (*)(uint8_t, void*))(g_il2_base + 0x16A051CULL))(0, nullptr);   // Recipe.FindRecipes
+    }
+
+    // cong cu / khoi: rut ngan thoi gian dung, giu nguyen hoat anh vung tay
+    if (g_mine_enabled && g_il2_base && g_item_class) {
+        static void *f_time = nullptr, *f_tool, *f_pick, *f_axe, *f_hammer, *f_tile, *f_wall;
+        if (!f_time) {
+            f_tool = Field(g_player_class, "toolTime");
+            f_pick = Field(g_item_class, "pick");        f_axe = Field(g_item_class, "axe");
+            f_hammer = Field(g_item_class, "hammer");    f_tile = Field(g_item_class, "createTile");
+            f_wall = Field(g_item_class, "createWall");
+            f_time = Field(g_player_class, "itemTime");
+        }
+        void* held = ((void* (*)(void*, void*))(g_il2_base + 0x13198A0ULL))(self, nullptr);   // get_HeldItem
+        if (held && f_time && f_tool && f_pick && f_axe && f_hammer && f_tile && f_wall) {
+            int32_t pick = 0, axe = 0, ham = 0, tile = -1, wall = -1;
+            ReadI32(held, f_pick, &pick);  ReadI32(held, f_axe, &axe);  ReadI32(held, f_hammer, &ham);
+            ReadI32(held, f_tile, &tile);  ReadI32(held, f_wall, &wall);
+            if (pick > 0 || axe > 0 || ham > 0 || tile >= 0 || wall > 0) {
+                int32_t cap = 3, v = 0;
+                if (ReadI32(self, f_time, &v) && v > cap) il2::f_field_set_value(self, f_time, &cap);
+                if (ReadI32(self, f_tool, &v) && v > cap) il2::f_field_set_value(self, f_tool, &cap);
             }
         }
     }
@@ -5073,10 +5164,26 @@ if (!down) {
             CustomCheckbox("Super Speed", &g_speed_enabled);
             if (g_speed_enabled) ImGui::SliderFloat("##spd", &g_speed_mult, 1.2f, 4.0f, "x%.1f");
             CustomCheckbox("Noclip", &g_noclip_enabled);
-            CustomCheckbox("Item Magnet", &g_magnet_enabled);
+            CustomCheckbox("Free Craft", &g_craft_enabled);
             CustomCheckbox("Unlimited Minions", &g_minion_enabled);
             CustomCheckbox("No Cooldown / Debuff / Ammo", &g_nocd_enabled);
             CustomCheckbox("Fast Mine & Build", &g_mine_enabled);
+            CustomCheckbox("Long Reach", &g_range_enabled);
+            CustomCheckbox("Instant Respawn", &g_respawn_enabled);
+            CustomCheckbox("Max Luck", &g_luck_enabled);
+            bool arm = g_tp_armed;
+            if (CustomCheckbox("Teleport (tap target)", &arm)) {}
+            g_tp_armed = arm;
+            EndPanel();
+            BeginPanel("BUFF", IM_COL32(120, 230, 170, 255));
+            CustomCheckbox("Full Buff", &g_buff_enabled);
+            CustomCheckbox("Invisibility", &g_invis_enabled);
+            CustomCheckbox("Gravity Flip", &g_gravi_enabled);
+            bool was_calm = g_calm_enabled, was_battle = g_battle_enabled;
+            CustomCheckbox("Fewer Enemies", &g_calm_enabled);
+            CustomCheckbox("More Enemies", &g_battle_enabled);
+            if (g_calm_enabled && !was_calm) g_battle_enabled = false;
+            if (g_battle_enabled && !was_battle) g_calm_enabled = false;
             EndPanel();
         }
         else if (current_tab == 2) {
@@ -5171,6 +5278,15 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
                 AimEnsureHooks();   // v3.45: cai hook MouseWorld 1 lan
                 SurvivalInit();
                 PowerInit();
+                if (g_tp_has_tap) {
+                    g_tp_has_tap = false;
+                    V2 cam = GetCam(), z = GetZoom();
+                    if (z.x > 0.01f && z.y > 0.01f) {
+                        g_tp_wx = cam.x + g_tp_sx / z.x - 10.0f;   // tru nua khung nguoi
+                        g_tp_wy = cam.y + g_tp_sy / z.y - 21.0f;
+                        g_tp_pending = true;
+                    }
+                }
                 AimScan();          // v3.45: tim dich gan nhat moi frame
                 RunESP();
                 SummonTick();
@@ -5216,6 +5332,15 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
 static bool TouchIsOurs(int action, float x, float y) {
     static bool ours = false;
     ImGuiIO& io = ImGui::GetIO();
+    if (action == 0 && g_tp_armed) {
+        bool in_menu = menu_open && x >= g_menu_rect[0] && y >= g_menu_rect[1] &&
+                       x <= g_menu_rect[2] && y <= g_menu_rect[3];
+        if (!in_menu) {   // cu cham nay la diem dich chuyen, khong dua xuong game
+            g_tp_sx = x; g_tp_sy = y; g_tp_has_tap = true; g_tp_armed = false;
+            ours = true;
+            return true;
+        }
+    }
     if (action == 0) {
         bool in_menu = menu_open && x >= g_menu_rect[0] && y >= g_menu_rect[1] &&
                        x <= g_menu_rect[2] && y <= g_menu_rect[3];
