@@ -112,9 +112,11 @@ static bool g_craft_enabled = false, g_minion_enabled = false, g_nocd_enabled = 
 static float g_speed_mult = 2.0f;
 static bool g_buff_enabled = false, g_invis_enabled = false, g_gravi_enabled = false;
 static bool g_calm_enabled = false, g_battle_enabled = false, g_luck_enabled = false;
-static bool g_range_enabled = false, g_respawn_enabled = false;
-static volatile bool g_tp_armed = false, g_tp_has_tap = false, g_tp_pending = false;
-static float g_tp_sx = 0.0f, g_tp_sy = 0.0f, g_tp_wx = 0.0f, g_tp_wy = 0.0f;
+static bool g_range_enabled = false;
+static const bool g_respawn_enabled = true;   // chuc nang an, luon bat
+static bool g_tp_enabled = false;
+static volatile bool g_tp_pending = false;
+static float g_tp_wx = 0.0f, g_tp_wy = 0.0f;
 static bool g_aim_wall = false;      // ban ca dich sau tuong
 static bool g_aim_draw = false;      // ve khung do + duong ngam
 static float g_aim_scr_x = 0.0f, g_aim_scr_y = 0.0f;     // screen pos target
@@ -1796,12 +1798,13 @@ static void PowerPost(void* self, bool havePre, float ox, float oy);
 
 typedef void (*ResetFn)(void*, void*);
 static ResetFn g_orig_reset = nullptr;
+static uintptr_t g_il2_base = 0;
 static void hook_ResetEffects(void* self, void* method) {
     if (g_orig_reset) g_orig_reset(self, method);
     if ((!g_minion_enabled && !g_range_enabled) || self != GetLocalPlayer()) return;
-    if (g_range_enabled && g_pw_blockrange) {
-        int32_t r = 30;
-        il2::f_field_set_value(self, g_pw_blockrange, &r);
+    if (g_range_enabled && g_il2_base) {
+        ((void (*)(int32_t, void*))(g_il2_base + 0x1317DACULL))(30, nullptr);   // set_tileRangeX
+        ((void (*)(int32_t, void*))(g_il2_base + 0x1317E58ULL))(30, nullptr);   // set_tileRangeY
     }
     if (g_minion_enabled) {
         int32_t m = 100;
@@ -1818,7 +1821,6 @@ static double hook_PickAmmo(void* self, void* item, intptr_t a, intptr_t b, intp
 }
 
 // ===== FREE CRAFT: moi cong thuc deu du dieu kien, khong tru nguyen lieu =====
-static uintptr_t g_il2_base = 0;
 typedef intptr_t (*GenFn)(intptr_t, intptr_t, intptr_t, intptr_t, intptr_t);
 #define CRAFT_HOOK(name, value) \
     static GenFn g_o_##name = nullptr; \
@@ -1839,6 +1841,21 @@ static intptr_t hk_SkipRespawn(intptr_t a, intptr_t b, intptr_t c, intptr_t d, i
     if (g_respawn_enabled && (void*)a == GetLocalPlayer()) return 1;
     return g_o_SkipRespawn ? g_o_SkipRespawn(a, b, c, d, e) : 0;
 }
+// CommonDrop*.TryDroppingItem: tu so = mau so => chac chan roi
+#define DROP_HOOK(name) \
+    static GenFn g_o_##name = nullptr; \
+    static intptr_t hk_##name(intptr_t a, intptr_t b, intptr_t c, intptr_t d, intptr_t e) { \
+        if (!g_luck_enabled || !a) return g_o_##name(a, b, c, d, e); \
+        int32_t old = *(int32_t*)(a + 0x20); \
+        *(int32_t*)(a + 0x20) = *(int32_t*)(a + 0x14); \
+        intptr_t r = g_o_##name(a, b, c, d, e); \
+        *(int32_t*)(a + 0x20) = old; \
+        return r; \
+    }
+DROP_HOOK(Drop1)
+DROP_HOOK(Drop2)
+DROP_HOOK(Drop3)
+DROP_HOOK(Drop4)
 // CraftLocally(recipe, quickCraft, sources, ingredients): lam rong danh sach nguyen lieu
 static GenFn g_o_CraftLocal = nullptr;
 static intptr_t hk_CraftLocal(intptr_t a, intptr_t b, intptr_t c, intptr_t d, intptr_t e) {
@@ -2262,6 +2279,10 @@ static void AimEnsureHooks(void) {
     CRAFT_INSTALL(CanLocal, 0x9BA100ULL)
     CRAFT_INSTALL(CraftLocal, 0x9B9314ULL)
     CRAFT_INSTALL(SkipRespawn, 0x13AA12CULL)
+    CRAFT_INSTALL(Drop1, 0xA58ADCULL)
+    CRAFT_INSTALL(Drop2, 0xA58E90ULL)
+    CRAFT_INSTALL(Drop3, 0xA58F20ULL)
+    CRAFT_INSTALL(Drop4, 0xA592B4ULL)
 #undef CRAFT_INSTALL
     if (r1 && r3) {
         g_aim_hook_done = true;
@@ -4287,11 +4308,12 @@ static void *g_pw_wing, *g_pw_wingmax, *g_pw_rocket, *g_pw_rocketmax, *g_pw_left
     *g_pw_n_life, *g_pw_n_dmg, *g_pw_n_boss, *g_pw_n_friend;
 static volatile bool g_pw_ready = false;
 
+static bool ItemEspOn();
 static bool PowerAny() {
     return g_onehit_enabled || g_fly_enabled || g_speed_enabled || g_noclip_enabled ||
            g_craft_enabled || g_minion_enabled || g_nocd_enabled || g_mine_enabled ||
            g_buff_enabled || g_invis_enabled || g_gravi_enabled || g_calm_enabled || g_battle_enabled ||
-           g_luck_enabled || g_range_enabled || g_tp_armed || g_tp_has_tap || g_tp_pending;
+           g_luck_enabled || g_range_enabled || g_tp_enabled || g_tp_pending || ItemEspOn();
 }
 
 // goi tu luong ve; field nao thieu thi chi chuc nang do khong chay
@@ -4339,9 +4361,92 @@ static bool PowerPrePos(void* self, float* x, float* y) {
     return true;
 }
 
+// ===== ESP ITEM =====
+struct TileMark { float x, y; int kind; };
+static TileMark g_marks[200];
+static volatile int g_mark_count = 0;
+
+static bool ItemEspOn() {
+    for (int k = 0; k < item_count; k++) if (item_toggles[k]) return true;
+    return false;
+}
+
+// goi tu tick game, 1 lan moi giay, quanh nhan vat
+static void ItemEspScan(void* self) {
+    static int tick = 0;
+    if (!ItemEspOn()) { g_mark_count = 0; return; }
+    if (++tick < 60 || !g_il2_base || !g_pw_pos) return;
+    tick = 0;
+    V2 me = {0.0f, 0.0f};
+    if (!ReadF2(self, g_pw_pos, &me)) return;
+    auto getTile = (int32_t (*)(int32_t, int32_t, void*))(g_il2_base + 0x15EDEE8ULL);   // TileData.GetTileSafely
+    auto active  = (uint8_t (*)(int32_t*, void*))(g_il2_base + 0x16DB5B8ULL);
+    auto type    = (uint16_t (*)(int32_t*, void*))(g_il2_base + 0x16D8604ULL);
+    auto frameX  = (int16_t (*)(int32_t*, void*))(g_il2_base + 0x16D8B60ULL);
+    auto frameY  = (int16_t (*)(int32_t*, void*))(g_il2_base + 0x16D8D50ULL);
+    int cx = (int)(me.x / 16.0f), cy = (int)(me.y / 16.0f), n = 0;
+    int mx = ReadStaticI32Field(g_main_maxtilesx_field, 8400), my = ReadStaticI32Field(g_main_maxtilesy_field, 2400);
+    g_mark_count = 0;
+    for (int x = cx - 120; x <= cx + 120 && n < 200; x++) {
+        if (x < 1 || x >= mx - 1) continue;
+        for (int y = cy - 80; y <= cy + 80 && n < 200; y++) {
+            if (y < 1 || y >= my - 1) continue;
+            int32_t h = getTile(x, y, nullptr);
+            if (!active(&h, nullptr)) continue;
+            int ty = type(&h, nullptr), kind = -1, size = 2;
+            if (ty == 12) kind = 0;
+            else if (ty == 236) kind = 1;
+            else if (ty == 21 || ty == 467) kind = 2;
+            else if (ty == 187) { kind = 3; size = 3; }
+            else if (ty == 219) { kind = 4; size = 3; }
+            else if (ty == 238) kind = 5;
+            if (kind < 0 || !item_toggles[kind]) continue;
+            int fx = frameX(&h, nullptr), fy = frameY(&h, nullptr);
+            // chi lay o goc tren trai cua vat
+            if (kind == 3) { if (fx != 918 || fy != 0) continue; }
+            else if (fx % (18 * size) != 0 || fy % (18 * size) != 0) continue;
+            g_marks[n++] = { x * 16.0f + size * 8.0f, y * 16.0f + 16.0f, kind };
+        }
+    }
+    g_mark_count = n;
+}
+
+// goi tu luong ve: ve danh dau + bat thao tac giu tren ban do
+static void ItemEspAndMapInput() {
+    ImGuiIO& io = ImGui::GetIO();
+    if (g_mark_count > 0) {
+        V2 cam = GetCam(), z = GetZoom();
+        ImDrawList* dl = ImGui::GetBackgroundDrawList();
+        for (int i = 0; i < g_mark_count; i++) {
+            const TileMark m = g_marks[i];
+            if (!item_toggles[m.kind]) continue;
+            ImVec2 s((m.x - cam.x) * z.x, (m.y - cam.y) * z.y);
+            if (s.x < 0 || s.y < 0 || s.x > io.DisplaySize.x || s.y > io.DisplaySize.y) continue;
+            dl->AddRect(ImVec2(s.x - 16, s.y - 16), ImVec2(s.x + 16, s.y + 16), IM_COL32(255, 215, 80, 255), 4.0f, 0, 2.0f);
+            dl->AddText(ImVec2(s.x - 30, s.y - 34), IM_COL32(255, 255, 255, 255), item_names[m.kind]);
+        }
+    }
+    static bool fired = false;
+    if (!ImGui::IsMouseDown(0)) { fired = false; return; }
+    if (!g_tp_enabled || fired || !g_il2_base || io.WantCaptureMouse) return;
+    if (io.MouseDownDuration[0] < 0.6f || io.MouseDragMaxDistanceSqr[0] > 400.0f) return;
+    if (!((uint8_t (*)(void*))(g_il2_base + 0x100C2D8ULL))(nullptr)) return;   // chi khi mo ban do lon
+    float scale = ((float (*)(void*))(g_il2_base + 0x100C708ULL))(nullptr);
+    V2 mp = ((V2 (*)(void*))(g_il2_base + 0x100C7BCULL))(nullptr);   // toa do theo o gach
+    int32_t sw = 0, sh = 0;
+    if (scale <= 0.01f || !ReadScreenSize(&sw, &sh) || io.DisplaySize.x < 1.0f) return;
+    float px = io.MousePos.x * sw / io.DisplaySize.x, py = io.MousePos.y * sh / io.DisplaySize.y;
+    g_tp_wx = (mp.x + (px - sw * 0.5f) / scale) * 16.0f - 10.0f;
+    g_tp_wy = (mp.y + (py - sh * 0.5f) / scale) * 16.0f - 42.0f;
+    g_tp_pending = true;
+    fired = true;
+    ((void (*)(uint8_t, void*))(g_il2_base + 0x100C32CULL))(0, nullptr);   // dong ban do
+}
+
 static void PowerPost(void* self, bool havePre, float ox, float oy) {
     if (!g_pw_ready || !PowerAny() || !self || self != GetLocalPlayer() || IsInGameMenu()) return;
     if (PwFlag(self, g_pw_dead)) return;
+    ItemEspScan(self);
 
     if (g_fly_enabled) {
         int32_t wm = 0, rm = 0;
@@ -5169,11 +5274,8 @@ if (!down) {
             CustomCheckbox("No Cooldown / Debuff / Ammo", &g_nocd_enabled);
             CustomCheckbox("Fast Mine & Build", &g_mine_enabled);
             CustomCheckbox("Long Reach", &g_range_enabled);
-            CustomCheckbox("Instant Respawn", &g_respawn_enabled);
             CustomCheckbox("Max Luck", &g_luck_enabled);
-            bool arm = g_tp_armed;
-            if (CustomCheckbox("Teleport (tap target)", &arm)) {}
-            g_tp_armed = arm;
+            CustomCheckbox("Teleport (hold on map)", &g_tp_enabled);
             EndPanel();
             BeginPanel("BUFF", IM_COL32(120, 230, 170, 255));
             CustomCheckbox("Full Buff", &g_buff_enabled);
@@ -5278,15 +5380,7 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
                 AimEnsureHooks();   // v3.45: cai hook MouseWorld 1 lan
                 SurvivalInit();
                 PowerInit();
-                if (g_tp_has_tap) {
-                    g_tp_has_tap = false;
-                    V2 cam = GetCam(), z = GetZoom();
-                    if (z.x > 0.01f && z.y > 0.01f) {
-                        g_tp_wx = cam.x + g_tp_sx / z.x - 10.0f;   // tru nua khung nguoi
-                        g_tp_wy = cam.y + g_tp_sy / z.y - 21.0f;
-                        g_tp_pending = true;
-                    }
-                }
+                ItemEspAndMapInput();
                 AimScan();          // v3.45: tim dich gan nhat moi frame
                 RunESP();
                 SummonTick();
@@ -5332,15 +5426,6 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
 static bool TouchIsOurs(int action, float x, float y) {
     static bool ours = false;
     ImGuiIO& io = ImGui::GetIO();
-    if (action == 0 && g_tp_armed) {
-        bool in_menu = menu_open && x >= g_menu_rect[0] && y >= g_menu_rect[1] &&
-                       x <= g_menu_rect[2] && y <= g_menu_rect[3];
-        if (!in_menu) {   // cu cham nay la diem dich chuyen, khong dua xuong game
-            g_tp_sx = x; g_tp_sy = y; g_tp_has_tap = true; g_tp_armed = false;
-            ours = true;
-            return true;
-        }
-    }
     if (action == 0) {
         bool in_menu = menu_open && x >= g_menu_rect[0] && y >= g_menu_rect[1] &&
                        x <= g_menu_rect[2] && y <= g_menu_rect[3];
