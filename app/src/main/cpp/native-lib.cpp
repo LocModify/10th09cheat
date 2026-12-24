@@ -1772,7 +1772,10 @@ static void AimGameTickWriteMouse(void) {
 // trong tick, chay ngay truoc toan bo logic ngam cua vu khi (useStyle doc mouse
 // o day). Neu co code gi ghi de mouse giua Player.Update va ItemCheck thi day
 // van thang.
+static void AutoFish(void* self);   // fwd
+
 static void hook_ItemCheck(void* self) {
+    if (g_fish_enabled && self == GetLocalPlayer()) AutoFish(self);
     if (g_aim_enabled && __atomic_load_n(&g_aim_valid_atomic, __ATOMIC_RELAXED)) {
         if (__atomic_load_n(&g_aim_aff_ok, __ATOMIC_RELAXED) != 1 || ++g_aim_calib_timer >= 120u)
             AimCalibrate();
@@ -1883,12 +1886,6 @@ static SelfFn g_orig_npcai = nullptr;
 static void hook_NpcAI(void* self, void* method) {
     if (g_freeze_enabled && FreezeNpc(self)) return;
     if (g_orig_npcai) g_orig_npcai(self, method);
-}
-// Player.ItemCheck: chay sau khi game doc input nen nut bam gia khong bi ghi de
-static SelfFn g_orig_itemcheck = nullptr;
-static void hook_ItemCheck(void* self, void* method) {
-    if (g_fish_enabled && self == GetLocalPlayer()) AutoFish(self);
-    if (g_orig_itemcheck) g_orig_itemcheck(self, method);
 }
 
 // Player.PickTile: dao them cac o xung quanh bang chinh ham cua game
@@ -2346,9 +2343,6 @@ static void AimEnsureHooks(void) {
     if (!g_orig_npcai &&
         !AimHookOne((void*)(base + 0x125F898ULL), (void*)hook_NpcAI, (void**)&g_orig_npcai, "NPC.AI"))
         LOGE("Freeze: hook NPC.AI that bai");
-    if (!g_orig_itemcheck &&
-        !AimHookOne((void*)(base + 0x1381E98ULL), (void*)hook_ItemCheck, (void**)&g_orig_itemcheck, "ItemCheck"))
-        LOGE("Fish: hook ItemCheck that bai");
 #undef CRAFT_INSTALL
     if (r1 && r3) {
         g_aim_hook_done = true;
