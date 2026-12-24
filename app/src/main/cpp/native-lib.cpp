@@ -118,6 +118,8 @@ static bool g_tp_enabled = false;
 static volatile bool g_tp_pending = false;
 static bool g_area_enabled = false;   // dao dien rong
 static int g_area_size = 4;
+static bool g_light_enabled = false, g_reveal_enabled = false, g_freeze_enabled = false;
+static bool g_vein_enabled = false, g_fish_enabled = false;
 static bool g_aim_wall = false;      // ban ca dich sau tuong
 static bool g_aim_draw = false;      // ve khung do + duong ngam
 static float g_aim_scr_x = 0.0f, g_aim_scr_y = 0.0f;     // screen pos target
@@ -1870,13 +1872,35 @@ static void hook_TriggerPing(V2 pos, void* method) {
     }
 }
 
+static bool FreezeNpc(void* npc);             // fwd
+static int VeinOreAt(int32_t x, int32_t y);    // fwd
+static void VeinMine(int32_t x, int32_t y, int ore);
+static void AutoFish(void* self);
+
+// NPC.AI: bo qua AI cua quai dang bi dong bang (va cham, mien thuong van chay)
+typedef void (*SelfFn)(void*, void*);
+static SelfFn g_orig_npcai = nullptr;
+static void hook_NpcAI(void* self, void* method) {
+    if (g_freeze_enabled && FreezeNpc(self)) return;
+    if (g_orig_npcai) g_orig_npcai(self, method);
+}
+// Player.ItemCheck: chay sau khi game doc input nen nut bam gia khong bi ghi de
+static SelfFn g_orig_itemcheck = nullptr;
+static void hook_ItemCheck(void* self, void* method) {
+    if (g_fish_enabled && self == GetLocalPlayer()) AutoFish(self);
+    if (g_orig_itemcheck) g_orig_itemcheck(self, method);
+}
+
 // Player.PickTile: dao them cac o xung quanh bang chinh ham cua game
 typedef void (*PickFn)(void*, int32_t, int32_t, int32_t, int32_t, void*);
 static PickFn g_orig_pick = nullptr;
 static void hook_PickTile(void* self, int32_t x, int32_t y, int32_t power, int32_t dmg, void* method) {
     if (!g_orig_pick) return;
+    bool local = self == GetLocalPlayer();
+    int ore = (g_vein_enabled && local) ? VeinOreAt(x, y) : -1;   // nho loai quang truoc khi dao
     g_orig_pick(self, x, y, power, dmg, method);
-    if (!g_area_enabled || self != GetLocalPlayer()) return;
+    if (ore >= 0 && VeinOreAt(x, y) != ore) VeinMine(x, y, ore);   // o goc da vo
+    if (!g_area_enabled || !local) return;
     int n = g_area_size < 2 ? 2 : (g_area_size > 10 ? 10 : g_area_size);
     int lo = -(n - 1) / 2;
     for (int dx = lo; dx < lo + n; dx++)
@@ -2319,6 +2343,12 @@ static void AimEnsureHooks(void) {
     if (!g_orig_pick &&
         !AimHookOne((void*)(base + 0x13E1B38ULL), (void*)hook_PickTile, (void**)&g_orig_pick, "PickTile"))
         LOGE("Area mine: hook PickTile that bai");
+    if (!g_orig_npcai &&
+        !AimHookOne((void*)(base + 0x125F898ULL), (void*)hook_NpcAI, (void**)&g_orig_npcai, "NPC.AI"))
+        LOGE("Freeze: hook NPC.AI that bai");
+    if (!g_orig_itemcheck &&
+        !AimHookOne((void*)(base + 0x1381E98ULL), (void*)hook_ItemCheck, (void**)&g_orig_itemcheck, "ItemCheck"))
+        LOGE("Fish: hook ItemCheck that bai");
 #undef CRAFT_INSTALL
     if (r1 && r3) {
         g_aim_hook_done = true;
@@ -4349,7 +4379,8 @@ static bool PowerAny() {
     return g_onehit_enabled || g_fly_enabled || g_speed_enabled || g_noclip_enabled ||
            g_craft_enabled || g_minion_enabled || g_nocd_enabled || g_mine_enabled ||
            g_buff_enabled || g_invis_enabled || g_gravi_enabled || g_calm_enabled || g_battle_enabled ||
-           g_luck_enabled || g_range_enabled || g_tp_enabled || g_tp_pending || ItemEspOn();
+           g_luck_enabled || g_range_enabled || g_tp_enabled || g_tp_pending || ItemEspOn() ||
+           g_light_enabled || g_reveal_enabled || g_freeze_enabled || g_vein_enabled || g_fish_enabled;
 }
 
 // goi tu luong ve; field nao thieu thi chi chuc nang do khong chay
@@ -4372,6 +4403,11 @@ static void PowerInit() {
     g_pw_debuff = Field(g_main_class, "debuff");
     g_pw_n_life = Field(g_npc_class, "life");  g_pw_n_dmg = Field(g_npc_class, "damage");
     g_pw_n_boss = Field(g_npc_class, "boss");  g_pw_n_friend = Field(g_npc_class, "friendly");
+    if (!g_sv_proj_cls) g_sv_proj_cls = il2::find_class_any_image("Terraria", "Projectile");
+    if (g_sv_proj_cls && il2::f_array_class_get) {
+        g_sv_proj_arr = il2::f_array_class_get(g_sv_proj_cls, 1);
+        g_sv_projs = Field(g_main_class, "projectile");
+    }
     void* wi = il2::find_class_any_image("Terraria", "WorldItem");
     if (wi && il2::f_array_class_get) {
         g_pw_item_arr = il2::f_array_class_get(wi, 1);
@@ -4509,11 +4545,156 @@ static void TeleportToTile(float tx, float ty) {
     if (g_pw_fall) il2::f_field_set_value(self, g_pw_fall, &fall);
 }
 
+// ===== DONG BANG QUAI =====
+static bool FreezeNpc(void* npc) {
+    static void *f_who = nullptr, *f_type = nullptr, *f_vel = nullptr;
+    static V2 held[201];
+    static int32_t held_type[201];
+    if (!g_pw_ready || !g_pw_n_friend || !g_pw_n_dmg || !g_f_pos) return false;
+    if (!f_who) {
+        f_who = Field(g_npc_class, "whoAmI"); f_type = Field(g_npc_class, "type");
+        f_vel = Field(g_npc_class, "velocity");
+    }
+    if (!f_who || !f_type || !f_vel) return false;
+    uint8_t fri = 0, boss = 0;
+    int32_t dmg = 0, who = -1, type = 0;
+    ReadU8(npc, g_pw_n_friend, &fri);
+    if (g_pw_n_boss) ReadU8(npc, g_pw_n_boss, &boss);
+    ReadI32(npc, g_pw_n_dmg, &dmg);
+    if (fri || (dmg <= 0 && !boss)) return false;      // khong dong bang dan lang, thu vat
+    ReadI32(npc, f_who, &who);
+    ReadI32(npc, f_type, &type);
+    V2 pos = {0.0f, 0.0f}, zero = {0.0f, 0.0f};
+    if (who < 0 || who > 200 || !ReadF2(npc, g_f_pos, &pos)) return false;
+    // slot moi hoac quai khac: ghi lai vi tri dung yen
+    if (held_type[who] != type || fabsf(held[who].x - pos.x) > 48.0f || fabsf(held[who].y - pos.y) > 48.0f) {
+        held_type[who] = type;
+        held[who] = pos;
+    }
+    il2::f_field_set_value(npc, g_f_pos, &held[who]);
+    il2::f_field_set_value(npc, f_vel, &zero);
+    return true;
+}
+
+// ===== DOC GACH =====
+static int TileTypeAt(int32_t x, int32_t y) {
+    if (!g_il2_base) return -1;
+    if (x < 5 || y < 5 || x >= ReadStaticI32Field(g_main_maxtilesx_field, 8400) - 5 ||
+        y >= ReadStaticI32Field(g_main_maxtilesy_field, 2400) - 5) return -1;
+    int32_t h = ((int32_t (*)(int32_t, int32_t, void*))(g_il2_base + 0x15EDEE8ULL))(x, y, nullptr);
+    if (!((uint8_t (*)(int32_t*, void*))(g_il2_base + 0x16DB5B8ULL))(&h, nullptr)) return -1;
+    return ((uint16_t (*)(int32_t*, void*))(g_il2_base + 0x16D8604ULL))(&h, nullptr);
+}
+
+static int VeinOreAt(int32_t x, int32_t y) {
+    static const int ores[] = {6,7,8,9,22,37,56,58,63,64,65,66,67,68,107,108,111,166,167,168,169,
+                               204,211,221,222,223,408};
+    int ty = TileTypeAt(x, y);
+    for (int o : ores) if (o == ty) return ty;
+    return -1;
+}
+
+// pha ca mach lien ke (8 huong), toi da 200 o
+static void VeinMine(int32_t x, int32_t y, int ore) {
+    int32_t qx[201], qy[201];
+    int head = 0, tail = 1;
+    qx[0] = x; qy[0] = y;
+    auto kill = (void (*)(int32_t, int32_t, uint8_t, uint8_t, uint8_t, void*))(g_il2_base + 0x1733398ULL);  // WorldGen.KillTile
+    while (head < tail) {
+        int32_t cx = qx[head], cy = qy[head++];
+        for (int dx = -1; dx <= 1; dx++)
+            for (int dy = -1; dy <= 1; dy++) {
+                int32_t nx = cx + dx, ny = cy + dy;
+                if (tail >= 201 || TileTypeAt(nx, ny) != ore) continue;
+                kill(nx, ny, 0, 0, 0, nullptr);
+                if (TileTypeAt(nx, ny) == ore) continue;   // game khong cho pha (vd. do quang duoi ruong)
+                qx[tail] = nx; qy[tail++] = ny;
+            }
+    }
+}
+
+// ===== TU CAU CA =====
+static void AutoFish(void* self) {
+    static void *f_pole, *f_rel, *f_use, *f_bob, *f_owner, *f_ai, *f_who, *f_pactive;
+    static int wait = 0, recast = 0;
+    static bool fishing = false;
+    if (!g_pw_ready || !g_il2_base || !g_sv_projs || !g_sv_proj_arr) return;
+    if (!f_ai) {
+        f_pole = Field(g_item_class, "fishingPole");
+        f_rel = Field(g_player_class, "releaseUseItem");  f_use = Field(g_player_class, "controlUseItem");
+        f_who = Field(g_player_class, "whoAmI");
+        f_bob = Field(g_sv_proj_cls, "bobber");           f_owner = Field(g_sv_proj_cls, "owner");
+        f_pactive = Field(g_sv_proj_cls, "active");       f_ai = Field(g_sv_proj_cls, "ai");
+    }
+    if (!f_pole || !f_rel || !f_use || !f_who || !f_bob || !f_owner || !f_pactive || !f_ai) return;
+    void* held = ((void* (*)(void*, void*))(g_il2_base + 0x13198A0ULL))(self, nullptr);
+    int32_t pole = 0, me = 0;
+    if (held) ReadI32(held, f_pole, &pole);
+    if (pole <= 0) { fishing = false; return; }        // doi do = dung cau
+    ReadI32(self, f_who, &me);
+    void* arr = nullptr; void* data = nullptr; int len = 0;
+    il2::f_field_static_get(g_sv_projs, &arr);
+    if (!arr || !ReadArrayHeader(arr, g_sv_proj_arr, &data, &len)) return;
+    bool have = false, bite = false;
+    for (int i = 0; i < len && i < 1001; i++) {
+        void* o = ((void**)data)[i];
+        uint8_t act = 0, bob = 0;
+        int32_t owner = -1;
+        if (!o || !ReadU8(o, f_pactive, &act) || !act) continue;
+        if (!ReadU8(o, f_bob, &bob) || !bob || !ReadI32(o, f_owner, &owner) || owner != me) continue;
+        float ai[3] = {0.0f, 0.0f, 0.0f};
+        il2::f_field_get_value(o, f_ai, ai);
+        have = true;
+        if (ai[0] == 0.0f && ai[1] < 0.0f) bite = true;
+    }
+    if (have) { fishing = true; recast = 45; }         // nguoi choi tu quang lan dau
+    if (wait > 0) { wait--; return; }
+    bool press = false;
+    if (have && bite) { press = true; wait = 10; }
+    else if (!have && fishing) {
+        if (recast > 0) recast--;
+        else { press = true; wait = 30; }
+    }
+    if (press) {
+        uint8_t on = 1;
+        il2::f_field_set_value(self, f_use, &on);
+        il2::f_field_set_value(self, f_rel, &on);
+    }
+}
+
+// ===== SOI SANG + MO BAN DO =====
+static void LightAndMap(void* self) {
+    if (!g_il2_base || !g_pw_pos) return;
+    int mx = ReadStaticI32Field(g_main_maxtilesx_field, 8400), my = ReadStaticI32Field(g_main_maxtilesy_field, 2400);
+    if (g_light_enabled) {
+        V2 me = {0.0f, 0.0f};
+        if (ReadF2(self, g_pw_pos, &me)) {
+            auto light = (void (*)(int32_t, int32_t, float, float, float, void*))(g_il2_base + 0x1141B10ULL);  // Lighting.AddLight
+            int cx = (int)(me.x / 16.0f), cy = (int)(me.y / 16.0f);
+            for (int x = cx - 66; x <= cx + 66; x += 3)
+                for (int y = cy - 39; y <= cy + 39; y += 3)
+                    if (x > 5 && y > 5 && x < mx - 5 && y < my - 5) light(x, y, 1.0f, 1.0f, 1.0f, nullptr);
+        }
+    }
+    static int col = 40;
+    if (!g_reveal_enabled) { col = 40; return; }
+    if (col >= mx - 40) return;                        // da mo xong
+    void* map = ((void* (*)(void*))(g_il2_base + 0x100E1CCULL))(nullptr);     // Main.get_Map
+    if (!map) return;
+    auto reveal = (uint8_t (*)(void*, int32_t, int32_t, uint8_t, void*))(g_il2_base + 0x886BE0ULL);  // WorldMap.UpdateLighting
+    int end = col + 12;                                // chia nho de khong giat
+    for (; col < end && col < mx - 40; col++)
+        for (int y = 40; y < my - 40; y++) reveal(map, col, y, 255, nullptr);
+    if (col % 240 < 12 || col >= mx - 40)
+        ((void (*)(uint8_t, void*))(g_il2_base + 0x100AE9CULL))(1, nullptr);  // Main.refreshMap = true
+}
+
 static void PowerPost(void* self, bool havePre, float ox, float oy) {
     if (!g_pw_ready || !PowerAny() || !self || self != GetLocalPlayer() || IsInGameMenu()) return;
     if (PwFlag(self, g_pw_dead)) return;
     ItemEspScan(self);
     MapTeleport(self);
+    LightAndMap(self);
 
     if (g_fly_enabled) {
         int32_t wm = 0, rm = 0;
@@ -5336,6 +5517,11 @@ if (!down) {
             CustomCheckbox("No Cooldown / Debuff / Ammo", &g_nocd_enabled);
             CustomCheckbox("Fast Mine & Build", &g_mine_enabled);
             CustomCheckbox("Long Reach", &g_range_enabled);
+            CustomCheckbox("Vein Mining", &g_vein_enabled);
+            CustomCheckbox("Freeze Enemies", &g_freeze_enabled);
+            CustomCheckbox("Auto Fishing", &g_fish_enabled);
+            CustomCheckbox("Full Bright", &g_light_enabled);
+            CustomCheckbox("Reveal Map", &g_reveal_enabled);
             CustomCheckbox("Area Mining", &g_area_enabled);
             if (g_area_enabled) ImGui::SliderInt("##area", &g_area_size, 2, 10, "Size %d");
             CustomCheckbox("Max Luck", &g_luck_enabled);
