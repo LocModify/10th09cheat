@@ -105,7 +105,7 @@ static bool    g_aim_hook_done = false;
 // marker (chi render thread dung)
 static bool g_aim_enabled = false;   // Aimbot
 static bool g_attack_enabled = false; // tu danh quai trong pham vi
-static bool g_tree_enabled = false;   // chat 1 nhat do ca cay
+static bool g_homing_enabled = false; // dan tu duoi dich
 static bool g_local_using = false;    // dang o trong ItemCheck cua nguoi choi
 static int g_attack_range = 25;       // o gach
 static bool AimOn() { return g_aim_enabled || g_attack_enabled; }
@@ -1784,6 +1784,7 @@ static void AutoFish(void* self);   // fwd
 static void AutoAttack(void* self);   // fwd
 
 static void FellTree(void* self);     // fwd
+static void AreaAtCursor(void* self);
 
 static void hook_ItemCheck(void* self) {
     if (g_fish_enabled && self == GetLocalPlayer()) AutoFish(self);
@@ -1797,7 +1798,8 @@ static void hook_ItemCheck(void* self) {
     g_local_using = local;
     if (g_aim_orig_ichk) g_aim_orig_ichk(self);
     g_local_using = false;
-    if (g_tree_enabled && local) FellTree(self);
+    if (g_vein_enabled && local) FellTree(self);
+    if (g_area_enabled && local) AreaAtCursor(self);
 }
 
 static void SurvivalTick(void* self);
@@ -1936,23 +1938,19 @@ static void hook_KillWall(int32_t x, int32_t y, uint8_t fail, void* method) {
             if ((dx || dy) && x + dx > 5 && y + dy > 5) g_orig_wall(x + dx, y + dy, 0, method);
 }
 
+static int TileTypeAt(int32_t x, int32_t y);   // fwd
+
 // Player.PickTile: dao them cac o xung quanh bang chinh ham cua game
 typedef void (*PickFn)(void*, int32_t, int32_t, int32_t, int32_t, void*);
 static PickFn g_orig_pick = nullptr;
+static void AreaMine(void* self, int32_t x, int32_t y, int32_t power, int32_t dmg, void* method);
 static void hook_PickTile(void* self, int32_t x, int32_t y, int32_t power, int32_t dmg, void* method) {
     if (!g_orig_pick) return;
     bool local = self == GetLocalPlayer();
     int ore = (g_vein_enabled && local) ? VeinOreAt(x, y) : -1;   // nho loai quang truoc khi dao
     g_orig_pick(self, x, y, power, dmg, method);
     if (ore >= 0 && VeinOreAt(x, y) != ore) VeinMine(x, y, ore);   // o goc da vo
-    if (!g_area_enabled || !local) return;
-    int n = g_area_size < 2 ? 2 : (g_area_size > 10 ? 10 : g_area_size);
-    int lo = -(n - 1) / 2;
-    for (int dx = lo; dx < lo + n; dx++)
-        for (int dy = lo; dy < lo + n; dy++) {
-            if ((!dx && !dy) || x + dx < 5 || y + dy < 5) continue;
-            g_orig_pick(self, x + dx, y + dy, power, dmg, method);
-        }
+    if (g_area_enabled && local) AreaMine(self, x, y, power, dmg, method);
 }
 
 // CraftLocally(recipe, quickCraft, sources, ingredients): lam rong danh sach nguyen lieu
@@ -4431,7 +4429,7 @@ static bool PowerAny() {
            g_craft_enabled || g_minion_enabled || g_nocd_enabled || g_mine_enabled ||
            g_buff_enabled || g_invis_enabled || g_gravi_enabled || g_calm_enabled || g_battle_enabled ||
            g_luck_enabled || g_range_enabled || g_tp_enabled || g_tp_pending || ItemEspOn() ||
-           g_light_enabled || g_reveal_enabled || g_freeze_enabled || g_vein_enabled || g_fish_enabled || g_tree_enabled;
+           g_light_enabled || g_reveal_enabled || g_freeze_enabled || g_vein_enabled || g_fish_enabled || g_homing_enabled;
 }
 
 // goi tu luong ve; field nao thieu thi chi chuc nang do khong chay
@@ -4754,6 +4752,122 @@ static void AutoAttack(void* self) {
     il2::f_field_set_value(self, f_rel, &on);
 }
 
+// ===== DAO DIEN RONG =====
+// moi o duoc dao lien tiep toi khi vo, khong phu thuoc bo dem sat thuong cua game
+static void AreaMine(void* self, int32_t x, int32_t y, int32_t power, int32_t dmg, void* method) {
+    if (!g_orig_pick) return;
+    int n = g_area_size < 2 ? 2 : (g_area_size > 10 ? 10 : g_area_size);
+    int lo = -(n - 1) / 2;
+    for (int dx = lo; dx < lo + n; dx++)
+        for (int dy = lo; dy < lo + n; dy++) {
+            int32_t ax = x + dx, ay = y + dy;
+            for (int k = 0; k < 12 && TileTypeAt(ax, ay) >= 0; k++)
+                g_orig_pick(self, ax, ay, power, dmg, method);
+        }
+}
+
+// o giua da vo (dao nhanh) thi game khong goi PickTile nua: tu dao vung quanh con tro
+static void AreaAtCursor(void* self) {
+    static void *f_pick = nullptr, *f_use = nullptr;
+    static int wait = 0;
+    if (wait > 0) { wait--; return; }
+    if (!g_il2_base || !g_item_class || !g_player_class) return;
+    if (!f_pick) f_pick = Field(g_item_class, "pick");
+    if (!f_use) f_use = Field(g_player_class, "controlUseItem");
+    if (!f_pick || !f_use) return;
+    uint8_t use = 0;
+    ReadU8(self, f_use, &use);
+    if (!use) return;
+    void* held = ((void* (*)(void*, void*))(g_il2_base + 0x13198A0ULL))(self, nullptr);
+    int32_t pick = 0;
+    if (!held || !ReadI32(held, f_pick, &pick) || pick <= 0) return;
+    int32_t x = ((int32_t (*)(void*))(g_il2_base + 0x1317EB0ULL))(nullptr);
+    int32_t y = ((int32_t (*)(void*))(g_il2_base + 0x1317F5CULL))(nullptr);
+    V2 me = {0.0f, 0.0f};
+    if (TileTypeAt(x, y) >= 0 || !ReadF2(self, g_player_pos_field, &me)) return;
+    int reach = g_range_enabled ? 34 : 8;
+    if (abs(x - (int)(me.x / 16.0f)) > reach || abs(y - (int)(me.y / 16.0f)) > reach) return;
+    wait = 6;
+    AreaMine(self, x, y, pick, -1, nullptr);
+}
+
+// ===== DAN TU DUOI =====
+static void HomingTick(void* self) {
+    static void *f_act, *f_pos, *f_vel, *f_fri, *f_own, *f_ai, *f_dmg, *f_minion, *f_sentry, *f_bob, *f_w, *f_h, *f_who;
+    if (!g_homing_enabled || !g_sv_projs || !g_sv_proj_arr || !g_pw_n_friend || !g_pw_n_dmg) return;
+    if (!f_act) {
+        f_pos = Field(g_sv_proj_cls, "position");   f_vel = Field(g_sv_proj_cls, "velocity");
+        f_fri = Field(g_sv_proj_cls, "friendly");   f_own = Field(g_sv_proj_cls, "owner");
+        f_ai = Field(g_sv_proj_cls, "aiStyle");     f_dmg = Field(g_sv_proj_cls, "damage");
+        f_minion = Field(g_sv_proj_cls, "minion");  f_sentry = Field(g_sv_proj_cls, "sentry");
+        f_bob = Field(g_sv_proj_cls, "bobber");     f_w = Field(g_sv_proj_cls, "width");
+        f_h = Field(g_sv_proj_cls, "height");       f_who = Field(g_player_class, "whoAmI");
+        f_act = Field(g_sv_proj_cls, "active");
+    }
+    if (!f_act || !f_pos || !f_vel || !f_fri || !f_own || !f_ai || !f_dmg || !f_minion || !f_sentry ||
+        !f_bob || !f_w || !f_h || !f_who) return;
+
+    // gom quai co the ban
+    static float ex[200], ey[200];
+    int ne = 0;
+    void* arr = nullptr; void* data = nullptr; int len = 0;
+    il2::f_field_static_get(g_main_npc_field, &arr);
+    if (!arr || !ReadArrayHeader(arr, g_npc_arr_class, &data, &len)) return;
+    for (int i = 0; i < len && i < 200; i++) {
+        void* npc = ((void**)data)[i];
+        uint8_t act = 0, fri = 0, boss = 0;
+        int32_t dmg = 0, w = 0, h = 0;
+        V2 p = {0.0f, 0.0f};
+        if (!npc || !ReadU8(npc, g_f_active, &act) || !act) continue;
+        ReadU8(npc, g_pw_n_friend, &fri);
+        if (g_pw_n_boss) ReadU8(npc, g_pw_n_boss, &boss);
+        ReadI32(npc, g_pw_n_dmg, &dmg);
+        if (fri || (dmg <= 0 && !boss) || AimImmune(npc) || !ReadF2(npc, g_f_pos, &p)) continue;
+        ReadI32(npc, g_f_width, &w); ReadI32(npc, g_f_height, &h);
+        ex[ne] = p.x + w * 0.5f; ey[ne] = p.y + h * 0.5f; ne++;
+    }
+    if (!ne) return;
+
+    int32_t me = 0;
+    ReadI32(self, f_who, &me);
+    arr = nullptr;
+    il2::f_field_static_get(g_sv_projs, &arr);
+    if (!arr || !ReadArrayHeader(arr, g_sv_proj_arr, &data, &len)) return;
+    for (int i = 0; i < len && i < 1001; i++) {
+        void* o = ((void**)data)[i];
+        uint8_t act = 0, fri = 0, minion = 0, sentry = 0, bob = 0;
+        int32_t own = -1, ai = 0, dmg = 0, w = 0, h = 0;
+        if (!o || !ReadU8(o, f_act, &act) || !act) continue;
+        ReadU8(o, f_fri, &fri); ReadI32(o, f_own, &own);
+        if (!fri || own != me) continue;
+        ReadU8(o, f_minion, &minion); ReadU8(o, f_sentry, &sentry); ReadU8(o, f_bob, &bob);
+        ReadI32(o, f_ai, &ai); ReadI32(o, f_dmg, &dmg);
+        // bo minion, phao, phao cau, moc, giao, yoyo, xich, vu khi cam tay
+        if (minion || sentry || bob || dmg <= 0 || ai == 7 || ai == 15 || ai == 19 || ai == 20 || ai == 26 ||
+            ai == 62 || ai == 66 || ai == 67 || ai == 75 || ai == 99) continue;
+        V2 pos = {0.0f, 0.0f}, vel = {0.0f, 0.0f};
+        if (!ReadF2(o, f_pos, &pos) || !ReadF2(o, f_vel, &vel)) continue;
+        float sp = sqrtf(vel.x * vel.x + vel.y * vel.y);
+        if (sp < 2.0f) continue;
+        ReadI32(o, f_w, &w); ReadI32(o, f_h, &h);
+        float cx = pos.x + w * 0.5f, cy = pos.y + h * 0.5f, best = 700.0f * 700.0f;
+        int pick = -1;
+        for (int k = 0; k < ne; k++) {
+            float d2 = (ex[k] - cx) * (ex[k] - cx) + (ey[k] - cy) * (ey[k] - cy);
+            if (d2 < best) { best = d2; pick = k; }
+        }
+        if (pick < 0 || (!g_aim_wall && !AimRayClear(cx, cy, ex[pick], ey[pick]))) continue;
+        float dx = ex[pick] - cx, dy = ey[pick] - cy, d = sqrtf(dx * dx + dy * dy);
+        if (d < 1.0f) continue;
+        float k = d < 160.0f ? 0.6f : 0.25f;          // cang gan be lai cang gat
+        float vx = vel.x / sp * (1.0f - k) + dx / d * k, vy = vel.y / sp * (1.0f - k) + dy / d * k;
+        float vl = sqrtf(vx * vx + vy * vy);
+        if (vl < 0.001f) { vx = dx / d; vy = dy / d; vl = 1.0f; }
+        V2 nv = {vx / vl * sp, vy / vl * sp};
+        il2::f_field_set_value(o, f_vel, &nv);
+    }
+}
+
 // ===== CHAT CA CAY: tim goc roi pha, game tu do phan tren =====
 static void FellTree(void* self) {
     static void *f_axe = nullptr, *f_use = nullptr;
@@ -4828,6 +4942,7 @@ static void PowerPost(void* self, bool havePre, float ox, float oy) {
     ItemEspScan(self);
     MapTeleport(self);
     LightAndMap(self);
+    HomingTick(self);
 
     if (g_fly_enabled) {
         int32_t wm = 0, rm = 0;
@@ -5627,41 +5742,45 @@ if (!down) {
             for (int i = 0; i < item_count; i++) CustomCheckbox(item_names[i], &item_toggles[i]);
             EndPanel();
         } else if (current_tab == 1) {
-            BeginPanel("Aim", IM_COL32(130, 160, 255, 255));
+            BeginPanel("COMBAT", IM_COL32(130, 160, 255, 255));
             CustomCheckbox("Aimbot", &g_aim_enabled);
             CustomCheckbox("Auto Attack", &g_attack_enabled);
             if (g_attack_enabled) ImGui::SliderInt("##atk", &g_attack_range, 5, 60, "Range %d");
+            CustomCheckbox("Homing Shots", &g_homing_enabled);
             CustomCheckbox("Draw Target", &g_aim_draw);
             CustomCheckbox("Aim Through Walls", &g_aim_wall);
+            CustomCheckbox("One Hit Kill", &g_onehit_enabled);
+            CustomCheckbox("Freeze Enemies", &g_freeze_enabled);
+            CustomCheckbox("Unlimited Minions", &g_minion_enabled);
             EndPanel();
             BeginPanel("SURVIVAL", IM_COL32(255, 140, 120, 255));
+            CustomCheckbox("God Mode", &g_god_enabled);
             CustomCheckbox("Auto Dodge", &g_dodge_enabled);
             CustomCheckbox("Fast Heal", &g_heal_enabled);
-            CustomCheckbox("God Mode", &g_god_enabled);
             CustomCheckbox("Infinite Mana", &g_mana_enabled);
             CustomCheckbox("Max Defense", &g_def_enabled);
+            CustomCheckbox("No Cooldown / Debuff / Ammo", &g_nocd_enabled);
             EndPanel();
-            BeginPanel("POWER", IM_COL32(190, 150, 255, 255));
-            CustomCheckbox("One Hit Kill", &g_onehit_enabled);
+            BeginPanel("MOVEMENT", IM_COL32(100, 210, 255, 255));
             CustomCheckbox("Infinite Flight", &g_fly_enabled);
             CustomCheckbox("Super Speed", &g_speed_enabled);
             if (g_speed_enabled) ImGui::SliderFloat("##spd", &g_speed_mult, 1.2f, 4.0f, "x%.1f");
             CustomCheckbox("Noclip", &g_noclip_enabled);
-            CustomCheckbox("Free Craft", &g_craft_enabled);
-            CustomCheckbox("Unlimited Minions", &g_minion_enabled);
-            CustomCheckbox("No Cooldown / Debuff / Ammo", &g_nocd_enabled);
+            CustomCheckbox("Teleport (double-tap map)", &g_tp_enabled);
+            EndPanel();
+            BeginPanel("MINE & BUILD", IM_COL32(255, 200, 90, 255));
             CustomCheckbox("Fast Mine & Build", &g_mine_enabled);
             CustomCheckbox("Long Reach", &g_range_enabled);
-            CustomCheckbox("Vein Mining", &g_vein_enabled);
-            CustomCheckbox("Tree Felling", &g_tree_enabled);
-            CustomCheckbox("Freeze Enemies", &g_freeze_enabled);
+            CustomCheckbox("Area Mining", &g_area_enabled);
+            if (g_area_enabled) ImGui::SliderInt("##area", &g_area_size, 2, 10, "Size %d");
+            CustomCheckbox("Vein & Tree Mining", &g_vein_enabled);
+            CustomCheckbox("Free Craft", &g_craft_enabled);
+            EndPanel();
+            BeginPanel("UTILITY", IM_COL32(190, 150, 255, 255));
             CustomCheckbox("Auto Fishing", &g_fish_enabled);
             CustomCheckbox("Light Aura", &g_light_enabled);
             CustomCheckbox("Reveal Map", &g_reveal_enabled);
-            CustomCheckbox("Area Mining", &g_area_enabled);
-            if (g_area_enabled) ImGui::SliderInt("##area", &g_area_size, 2, 10, "Size %d");
             CustomCheckbox("Max Luck", &g_luck_enabled);
-            CustomCheckbox("Teleport (double-tap map)", &g_tp_enabled);
             EndPanel();
             BeginPanel("BUFF", IM_COL32(120, 230, 170, 255));
             CustomCheckbox("Full Buff", &g_buff_enabled);
@@ -5773,7 +5892,7 @@ static CfgBool kCfgBools[] = {
     {"g_mine_enabled", &g_mine_enabled, 1},
     {"g_range_enabled", &g_range_enabled, 1},
     {"g_vein_enabled", &g_vein_enabled, 1},
-    {"g_tree_enabled", &g_tree_enabled, 1},
+    {"g_homing_enabled", &g_homing_enabled, 1},
     {"g_freeze_enabled", &g_freeze_enabled, 1},
     {"g_fish_enabled", &g_fish_enabled, 1},
     {"g_light_enabled", &g_light_enabled, 1},
