@@ -107,6 +107,9 @@ static bool g_heal_enabled = false;  // hoi mau nhanh
 static bool g_god_enabled = false;   // bat tu
 static bool g_mana_enabled = false;  // vo han mana
 static bool g_def_enabled = false;   // phong thu toi da
+static bool g_onehit_enabled = false, g_fly_enabled = false, g_speed_enabled = false, g_noclip_enabled = false;
+static bool g_magnet_enabled = false, g_minion_enabled = false, g_nocd_enabled = false, g_mine_enabled = false;
+static float g_speed_mult = 2.0f;
 static bool g_aim_wall = false;      // ban ca dich sau tuong
 static bool g_aim_draw = false;      // ve khung do + duong ngam
 static float g_aim_scr_x = 0.0f, g_aim_scr_y = 0.0f;     // screen pos target
@@ -1781,10 +1784,43 @@ static double hook_Hurt(void* self, void* src, intptr_t dmg, intptr_t dir, intpt
     return g_orig_hurt ? g_orig_hurt(self, src, dmg, dir, pvp, quiet, crit, cd, dodge, method) : 0.0;
 }
 
+// ===== POWER: field + hook =====
+static void *g_pw_maxminion, *g_pw_maxturret, *g_pw_pick, *g_pw_tile, *g_pw_wall;
+static bool PowerPrePos(void* self, float* x, float* y);
+static void PowerPost(void* self, bool havePre, float ox, float oy);
+
+typedef void (*ResetFn)(void*, void*);
+static ResetFn g_orig_reset = nullptr;
+static void hook_ResetEffects(void* self, void* method) {
+    if (g_orig_reset) g_orig_reset(self, method);
+    if ((!g_minion_enabled && !g_mine_enabled) || self != GetLocalPlayer()) return;
+    if (g_minion_enabled) {
+        int32_t m = 100;
+        if (g_pw_maxminion) il2::f_field_set_value(self, g_pw_maxminion, &m);
+        if (g_pw_maxturret) il2::f_field_set_value(self, g_pw_maxturret, &m);
+    }
+    if (g_mine_enabled) {
+        float pick = 0.15f, build = 3.0f;
+        if (g_pw_pick) il2::f_field_set_value(self, g_pw_pick, &pick);
+        if (g_pw_tile) il2::f_field_set_value(self, g_pw_tile, &build);
+        if (g_pw_wall) il2::f_field_set_value(self, g_pw_wall, &build);
+    }
+}
+// Player.PickAmmo: tham so thu 9 (dontConsume) nam tren stack
+static HurtFn g_orig_ammo = nullptr;
+static double hook_PickAmmo(void* self, void* item, intptr_t a, intptr_t b, intptr_t c, intptr_t dmg,
+                            intptr_t kb, intptr_t used, intptr_t dontConsume, intptr_t method) {
+    if (g_nocd_enabled && self == GetLocalPlayer()) dontConsume = 1;
+    return g_orig_ammo ? g_orig_ammo(self, item, a, b, c, dmg, kb, used, dontConsume, method) : 0.0;
+}
+
 static void hook_PlayerUpdateInner(void* self, int32_t i);
 static void hook_PlayerUpdate(void* self, int32_t i) {
+    float ox = 0.0f, oy = 0.0f;
+    bool have = PowerPrePos(self, &ox, &oy);
     hook_PlayerUpdateInner(self, i);
     SurvivalPost(self);
+    PowerPost(self, have, ox, oy);
 }
 
 static void hook_PlayerUpdateInner(void* self, int32_t i) {
@@ -2175,6 +2211,12 @@ static void AimEnsureHooks(void) {
     if (!g_orig_hurt &&
         !AimHookOne((void*)(base + 0x1337F9CULL), (void*)hook_Hurt, (void**)&g_orig_hurt, "Hurt"))   // RVA Player.Hurt (dump.cs)
         LOGE("God: hook Player.Hurt that bai");
+    if (!g_orig_reset &&
+        !AimHookOne((void*)(base + 0x1328F68ULL), (void*)hook_ResetEffects, (void**)&g_orig_reset, "ResetEffects"))
+        LOGE("Power: hook ResetEffects that bai");
+    if (!g_orig_ammo &&
+        !AimHookOne((void*)(base + 0x13EF048ULL), (void*)hook_PickAmmo, (void**)&g_orig_ammo, "PickAmmo"))
+        LOGE("Power: hook PickAmmo that bai");
     if (r1 && r3) {
         g_aim_hook_done = true;
         LOGI("Aim: hook OK (MouseWorld=%p PlayerUpdate=%p ItemCheck=%s MW2=%s gs=%s MI=%s)",
@@ -4119,7 +4161,7 @@ static void SurvivalTick(void* self) {
     static int cooldown = 0;
     if (cooldown > 0) { cooldown--; return; }
     ReadU8(self, g_sv_pl_immune, &immune);
-    if (!g_dodge_enabled || g_god_enabled || immune) return;
+    if (!g_dodge_enabled || g_god_enabled || g_noclip_enabled || immune) return;
 
     V2 pos = {0.0f, 0.0f}, vel = {0.0f, 0.0f};
     int32_t w = 20, h = 42;
@@ -4189,6 +4231,163 @@ static void SurvivalPost(void* self) {
     if (g_def_enabled && g_sv_pl_def) {
         int32_t d = 9999;
         il2::f_field_set_value(self, g_sv_pl_def, &d);
+    }
+}
+
+// ===== POWER: chay trong tick game =====
+static void *g_pw_wing, *g_pw_wingmax, *g_pw_rocket, *g_pw_rocketmax, *g_pw_left, *g_pw_right, *g_pw_up,
+    *g_pw_down, *g_pw_jump, *g_pw_fall, *g_pw_vel, *g_pw_pos, *g_pw_potion, *g_pw_btype, *g_pw_btime,
+    *g_pw_dead, *g_pw_debuff, *g_pw_items, *g_pw_item_arr, *g_pw_item_pos, *g_pw_item_active,
+    *g_pw_n_life, *g_pw_n_dmg, *g_pw_n_boss, *g_pw_n_friend;
+static volatile bool g_pw_ready = false;
+
+static bool PowerAny() {
+    return g_onehit_enabled || g_fly_enabled || g_speed_enabled || g_noclip_enabled ||
+           g_magnet_enabled || g_minion_enabled || g_nocd_enabled || g_mine_enabled;
+}
+
+// goi tu luong ve; field nao thieu thi chi chuc nang do khong chay
+static void PowerInit() {
+    if (g_pw_ready || !PowerAny()) return;
+    if (!EspInitRuntime() || !g_main_class || !g_player_class || !g_npc_class) return;
+    void* pc = g_player_class;
+    g_pw_maxminion = Field(pc, "maxMinions");  g_pw_maxturret = Field(pc, "maxTurrets");
+    g_pw_pick = Field(pc, "pickSpeed");        g_pw_tile = Field(pc, "tileSpeed");
+    g_pw_wall = Field(pc, "wallSpeed");
+    g_pw_wing = Field(pc, "wingTime");         g_pw_wingmax = Field(pc, "wingTimeMax");
+    g_pw_rocket = Field(pc, "rocketTime");     g_pw_rocketmax = Field(pc, "rocketTimeMax");
+    g_pw_left = Field(pc, "controlLeft");      g_pw_right = Field(pc, "controlRight");
+    g_pw_up = Field(pc, "controlUp");          g_pw_down = Field(pc, "controlDown");
+    g_pw_jump = Field(pc, "controlJump");      g_pw_fall = Field(pc, "fallStart");
+    g_pw_vel = Field(pc, "velocity");          g_pw_pos = Field(pc, "position");
+    g_pw_potion = Field(pc, "potionDelay");    g_pw_dead = Field(pc, "dead");
+    g_pw_btype = Field(pc, "buffType");        g_pw_btime = Field(pc, "buffTime");
+    g_pw_debuff = Field(g_main_class, "debuff");
+    g_pw_n_life = Field(g_npc_class, "life");  g_pw_n_dmg = Field(g_npc_class, "damage");
+    g_pw_n_boss = Field(g_npc_class, "boss");  g_pw_n_friend = Field(g_npc_class, "friendly");
+    void* wi = il2::find_class_any_image("Terraria", "WorldItem");
+    if (wi && il2::f_array_class_get) {
+        g_pw_item_arr = il2::f_array_class_get(wi, 1);
+        g_pw_items = Field(g_main_class, "item");
+        g_pw_item_pos = Field(wi, "position");
+        g_pw_item_active = Field(wi, "active");
+    }
+    EnsureSummonReady();
+    g_pw_ready = true;
+}
+
+static bool PwFlag(void* self, void* f) {
+    uint8_t v = 0;
+    if (f) ReadU8(self, f, &v);
+    return v != 0;
+}
+
+static bool PowerPrePos(void* self, float* x, float* y) {
+    if (!g_pw_ready || !g_noclip_enabled || !g_pw_pos || self != GetLocalPlayer()) return false;
+    V2 p = {0.0f, 0.0f};
+    if (!ReadF2(self, g_pw_pos, &p)) return false;
+    *x = p.x; *y = p.y;
+    return true;
+}
+
+static void PowerPost(void* self, bool havePre, float ox, float oy) {
+    if (!g_pw_ready || !PowerAny() || !self || self != GetLocalPlayer() || IsInGameMenu()) return;
+    if (PwFlag(self, g_pw_dead)) return;
+
+    if (g_fly_enabled) {
+        int32_t wm = 0, rm = 0;
+        if (g_pw_wing && g_pw_wingmax && ReadI32(self, g_pw_wingmax, &wm) && wm > 0) {
+            float wt = (float)wm;
+            il2::f_field_set_value(self, g_pw_wing, &wt);
+        }
+        if (g_pw_rocket && g_pw_rocketmax && ReadI32(self, g_pw_rocketmax, &rm) && rm > 0)
+            il2::f_field_set_value(self, g_pw_rocket, &rm);
+    }
+
+    if (g_pw_pos && g_pw_vel) {
+        V2 pos = {0.0f, 0.0f}, vel = {0.0f, 0.0f};
+        int32_t w = 20, h = 42;
+        if (g_player_width_field)  ReadI32(self, g_player_width_field, &w);
+        if (g_player_height_field) ReadI32(self, g_player_height_field, &h);
+        if (ReadF2(self, g_pw_pos, &pos) && ReadF2(self, g_pw_vel, &vel)) {
+            if (g_noclip_enabled && havePre) {
+                float sp = 8.0f * (g_speed_enabled ? g_speed_mult : 1.0f);
+                V2 np = {ox, oy}, zero = {0.0f, 0.0f};
+                if (PwFlag(self, g_pw_left))  np.x -= sp;
+                if (PwFlag(self, g_pw_right)) np.x += sp;
+                if (PwFlag(self, g_pw_up) || PwFlag(self, g_pw_jump)) np.y -= sp;
+                if (PwFlag(self, g_pw_down))  np.y += sp;
+                float maxX = ReadStaticI32Field(g_main_maxtilesx_field, 8400) * 16.0f - 700.0f;
+                float maxY = ReadStaticI32Field(g_main_maxtilesy_field, 2400) * 16.0f - 700.0f;
+                np.x = fminf(maxX, fmaxf(700.0f, np.x));
+                np.y = fminf(maxY, fmaxf(700.0f, np.y));
+                il2::f_field_set_value(self, g_pw_pos, &np);
+                il2::f_field_set_value(self, g_pw_vel, &zero);
+                int32_t fall = (int32_t)(np.y / 16.0f);
+                if (g_pw_fall) il2::f_field_set_value(self, g_pw_fall, &fall);
+            } else if (g_speed_enabled && g_speed_mult > 1.0f) {
+                // cong them quang duong, chia nho de khong xuyen gach
+                float ex = vel.x * (g_speed_mult - 1.0f), ey = vel.y * (g_speed_mult - 1.0f);
+                float hw = w * 0.5f, hh = h * 0.5f;
+                int steps = 1 + (int)(sqrtf(ex * ex + ey * ey) / 8.0f);
+                for (int k = 0; k < steps; k++) {
+                    if (!SvBlocked(pos.x + hw + ex / steps, pos.y + hh, hw, hh)) pos.x += ex / steps;
+                    if (!SvBlocked(pos.x + hw, pos.y + hh + ey / steps, hw, hh)) pos.y += ey / steps;
+                }
+                il2::f_field_set_value(self, g_pw_pos, &pos);
+            }
+        }
+    }
+
+    if (g_nocd_enabled) {
+        int32_t zero = 0;
+        if (g_pw_potion) il2::f_field_set_value(self, g_pw_potion, &zero);
+        void *types = nullptr, *times = nullptr, *deb = nullptr;
+        if (g_pw_debuff) il2::f_field_static_get(g_pw_debuff, &deb);
+        if (deb && g_pw_btype && g_pw_btime && ReadRef(self, g_pw_btype, &types) && ReadRef(self, g_pw_btime, &times)) {
+            int32_t n = *(int32_t*)((char*)types + 0x18), m = *(int32_t*)((char*)times + 0x18);
+            int32_t dn = *(int32_t*)((char*)deb + 0x18);
+            const int32_t* ty = (const int32_t*)((char*)types + 0x20);
+            int32_t* tm = (int32_t*)((char*)times + 0x20);
+            const uint8_t* dv = (const uint8_t*)deb + 0x20;
+            for (int k = 0; k < n && k < m && k < 64; k++)
+                if (ty[k] > 0 && ty[k] < dn && dv[ty[k]]) tm[k] = 0;
+        }
+    }
+
+    if (g_onehit_enabled && g_pw_n_life && g_pw_n_dmg && g_pw_n_friend) {
+        void* arr = nullptr; void* data = nullptr; int len = 0;
+        il2::f_field_static_get(g_main_npc_field, &arr);
+        if (arr && ReadArrayHeader(arr, g_npc_arr_class, &data, &len)) {
+            for (int i = 0; i < len && i < 256; i++) {
+                void* npc = ((void**)data)[i];
+                uint8_t act = 0, fri = 0, boss = 0;
+                int32_t life = 0, dmg = 0, one = 1;
+                if (!npc || !ReadU8(npc, g_f_active, &act) || !act) continue;
+                ReadU8(npc, g_pw_n_friend, &fri);
+                if (g_pw_n_boss) ReadU8(npc, g_pw_n_boss, &boss);
+                ReadI32(npc, g_pw_n_life, &life);
+                ReadI32(npc, g_pw_n_dmg, &dmg);
+                if (fri || (dmg <= 0 && !boss) || life <= 1 || AimImmune(npc)) continue;
+                il2::f_field_set_value(npc, g_pw_n_life, &one);
+            }
+        }
+    }
+
+    static int magnet_tick = 0;
+    if (g_magnet_enabled && g_pw_items && g_pw_item_pos && g_pw_item_active && g_pw_pos && ++magnet_tick >= 6) {
+        magnet_tick = 0;
+        V2 me = {0.0f, 0.0f};
+        void* arr = nullptr; void* data = nullptr; int len = 0;
+        il2::f_field_static_get(g_pw_items, &arr);
+        if (ReadF2(self, g_pw_pos, &me) && arr && ReadArrayHeader(arr, g_pw_item_arr, &data, &len)) {
+            for (int i = 0; i < len && i < 401; i++) {
+                void* it = ((void**)data)[i];
+                uint8_t act = 0;
+                if (!it || !ReadU8(it, g_pw_item_active, &act) || !act) continue;
+                il2::f_field_set_value(it, g_pw_item_pos, &me);
+            }
+        }
     }
 }
 
@@ -4868,6 +5067,17 @@ if (!down) {
             CustomCheckbox("Infinite Mana", &g_mana_enabled);
             CustomCheckbox("Max Defense", &g_def_enabled);
             EndPanel();
+            BeginPanel("POWER", IM_COL32(190, 150, 255, 255));
+            CustomCheckbox("One Hit Kill", &g_onehit_enabled);
+            CustomCheckbox("Infinite Flight", &g_fly_enabled);
+            CustomCheckbox("Super Speed", &g_speed_enabled);
+            if (g_speed_enabled) ImGui::SliderFloat("##spd", &g_speed_mult, 1.2f, 4.0f, "x%.1f");
+            CustomCheckbox("Noclip", &g_noclip_enabled);
+            CustomCheckbox("Item Magnet", &g_magnet_enabled);
+            CustomCheckbox("Unlimited Minions", &g_minion_enabled);
+            CustomCheckbox("No Cooldown / Debuff / Ammo", &g_nocd_enabled);
+            CustomCheckbox("Fast Mine & Build", &g_mine_enabled);
+            EndPanel();
         }
         else if (current_tab == 2) {
             BeginPanel("FUNCTION", UI_ACCENT);
@@ -4960,6 +5170,7 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
                 ImGui_ImplOpenGL3_NewFrame(); ImGui::NewFrame();
                 AimEnsureHooks();   // v3.45: cai hook MouseWorld 1 lan
                 SurvivalInit();
+                PowerInit();
                 AimScan();          // v3.45: tim dich gan nhat moi frame
                 RunESP();
                 SummonTick();
