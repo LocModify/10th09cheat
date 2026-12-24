@@ -116,7 +116,7 @@ static bool g_range_enabled = false;
 static const bool g_respawn_enabled = true;   // chuc nang an, luon bat
 static bool g_tp_enabled = false;
 static volatile bool g_tp_pending = false;
-static float g_tp_wx = 0.0f, g_tp_wy = 0.0f;
+static float g_tp_fx = 0.0f, g_tp_fy = 0.0f;   // diem giu, 0..1 theo man hinh
 static bool g_aim_wall = false;      // ban ca dich sau tuong
 static bool g_aim_draw = false;      // ve khung do + duong ngam
 static float g_aim_scr_x = 0.0f, g_aim_scr_y = 0.0f;     // screen pos target
@@ -4362,7 +4362,7 @@ static bool PowerPrePos(void* self, float* x, float* y) {
 }
 
 // ===== ESP ITEM =====
-struct TileMark { float x, y; int kind; };
+struct TileMark { float x, y, w, h; int kind; };
 static TileMark g_marks[200];
 static volatile int g_mark_count = 0;
 
@@ -4405,7 +4405,8 @@ static void ItemEspScan(void* self) {
             // chi lay o goc tren trai cua vat
             if (kind == 3) { if (fx != 918 || fy != 0) continue; }
             else if (fx % (18 * size) != 0 || fy % (18 * size) != 0) continue;
-            g_marks[n++] = { x * 16.0f + size * 8.0f, y * 16.0f + 16.0f, kind };
+            float tw = (kind == 3 || kind == 4) ? 3.0f : 2.0f, th = (kind == 4) ? 3.0f : 2.0f;
+            g_marks[n++] = { x * 16.0f, y * 16.0f, tw * 16.0f, th * 16.0f, kind };
         }
     }
     g_mark_count = n;
@@ -4417,36 +4418,64 @@ static void ItemEspAndMapInput() {
     if (g_mark_count > 0) {
         V2 cam = GetCam(), z = GetZoom();
         ImDrawList* dl = ImGui::GetBackgroundDrawList();
+        const ImU32 col = IM_COL32(60, 255, 140, 255);   // mau rieng cho moi vat pham
+        const ImVec2 from(io.DisplaySize.x * 0.5f, 0.0f);
         for (int i = 0; i < g_mark_count; i++) {
             const TileMark m = g_marks[i];
             if (!item_toggles[m.kind]) continue;
-            ImVec2 s((m.x - cam.x) * z.x, (m.y - cam.y) * z.y);
-            if (s.x < 0 || s.y < 0 || s.x > io.DisplaySize.x || s.y > io.DisplaySize.y) continue;
-            dl->AddRect(ImVec2(s.x - 16, s.y - 16), ImVec2(s.x + 16, s.y + 16), IM_COL32(255, 215, 80, 255), 4.0f, 0, 2.0f);
-            dl->AddText(ImVec2(s.x - 30, s.y - 34), IM_COL32(255, 255, 255, 255), item_names[m.kind]);
+            ImVec2 a((m.x - cam.x) * z.x - 8.0f, (m.y - cam.y) * z.y - 8.0f);
+            ImVec2 b((m.x + m.w - cam.x) * z.x + 8.0f, (m.y + m.h - cam.y) * z.y + 8.0f);
+            ImVec2 top((a.x + b.x) * 0.5f, a.y);
+            dl->AddLine(from, top, IM_COL32(60, 255, 140, 170), 1.6f);
+            dl->AddRect(a, b, IM_COL32(0, 0, 0, 160), 5.0f, 0, 5.0f);
+            dl->AddRect(a, b, col, 5.0f, 0, 2.5f);
+            ImVec2 ts = ImGui::CalcTextSize(item_names[m.kind]);
+            ImVec2 tp(top.x - ts.x * 0.5f, a.y - ts.y - 4.0f);
+            dl->AddText(ImVec2(tp.x + 1.5f, tp.y + 1.5f), IM_COL32(0, 0, 0, 220), item_names[m.kind]);
+            dl->AddText(tp, col, item_names[m.kind]);
         }
     }
     static bool fired = false;
     if (!ImGui::IsMouseDown(0)) { fired = false; return; }
     if (!g_tp_enabled || fired || !g_il2_base || io.WantCaptureMouse) return;
     if (io.MouseDownDuration[0] < 0.6f || io.MouseDragMaxDistanceSqr[0] > 400.0f) return;
-    if (!((uint8_t (*)(void*))(g_il2_base + 0x100C2D8ULL))(nullptr)) return;   // chi khi mo ban do lon
-    float scale = ((float (*)(void*))(g_il2_base + 0x100C708ULL))(nullptr);
-    V2 mp = ((V2 (*)(void*))(g_il2_base + 0x100C7BCULL))(nullptr);   // toa do theo o gach
-    int32_t sw = 0, sh = 0;
-    if (scale <= 0.01f || !ReadScreenSize(&sw, &sh) || io.DisplaySize.x < 1.0f) return;
-    float px = io.MousePos.x * sw / io.DisplaySize.x, py = io.MousePos.y * sh / io.DisplaySize.y;
-    g_tp_wx = (mp.x + (px - sw * 0.5f) / scale) * 16.0f - 10.0f;
-    g_tp_wy = (mp.y + (py - sh * 0.5f) / scale) * 16.0f - 42.0f;
-    g_tp_pending = true;
+    if (io.DisplaySize.x < 1.0f || io.DisplaySize.y < 1.0f) return;
+    g_tp_fx = io.MousePos.x / io.DisplaySize.x;
+    g_tp_fy = io.MousePos.y / io.DisplaySize.y;
+    g_tp_pending = true;   // tick game se doc ban do va dich chuyen
     fired = true;
-    ((void (*)(uint8_t, void*))(g_il2_base + 0x100C32CULL))(0, nullptr);   // dong ban do
+}
+
+// PHAI chay trong luong game: trang thai ban do la ThreadStatic
+static void MapTeleport(void* self) {
+    if (!g_tp_pending) return;
+    g_tp_pending = false;
+    if (!g_il2_base || !g_pw_pos || !g_pw_vel) return;
+    if (!((uint8_t (*)(void*))(g_il2_base + 0x100C2D8ULL))(nullptr)) return;          // get_mapFullscreen
+    float scale = ((float (*)(void*))(g_il2_base + 0x100C708ULL))(nullptr);           // get_mapFullscreenScale
+    V2 mp = ((V2 (*)(void*))(g_il2_base + 0x100C7BCULL))(nullptr);                    // get_mapFullscreenPos (o gach)
+    int32_t sw = 0, sh = 0;
+    if (!(scale > 0.01f) || !ReadScreenSize(&sw, &sh)) return;
+    V2 to = {(mp.x + (g_tp_fx - 0.5f) * sw / scale) * 16.0f - 10.0f,
+             (mp.y + (g_tp_fy - 0.5f) * sh / scale) * 16.0f - 42.0f};
+    float maxX = ReadStaticI32Field(g_main_maxtilesx_field, 8400) * 16.0f - 700.0f;
+    float maxY = ReadStaticI32Field(g_main_maxtilesy_field, 2400) * 16.0f - 700.0f;
+    if (!(to.x == to.x) || !(to.y == to.y)) return;
+    to.x = fminf(maxX, fmaxf(700.0f, to.x));
+    to.y = fminf(maxY, fmaxf(700.0f, to.y));
+    V2 zero = {0.0f, 0.0f};
+    int32_t fall = (int32_t)(to.y / 16.0f);
+    il2::f_field_set_value(self, g_pw_pos, &to);
+    il2::f_field_set_value(self, g_pw_vel, &zero);
+    if (g_pw_fall) il2::f_field_set_value(self, g_pw_fall, &fall);
+    ((void (*)(uint8_t, void*))(g_il2_base + 0x100C32CULL))(0, nullptr);              // dong ban do
 }
 
 static void PowerPost(void* self, bool havePre, float ox, float oy) {
     if (!g_pw_ready || !PowerAny() || !self || self != GetLocalPlayer() || IsInGameMenu()) return;
     if (PwFlag(self, g_pw_dead)) return;
     ItemEspScan(self);
+    MapTeleport(self);
 
     if (g_fly_enabled) {
         int32_t wm = 0, rm = 0;
@@ -4542,11 +4571,6 @@ static void PowerPost(void* self, bool havePre, float ox, float oy) {
             if (g_gravi_enabled)  add(self, 18, 600, 0, nullptr);
             if (g_calm_enabled)   add(self, 106, 600, 0, nullptr);
             if (g_battle_enabled) add(self, 13, 600, 0, nullptr);
-        }
-        if (g_tp_pending) {
-            g_tp_pending = false;
-            V2 to = {g_tp_wx, g_tp_wy};
-            ((void (*)(void*, V2, int32_t, int32_t, void*))(g_il2_base + 0x1323E50ULL))(self, to, 1, 0, nullptr);   // Player.Teleport
         }
     }
     if (g_luck_enabled) {
