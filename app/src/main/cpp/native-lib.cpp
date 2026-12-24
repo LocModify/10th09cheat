@@ -116,7 +116,8 @@ static bool g_range_enabled = false;
 static const bool g_respawn_enabled = true;   // chuc nang an, luon bat
 static bool g_tp_enabled = false;
 static volatile bool g_tp_pending = false;
-static float g_tp_fx = 0.0f, g_tp_fy = 0.0f;   // diem giu, 0..1 theo man hinh
+static bool g_area_enabled = false;   // dao dien rong
+static int g_area_size = 4;
 static bool g_aim_wall = false;      // ban ca dich sau tuong
 static bool g_aim_draw = false;      // ve khung do + duong ngam
 static float g_aim_scr_x = 0.0f, g_aim_scr_y = 0.0f;     // screen pos target
@@ -1856,6 +1857,35 @@ DROP_HOOK(Drop1)
 DROP_HOOK(Drop2)
 DROP_HOOK(Drop3)
 DROP_HOOK(Drop4)
+static void TeleportToTile(float tx, float ty);
+
+// Main.TriggerPing: game goi khi cham doi len ban do lon, toa do da chinh xac
+typedef void (*PingFn)(V2, void*);
+static PingFn g_orig_ping = nullptr;
+static void hook_TriggerPing(V2 pos, void* method) {
+    if (g_orig_ping) g_orig_ping(pos, method);
+    if (g_tp_enabled) {
+        TeleportToTile(pos.x, pos.y);
+        g_tp_pending = true;   // dong ban do o tick sau
+    }
+}
+
+// Player.PickTile: dao them cac o xung quanh bang chinh ham cua game
+typedef void (*PickFn)(void*, int32_t, int32_t, int32_t, int32_t, void*);
+static PickFn g_orig_pick = nullptr;
+static void hook_PickTile(void* self, int32_t x, int32_t y, int32_t power, int32_t dmg, void* method) {
+    if (!g_orig_pick) return;
+    g_orig_pick(self, x, y, power, dmg, method);
+    if (!g_area_enabled || self != GetLocalPlayer()) return;
+    int n = g_area_size < 2 ? 2 : (g_area_size > 10 ? 10 : g_area_size);
+    int lo = -(n - 1) / 2;
+    for (int dx = lo; dx < lo + n; dx++)
+        for (int dy = lo; dy < lo + n; dy++) {
+            if ((!dx && !dy) || x + dx < 5 || y + dy < 5) continue;
+            g_orig_pick(self, x + dx, y + dy, power, dmg, method);
+        }
+}
+
 // CraftLocally(recipe, quickCraft, sources, ingredients): lam rong danh sach nguyen lieu
 static GenFn g_o_CraftLocal = nullptr;
 static intptr_t hk_CraftLocal(intptr_t a, intptr_t b, intptr_t c, intptr_t d, intptr_t e) {
@@ -2283,6 +2313,12 @@ static void AimEnsureHooks(void) {
     CRAFT_INSTALL(Drop2, 0xA58E90ULL)
     CRAFT_INSTALL(Drop3, 0xA58F20ULL)
     CRAFT_INSTALL(Drop4, 0xA592B4ULL)
+    if (!g_orig_ping &&
+        !AimHookOne((void*)(base + 0x10E9EA8ULL), (void*)hook_TriggerPing, (void**)&g_orig_ping, "TriggerPing"))
+        LOGE("Teleport: hook TriggerPing that bai");
+    if (!g_orig_pick &&
+        !AimHookOne((void*)(base + 0x13E1B38ULL), (void*)hook_PickTile, (void**)&g_orig_pick, "PickTile"))
+        LOGE("Area mine: hook PickTile that bai");
 #undef CRAFT_INSTALL
     if (r1 && r3) {
         g_aim_hook_done = true;
@@ -4435,40 +4471,42 @@ static void ItemEspAndMapInput() {
             dl->AddText(tp, col, item_names[m.kind]);
         }
     }
-    static bool fired = false;
-    if (!ImGui::IsMouseDown(0)) { fired = false; return; }
-    if (!g_tp_enabled || fired || !g_il2_base || io.WantCaptureMouse) return;
-    if (io.MouseDownDuration[0] < 0.6f || io.MouseDragMaxDistanceSqr[0] > 400.0f) return;
-    if (io.DisplaySize.x < 1.0f || io.DisplaySize.y < 1.0f) return;
-    g_tp_fx = io.MousePos.x / io.DisplaySize.x;
-    g_tp_fy = io.MousePos.y / io.DisplaySize.y;
-    g_tp_pending = true;   // tick game se doc ban do va dich chuyen
-    fired = true;
 }
 
-// PHAI chay trong luong game: trang thai ban do la ThreadStatic
+// dong ban do trong tick game (trang thai ban do la ThreadStatic)
 static void MapTeleport(void* self) {
-    if (!g_tp_pending) return;
+    (void)self;
+    if (!g_tp_pending || !g_il2_base) return;
     g_tp_pending = false;
-    if (!g_il2_base || !g_pw_pos || !g_pw_vel) return;
-    if (!((uint8_t (*)(void*))(g_il2_base + 0x100C2D8ULL))(nullptr)) return;          // get_mapFullscreen
-    float scale = ((float (*)(void*))(g_il2_base + 0x100C708ULL))(nullptr);           // get_mapFullscreenScale
-    V2 mp = ((V2 (*)(void*))(g_il2_base + 0x100C7BCULL))(nullptr);                    // get_mapFullscreenPos (o gach)
-    int32_t sw = 0, sh = 0;
-    if (!(scale > 0.01f) || !ReadScreenSize(&sw, &sh)) return;
-    V2 to = {(mp.x + (g_tp_fx - 0.5f) * sw / scale) * 16.0f - 10.0f,
-             (mp.y + (g_tp_fy - 0.5f) * sh / scale) * 16.0f - 42.0f};
+    ((void (*)(uint8_t, void*))(g_il2_base + 0x100C32CULL))(0, nullptr);              // set_mapFullscreen(false)
+}
+
+// (tx, ty) = o gach game tinh tu dung diem cham tren ban do
+static void TeleportToTile(float tx, float ty) {
+    void* self = GetLocalPlayer();
+    if (!self || !g_pw_pos || !g_pw_vel || !(tx == tx) || !(ty == ty)) return;
     float maxX = ReadStaticI32Field(g_main_maxtilesx_field, 8400) * 16.0f - 700.0f;
     float maxY = ReadStaticI32Field(g_main_maxtilesy_field, 2400) * 16.0f - 700.0f;
-    if (!(to.x == to.x) || !(to.y == to.y)) return;
-    to.x = fminf(maxX, fmaxf(700.0f, to.x));
-    to.y = fminf(maxY, fmaxf(700.0f, to.y));
-    V2 zero = {0.0f, 0.0f};
+    float cx = fminf(maxX, fmaxf(700.0f, tx * 16.0f)), cy = fminf(maxY, fmaxf(700.0f, ty * 16.0f));
+    // trung tuong: tim cho trong gan nhat theo vong tron lon dan
+    if (SvBlocked(cx, cy, 10.0f, 21.0f)) {
+        bool found = false;
+        for (float r = 16.0f; r <= 960.0f && !found; r += 16.0f) {
+            int steps = (int)(r * 6.28318f / 16.0f) + 8;
+            for (int k = 0; k < steps; k++) {
+                float a = k * 6.28318f / steps;
+                float x = cx + cosf(a) * r, y = cy + sinf(a) * r;
+                if (x < 700.0f || y < 700.0f || x > maxX || y > maxY || SvBlocked(x, y, 10.0f, 21.0f)) continue;
+                cx = x; cy = y; found = true;
+                break;
+            }
+        }
+    }
+    V2 to = {cx - 10.0f, cy - 21.0f}, zero = {0.0f, 0.0f};
     int32_t fall = (int32_t)(to.y / 16.0f);
     il2::f_field_set_value(self, g_pw_pos, &to);
     il2::f_field_set_value(self, g_pw_vel, &zero);
     if (g_pw_fall) il2::f_field_set_value(self, g_pw_fall, &fall);
-    ((void (*)(uint8_t, void*))(g_il2_base + 0x100C32CULL))(0, nullptr);              // dong ban do
 }
 
 static void PowerPost(void* self, bool havePre, float ox, float oy) {
@@ -5298,8 +5336,10 @@ if (!down) {
             CustomCheckbox("No Cooldown / Debuff / Ammo", &g_nocd_enabled);
             CustomCheckbox("Fast Mine & Build", &g_mine_enabled);
             CustomCheckbox("Long Reach", &g_range_enabled);
+            CustomCheckbox("Area Mining", &g_area_enabled);
+            if (g_area_enabled) ImGui::SliderInt("##area", &g_area_size, 2, 10, "Size %d");
             CustomCheckbox("Max Luck", &g_luck_enabled);
-            CustomCheckbox("Teleport (hold on map)", &g_tp_enabled);
+            CustomCheckbox("Teleport (double-tap map)", &g_tp_enabled);
             EndPanel();
             BeginPanel("BUFF", IM_COL32(120, 230, 170, 255));
             CustomCheckbox("Full Buff", &g_buff_enabled);
