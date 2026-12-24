@@ -18,6 +18,7 @@
 #include <cmath>
 #include <vector>
 #include <cstdint>
+#include <ctime>
 #include <setjmp.h>
 #include <cstdarg>
 
@@ -1888,6 +1889,24 @@ static void hook_NpcAI(void* self, void* method) {
     if (g_orig_npcai) g_orig_npcai(self, method);
 }
 
+// thanh icon buff: hien 3.5 giay sau khi bat Full Buff roi an (buff van con)
+static bool BuffIconsHidden() {
+    static double since = 0.0;
+    if (!g_buff_enabled) { since = 0.0; return false; }
+    timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    double now = ts.tv_sec + ts.tv_nsec * 1e-9;
+    if (since == 0.0) since = now;
+    return now - since > 3.5;
+}
+static SelfFn g_orig_guibuffs = nullptr, g_orig_resbuffs = nullptr;
+static void hook_GUIBuffsDraw(void* self, void* method) {
+    if (!BuffIconsHidden() && g_orig_guibuffs) g_orig_guibuffs(self, method);
+}
+static void hook_ResourceBuffs(void* self, void* method) {
+    if (!BuffIconsHidden() && g_orig_resbuffs) g_orig_resbuffs(self, method);
+}
+
 // Player.PickTile: dao them cac o xung quanh bang chinh ham cua game
 typedef void (*PickFn)(void*, int32_t, int32_t, int32_t, int32_t, void*);
 static PickFn g_orig_pick = nullptr;
@@ -2343,6 +2362,12 @@ static void AimEnsureHooks(void) {
     if (!g_orig_npcai &&
         !AimHookOne((void*)(base + 0x125F898ULL), (void*)hook_NpcAI, (void**)&g_orig_npcai, "NPC.AI"))
         LOGE("Freeze: hook NPC.AI that bai");
+    if (!g_orig_guibuffs &&
+        !AimHookOne((void*)(base + 0x1A092FCULL), (void*)hook_GUIBuffsDraw, (void**)&g_orig_guibuffs, "GUIBuffs.Draw"))
+        LOGE("Buff: hook GUIBuffs.Draw that bai");
+    if (!g_orig_resbuffs &&
+        !AimHookOne((void*)(base + 0x10B6168ULL), (void*)hook_ResourceBuffs, (void**)&g_orig_resbuffs, "ResourceBuffs"))
+        LOGE("Buff: hook DrawInterface_Resources_Buffs that bai");
 #undef CRAFT_INSTALL
     if (r1 && r3) {
         g_aim_hook_done = true;
@@ -4582,7 +4607,8 @@ static int TileTypeAt(int32_t x, int32_t y) {
 
 static int VeinOreAt(int32_t x, int32_t y) {
     static const int ores[] = {6,7,8,9,22,37,56,58,63,64,65,66,67,68,107,108,111,166,167,168,169,
-                               204,211,221,222,223,408};
+                               204,211,221,222,223,408,
+                               123,224,404};   // silt, slush, hoa thach (56 = hac dien thach)
     int ty = TileTypeAt(x, y);
     for (int o : ores) if (o == ty) return ty;
     return -1;
@@ -4664,10 +4690,16 @@ static void LightAndMap(void* self) {
         V2 me = {0.0f, 0.0f};
         if (ReadF2(self, g_pw_pos, &me)) {
             auto light = (void (*)(int32_t, int32_t, float, float, float, void*))(g_il2_base + 0x1141B10ULL);  // Lighting.AddLight
-            int cx = (int)(me.x / 16.0f), cy = (int)(me.y / 16.0f);
-            for (int x = cx - 66; x <= cx + 66; x += 3)
-                for (int y = cy - 39; y <= cy + 39; y += 3)
-                    if (x > 5 && y > 5 && x < mx - 5 && y < my - 5) light(x, y, 1.0f, 1.0f, 1.0f, nullptr);
+            // hao quang quanh nguoi: vai nguon sang nhu duoc, engine tu chan boi block dac
+            float px = me.x + 10.0f, py = me.y + 21.0f;
+            static const float off[9][2] = {{0,0},{-80,0},{80,0},{0,-80},{0,80},{-56,-56},{56,-56},{-56,56},{56,56}};
+            for (const auto& o : off) {
+                float wx = px + o[0], wy = py + o[1];
+                if ((o[0] != 0.0f || o[1] != 0.0f) && !AimRayClear(px, py, wx, wy)) continue;   // khong lot qua tuong
+                int x = (int)(wx / 16.0f), y = (int)(wy / 16.0f);
+                if (x > 5 && y > 5 && x < mx - 5 && y < my - 5 && !TileSolidAt(x, y))
+                    light(x, y, 1.0f, 0.95f, 0.85f, nullptr);
+            }
         }
     }
     static int col = 40;
@@ -5514,7 +5546,7 @@ if (!down) {
             CustomCheckbox("Vein Mining", &g_vein_enabled);
             CustomCheckbox("Freeze Enemies", &g_freeze_enabled);
             CustomCheckbox("Auto Fishing", &g_fish_enabled);
-            CustomCheckbox("Full Bright", &g_light_enabled);
+            CustomCheckbox("Light Aura", &g_light_enabled);
             CustomCheckbox("Reveal Map", &g_reveal_enabled);
             CustomCheckbox("Area Mining", &g_area_enabled);
             if (g_area_enabled) ImGui::SliderInt("##area", &g_area_size, 2, 10, "Size %d");
