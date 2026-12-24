@@ -18,6 +18,7 @@
 #include <cmath>
 #include <vector>
 #include <cstdint>
+#include <cstdlib>
 #include <ctime>
 #include <setjmp.h>
 #include <cstdarg>
@@ -103,6 +104,11 @@ static bool    g_aim_hook_done = false;
 
 // marker (chi render thread dung)
 static bool g_aim_enabled = false;   // Aimbot
+static bool g_attack_enabled = false; // tu danh quai trong pham vi
+static bool g_tree_enabled = false;   // chat 1 nhat do ca cay
+static bool g_local_using = false;    // dang o trong ItemCheck cua nguoi choi
+static int g_attack_range = 25;       // o gach
+static bool AimOn() { return g_aim_enabled || g_attack_enabled; }
 static bool g_dodge_enabled = false; // tu ne chieu
 static bool g_heal_enabled = false;  // hoi mau nhanh
 static bool g_god_enabled = false;   // bat tu
@@ -1775,14 +1781,23 @@ static void AimGameTickWriteMouse(void) {
 // van thang.
 static void AutoFish(void* self);   // fwd
 
+static void AutoAttack(void* self);   // fwd
+
+static void FellTree(void* self);     // fwd
+
 static void hook_ItemCheck(void* self) {
     if (g_fish_enabled && self == GetLocalPlayer()) AutoFish(self);
-    if (g_aim_enabled && __atomic_load_n(&g_aim_valid_atomic, __ATOMIC_RELAXED)) {
+    if (AimOn() && __atomic_load_n(&g_aim_valid_atomic, __ATOMIC_RELAXED)) {
         if (__atomic_load_n(&g_aim_aff_ok, __ATOMIC_RELAXED) != 1 || ++g_aim_calib_timer >= 120u)
             AimCalibrate();
         AimGameTickWriteMouse();
+        if (g_attack_enabled) AutoAttack(self);
     }
+    bool local = self == GetLocalPlayer();
+    g_local_using = local;
     if (g_aim_orig_ichk) g_aim_orig_ichk(self);
+    g_local_using = false;
+    if (g_tree_enabled && local) FellTree(self);
 }
 
 static void SurvivalTick(void* self);
@@ -1907,6 +1922,20 @@ static void hook_ResourceBuffs(void* self, void* method) {
     if (!BuffIconsHidden() && g_orig_resbuffs) g_orig_resbuffs(self, method);
 }
 
+// WorldGen.KillWall: khi bua pha 1 tuong, pha luon vung xung quanh (theo co Area Mining)
+typedef void (*WallFn)(int32_t, int32_t, uint8_t, void*);
+static WallFn g_orig_wall = nullptr;
+static void hook_KillWall(int32_t x, int32_t y, uint8_t fail, void* method) {
+    if (!g_orig_wall) return;
+    g_orig_wall(x, y, fail, method);
+    if (!g_area_enabled || !g_local_using || fail) return;
+    int n = g_area_size < 2 ? 2 : (g_area_size > 10 ? 10 : g_area_size);
+    int lo = -(n - 1) / 2;
+    for (int dx = lo; dx < lo + n; dx++)
+        for (int dy = lo; dy < lo + n; dy++)
+            if ((dx || dy) && x + dx > 5 && y + dy > 5) g_orig_wall(x + dx, y + dy, 0, method);
+}
+
 // Player.PickTile: dao them cac o xung quanh bang chinh ham cua game
 typedef void (*PickFn)(void*, int32_t, int32_t, int32_t, int32_t, void*);
 static PickFn g_orig_pick = nullptr;
@@ -1944,7 +1973,7 @@ static void hook_PlayerUpdate(void* self, int32_t i) {
 
 static void hook_PlayerUpdateInner(void* self, int32_t i) {
     SurvivalTick(self);
-    if (g_aim_enabled && g_aim_orig_pupd &&
+    if (AimOn() && g_aim_orig_pupd &&
         __atomic_load_n(&g_aim_valid_atomic, __ATOMIC_RELAXED)) {
         if (__atomic_load_n(&g_aim_aff_ok, __ATOMIC_RELAXED) != 1 || ++g_aim_calib_timer >= 120u)
             AimCalibrate();
@@ -1988,7 +2017,7 @@ static bool AimCanSee(float pcx, float pcy, float wx, float wy, float h, V2 cam,
 }
 
 static void AimScan(void) {
-    if (!g_aim_enabled || menu_open || show_exit_confirm || IsInGameMenu()) {
+    if (!AimOn() || menu_open || show_exit_confirm || IsInGameMenu()) {
         AimSetTarget(0, 0.0f, 0.0f);
         g_aim_scr_valid = false;
         __atomic_store_n(&g_aim_mouse_valid_atomic, 0, __ATOMIC_RELAXED);
@@ -2238,7 +2267,7 @@ static void AimScan(void) {
     // v3.46: log trang thai moi 5s — xem modlog.txt de biet aim co chay khong
     static double s_aim_status_t = 0.0;
     double now3 = ImGui::GetTime();
-    if (g_aim_enabled && now3 - s_aim_status_t > 5.0) {
+    if (AimOn() && now3 - s_aim_status_t > 5.0) {
         s_aim_status_t = now3;
         AimVec2 tg = AimTargetGet();
         LOGI("Aim status: target=%s w=(%.0f,%.0f) | MW=%d MW2=%d Pupd=%d Ichk=%d GS=%d calib=%d",
@@ -2362,6 +2391,9 @@ static void AimEnsureHooks(void) {
     if (!g_orig_npcai &&
         !AimHookOne((void*)(base + 0x125F898ULL), (void*)hook_NpcAI, (void**)&g_orig_npcai, "NPC.AI"))
         LOGE("Freeze: hook NPC.AI that bai");
+    if (!g_orig_wall &&
+        !AimHookOne((void*)(base + 0x1888040ULL), (void*)hook_KillWall, (void**)&g_orig_wall, "KillWall"))
+        LOGE("Area wall: hook KillWall that bai");
     if (!g_orig_guibuffs &&
         !AimHookOne((void*)(base + 0x1A092FCULL), (void*)hook_GUIBuffsDraw, (void**)&g_orig_guibuffs, "GUIBuffs.Draw"))
         LOGE("Buff: hook GUIBuffs.Draw that bai");
@@ -4399,7 +4431,7 @@ static bool PowerAny() {
            g_craft_enabled || g_minion_enabled || g_nocd_enabled || g_mine_enabled ||
            g_buff_enabled || g_invis_enabled || g_gravi_enabled || g_calm_enabled || g_battle_enabled ||
            g_luck_enabled || g_range_enabled || g_tp_enabled || g_tp_pending || ItemEspOn() ||
-           g_light_enabled || g_reveal_enabled || g_freeze_enabled || g_vein_enabled || g_fish_enabled;
+           g_light_enabled || g_reveal_enabled || g_freeze_enabled || g_vein_enabled || g_fish_enabled || g_tree_enabled;
 }
 
 // goi tu luong ve; field nao thieu thi chi chuc nang do khong chay
@@ -4506,6 +4538,15 @@ static void ItemEspScan(void* self) {
 // goi tu luong ve: ve danh dau + bat thao tac giu tren ban do
 static void ItemEspAndMapInput() {
     ImGuiIO& io = ImGui::GetIO();
+    if (g_buff_enabled && !IsInGameMenu()) {   // canh duoi, giua man hinh: khong vuong nut bam
+        const char* s = "Full buff: activity";
+        ImVec2 ts = ImGui::CalcTextSize(s);
+        float k = 0.75f, fs = ImGui::GetFontSize() * k;
+        ImVec2 pos(io.DisplaySize.x * 0.5f - ts.x * k * 0.5f, io.DisplaySize.y - fs - 8.0f);
+        ImDrawList* bg = ImGui::GetBackgroundDrawList();
+        bg->AddText(ImGui::GetFont(), fs, ImVec2(pos.x + 1.5f, pos.y + 1.5f), IM_COL32(0, 0, 0, 200), s);
+        bg->AddText(ImGui::GetFont(), fs, pos, IM_COL32(70, 255, 110, 255), s);
+    }
     if (g_mark_count > 0) {
         V2 cam = GetCam(), z = GetZoom();
         ImDrawList* dl = ImGui::GetBackgroundDrawList();
@@ -4682,6 +4723,64 @@ static void AutoFish(void* self) {
     }
 }
 
+// ===== TU DANH =====
+// chi duoc goi khi aimbot dang co muc tieu (nhin thay duoc) va da xoay chuot toi do
+static void AutoAttack(void* self) {
+    static void *f_dmg, *f_pick, *f_axe, *f_ham, *f_pole, *f_use, *f_rel;
+    if (!g_il2_base || !g_item_class || !g_player_class || self != GetLocalPlayer()) return;
+    if (!f_rel) {
+        f_dmg = Field(g_item_class, "damage");     f_pick = Field(g_item_class, "pick");
+        f_axe = Field(g_item_class, "axe");        f_ham = Field(g_item_class, "hammer");
+        f_pole = Field(g_item_class, "fishingPole");
+        f_use = Field(g_player_class, "controlUseItem");
+        f_rel = Field(g_player_class, "releaseUseItem");
+    }
+    if (!f_dmg || !f_pick || !f_axe || !f_ham || !f_pole || !f_use || !f_rel) return;
+    void* held = ((void* (*)(void*, void*))(g_il2_base + 0x13198A0ULL))(self, nullptr);
+    if (!held) return;
+    int32_t dmg = 0, pick = 0, axe = 0, ham = 0, pole = 0, w = 20, h = 42;
+    ReadI32(held, f_dmg, &dmg);  ReadI32(held, f_pick, &pick);  ReadI32(held, f_axe, &axe);
+    ReadI32(held, f_ham, &ham);  ReadI32(held, f_pole, &pole);
+    if (dmg <= 0 || pick > 0 || axe > 0 || ham > 0 || pole > 0) return;   // chi vu khi
+    V2 me = {0.0f, 0.0f};
+    if (!ReadF2(self, g_player_pos_field, &me)) return;
+    if (g_player_width_field)  ReadI32(self, g_player_width_field, &w);
+    if (g_player_height_field) ReadI32(self, g_player_height_field, &h);
+    AimVec2 tg = AimTargetGet();
+    float dx = tg.x - (me.x + w * 0.5f), dy = tg.y - (me.y + h * 0.5f), r = g_attack_range * 16.0f;
+    if (dx * dx + dy * dy > r * r) return;
+    uint8_t on = 1;
+    il2::f_field_set_value(self, f_use, &on);
+    il2::f_field_set_value(self, f_rel, &on);
+}
+
+// ===== CHAT CA CAY: tim goc roi pha, game tu do phan tren =====
+static void FellTree(void* self) {
+    static void *f_axe = nullptr, *f_use = nullptr;
+    if (!g_il2_base || !g_item_class || !g_player_class) return;
+    if (!f_axe) f_axe = Field(g_item_class, "axe");
+    if (!f_use) f_use = Field(g_player_class, "controlUseItem");
+    if (!f_axe || !f_use) return;
+    uint8_t use = 0;
+    ReadU8(self, f_use, &use);
+    if (!use) return;
+    void* held = ((void* (*)(void*, void*))(g_il2_base + 0x13198A0ULL))(self, nullptr);
+    int32_t axe = 0;
+    if (!held || !ReadI32(held, f_axe, &axe) || axe <= 0) return;
+    int32_t x = ((int32_t (*)(void*))(g_il2_base + 0x1317EB0ULL))(nullptr);   // Player.tileTargetX
+    int32_t y = ((int32_t (*)(void*))(g_il2_base + 0x1317F5CULL))(nullptr);
+    V2 me = {0.0f, 0.0f};
+    if (!ReadF2(self, g_player_pos_field, &me)) return;
+    int reach = g_range_enabled ? 34 : 8;
+    if (abs(x - (int)(me.x / 16.0f)) > reach || abs(y - (int)(me.y / 16.0f)) > reach) return;
+    int ty = TileTypeAt(x, y);
+    bool tree = ty == 5 || ty == 72 || ty == 80 || ty == 323 || ty == 571 || (ty >= 583 && ty <= 589) ||
+                ty == 596 || ty == 616 || ty == 634;
+    if (!tree) return;
+    for (int k = 0; k < 80 && TileTypeAt(x, y + 1) == ty; k++) y++;            // xuong goc
+    ((void (*)(int32_t, int32_t, uint8_t, uint8_t, uint8_t, void*))(g_il2_base + 0x1733398ULL))(x, y, 0, 0, 0, nullptr);
+}
+
 // ===== SOI SANG + MO BAN DO =====
 static void LightAndMap(void* self) {
     if (!g_il2_base || !g_pw_pos) return;
@@ -4690,16 +4789,24 @@ static void LightAndMap(void* self) {
         V2 me = {0.0f, 0.0f};
         if (ReadF2(self, g_pw_pos, &me)) {
             auto light = (void (*)(int32_t, int32_t, float, float, float, void*))(g_il2_base + 0x1141B10ULL);  // Lighting.AddLight
-            // hao quang quanh nguoi: vai nguon sang nhu duoc, engine tu chan boi block dac
-            float px = me.x + 10.0f, py = me.y + 21.0f;
-            static const float off[9][2] = {{0,0},{-80,0},{80,0},{0,-80},{0,80},{-56,-56},{56,-56},{-56,56},{56,56}};
-            for (const auto& o : off) {
-                float wx = px + o[0], wy = py + o[1];
-                if ((o[0] != 0.0f || o[1] != 0.0f) && !AimRayClear(px, py, wx, wy)) continue;   // khong lot qua tuong
-                int x = (int)(wx / 16.0f), y = (int)(wy / 16.0f);
-                if (x > 5 && y > 5 && x < mx - 5 && y < my - 5 && !TileSolidAt(x, y))
-                    light(x, y, 1.0f, 0.95f, 0.85f, nullptr);
+            // nguon sang dat co dinh theo luoi the gioi (4 o) nen khong nhay khi di chuyen;
+            // danh sach tinh lai moi 10 tick, anh sang duoc them moi tick
+            static int32_t lx[200], ly[200];
+            static int count = 0, age = 10;
+            if (++age >= 10) {
+                age = 0;
+                count = 0;
+                float px = me.x + 10.0f, py = me.y + 21.0f;
+                int cx = (int)(px / 16.0f) & ~3, cy = (int)(py / 16.0f) & ~3;
+                for (int x = cx - 32; x <= cx + 32 && count < 200; x += 4)
+                    for (int y = cy - 24; y <= cy + 24 && count < 200; y += 4) {
+                        float ex = (x * 16.0f - px) / 520.0f, ey = (y * 16.0f - py) / 390.0f;
+                        if (ex * ex + ey * ey > 1.0f || x <= 5 || y <= 5 || x >= mx - 5 || y >= my - 5) continue;
+                        if (TileSolidAt(x, y) || !AimRayClear(px, py, x * 16.0f + 8.0f, y * 16.0f + 8.0f)) continue;
+                        lx[count] = x; ly[count++] = y;
+                    }
             }
+            for (int k = 0; k < count; k++) light(lx[k], ly[k], 0.85f, 0.82f, 0.75f, nullptr);
         }
     }
     static int col = 40;
@@ -5522,6 +5629,8 @@ if (!down) {
         } else if (current_tab == 1) {
             BeginPanel("Aim", IM_COL32(130, 160, 255, 255));
             CustomCheckbox("Aimbot", &g_aim_enabled);
+            CustomCheckbox("Auto Attack", &g_attack_enabled);
+            if (g_attack_enabled) ImGui::SliderInt("##atk", &g_attack_range, 5, 60, "Range %d");
             CustomCheckbox("Draw Target", &g_aim_draw);
             CustomCheckbox("Aim Through Walls", &g_aim_wall);
             EndPanel();
@@ -5544,6 +5653,7 @@ if (!down) {
             CustomCheckbox("Fast Mine & Build", &g_mine_enabled);
             CustomCheckbox("Long Reach", &g_range_enabled);
             CustomCheckbox("Vein Mining", &g_vein_enabled);
+            CustomCheckbox("Tree Felling", &g_tree_enabled);
             CustomCheckbox("Freeze Enemies", &g_freeze_enabled);
             CustomCheckbox("Auto Fishing", &g_fish_enabled);
             CustomCheckbox("Light Aura", &g_light_enabled);
@@ -5632,6 +5742,123 @@ if (!down) {
     }
 }
 
+// ===== LUU CAI DAT (an, tu dong) =====
+#define CFG_DIR "/sdcard/Android/data/com.and.games505.TerrariaPaid/files/"
+static const char* kCfgFile = CFG_DIR "modmenu.cfg";
+static const char* kCfgGuard = CFG_DIR "modmenu.loading";   // con lai = lan truoc vang game luc khoi phuc
+
+struct CfgBool { const char* key; bool* v; int n; };
+struct CfgNum { const char* key; int* i; float* f; };
+static CfgBool kCfgBools[] = {
+    {"esp_enabled", &esp_enabled, 1},
+    {"esp_enemy_count", &esp_enemy_count, 1},
+    {"esp_enemies", &esp_enemies, 1},
+    {"esp_boss", &esp_boss, 1},
+    {"g_aim_enabled", &g_aim_enabled, 1},
+    {"g_attack_enabled", &g_attack_enabled, 1},
+    {"g_aim_draw", &g_aim_draw, 1},
+    {"g_aim_wall", &g_aim_wall, 1},
+    {"g_dodge_enabled", &g_dodge_enabled, 1},
+    {"g_heal_enabled", &g_heal_enabled, 1},
+    {"g_god_enabled", &g_god_enabled, 1},
+    {"g_mana_enabled", &g_mana_enabled, 1},
+    {"g_def_enabled", &g_def_enabled, 1},
+    {"g_onehit_enabled", &g_onehit_enabled, 1},
+    {"g_fly_enabled", &g_fly_enabled, 1},
+    {"g_speed_enabled", &g_speed_enabled, 1},
+    {"g_noclip_enabled", &g_noclip_enabled, 1},
+    {"g_craft_enabled", &g_craft_enabled, 1},
+    {"g_minion_enabled", &g_minion_enabled, 1},
+    {"g_nocd_enabled", &g_nocd_enabled, 1},
+    {"g_mine_enabled", &g_mine_enabled, 1},
+    {"g_range_enabled", &g_range_enabled, 1},
+    {"g_vein_enabled", &g_vein_enabled, 1},
+    {"g_tree_enabled", &g_tree_enabled, 1},
+    {"g_freeze_enabled", &g_freeze_enabled, 1},
+    {"g_fish_enabled", &g_fish_enabled, 1},
+    {"g_light_enabled", &g_light_enabled, 1},
+    {"g_reveal_enabled", &g_reveal_enabled, 1},
+    {"g_area_enabled", &g_area_enabled, 1},
+    {"g_luck_enabled", &g_luck_enabled, 1},
+    {"g_tp_enabled", &g_tp_enabled, 1},
+    {"g_buff_enabled", &g_buff_enabled, 1},
+    {"g_invis_enabled", &g_invis_enabled, 1},
+    {"g_gravi_enabled", &g_gravi_enabled, 1},
+    {"g_calm_enabled", &g_calm_enabled, 1},
+    {"g_battle_enabled", &g_battle_enabled, 1},
+    {"esp_settings", esp_settings, (int)(sizeof(esp_settings) / sizeof(bool))},
+    {"npc_toggles", npc_toggles, (int)(sizeof(npc_toggles) / sizeof(bool))},
+    {"item_toggles", item_toggles, (int)(sizeof(item_toggles) / sizeof(bool))},
+};
+static CfgNum kCfgNums[] = {
+    {"attack_range", &g_attack_range, nullptr},
+    {"area_size", &g_area_size, nullptr},
+    {"speed_mult", nullptr, &g_speed_mult},
+};
+
+// moi dong: ten chi_so gia_tri
+static int ConfigSerialize(char* out, int cap) {
+    int len = 0;
+    for (const auto& c : kCfgBools)
+        for (int k = 0; k < c.n && len < cap - 64; k++)
+            len += snprintf(out + len, cap - len, "%s %d %d\n", c.key, k, c.v[k] ? 1 : 0);
+    for (const auto& c : kCfgNums)
+        if (len < cap - 64)
+            len += snprintf(out + len, cap - len, "%s 0 %.2f\n", c.key, c.i ? (float)*c.i : *c.f);
+    return len;
+}
+
+static void ConfigLoad() {
+    FILE* fp = fopen(kCfgFile, "r");
+    if (!fp) return;
+    char key[64];
+    int idx = 0;
+    float val = 0.0f;
+    while (fscanf(fp, "%63s %d %f", key, &idx, &val) == 3) {
+        for (auto& c : kCfgBools)
+            if (!strcmp(key, c.key) && idx >= 0 && idx < c.n) c.v[idx] = val > 0.5f;
+        for (auto& c : kCfgNums) {
+            if (strcmp(key, c.key)) continue;
+            if (c.i) *c.i = (int)fminf(60.0f, fmaxf(2.0f, val));
+            else *c.f = fminf(4.0f, fmaxf(1.2f, val));
+        }
+    }
+    fclose(fp);
+}
+
+// goi moi khung hinh
+static void ConfigTick() {
+    static char last[16384], now_buf[16384];
+    static bool started = false, guarded = false;
+    static double start_t = 0.0, check_t = 0.0;
+    double now = ImGui::GetTime();
+    if (!started) {
+        started = true;
+        start_t = now;
+        FILE* g = fopen(kCfgGuard, "r");
+        if (g) {                      // lan truoc vang game: khong bat lai, tranh vang lien tuc
+            fclose(g);
+            remove(kCfgGuard);
+        } else {
+            g = fopen(kCfgGuard, "w");
+            if (g) { fclose(g); guarded = true; }
+            ConfigLoad();
+        }
+        ConfigSerialize(last, sizeof(last));
+        return;
+    }
+    if (guarded && now - start_t > 30.0) { remove(kCfgGuard); guarded = false; }
+    if (now - check_t < 1.0) return;
+    check_t = now;
+    ConfigSerialize(now_buf, sizeof(now_buf));
+    if (!strcmp(now_buf, last)) return;
+    FILE* fp = fopen(kCfgFile, "w");
+    if (!fp) return;
+    fputs(now_buf, fp);
+    fclose(fp);
+    strcpy(last, now_buf);
+}
+
 static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
     if (menu_disabled) return orig_eglSwapBuffers(dpy, surf);
     if (!orig_eglSwapBuffers) return EGL_FALSE;
@@ -5660,6 +5887,7 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
                 AimScan();          // v3.45: tim dich gan nhat moi frame
                 RunESP();
                 SummonTick();
+                ConfigTick();
                 if (menu_open) DrawMenu();
                 else if (show_ball) DrawBall((float)width, (float)height);
                 ImGui::Render(); ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
