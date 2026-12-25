@@ -13,6 +13,7 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <cstring>
+#include <cctype>
 #include <cstdio>
 #include <chrono>
 #include <cmath>
@@ -112,7 +113,12 @@ static float g_atk_speed = 2.0f;
 static bool g_ignore_enabled = false; // quai khong de y
 static bool g_keep_enabled = false;   // do tieu hao khong bi tru
 static volatile int g_item_action = 0, g_item_arg = 0;   // viec cho tick game lam
-static int g_give_id = 1, g_give_stack = 1;
+static int g_give_stack = 1;
+static bool g_crit_enabled = false;   // 100% chi mang
+static char g_wname[1600][48];        // ten vu khi (tao 1 lan tu game)
+static int g_wid[1600];
+static volatile int g_wcount = 0;
+static volatile bool g_want_names = false;
 static int g_split_count = 3;
 static bool g_local_using = false;    // dang o trong ItemCheck cua nguoi choi
 static int g_attack_range = 25;       // o gach
@@ -1840,7 +1846,18 @@ static ResetFn g_orig_reset = nullptr;
 static uintptr_t g_il2_base = 0;
 static void hook_ResetEffects(void* self, void* method) {
     if (g_orig_reset) g_orig_reset(self, method);
-    if ((!g_minion_enabled && !g_range_enabled && !g_nokb_enabled && !g_ignore_enabled) || self != GetLocalPlayer()) return;
+    if ((!g_minion_enabled && !g_range_enabled && !g_nokb_enabled && !g_ignore_enabled && !g_crit_enabled) ||
+        self != GetLocalPlayer()) return;
+    if (g_crit_enabled && g_player_class) {
+        static void *f_mc = nullptr, *f_rc = nullptr, *f_gc = nullptr;
+        if (!f_mc) f_mc = Field(g_player_class, "meleeCrit");
+        if (!f_rc) f_rc = Field(g_player_class, "rangedCrit");
+        if (!f_gc) f_gc = Field(g_player_class, "magicCrit");
+        int32_t c = 100;
+        if (f_mc) il2::f_field_set_value(self, f_mc, &c);
+        if (f_rc) il2::f_field_set_value(self, f_rc, &c);
+        if (f_gc) il2::f_field_set_value(self, f_gc, &c);
+    }
     if (g_ignore_enabled && g_player_class) {
         static void *f_noaggro = nullptr;
         if (!f_noaggro) f_noaggro = Field(g_player_class, "npcTypeNoAggro");
@@ -4496,7 +4513,7 @@ static bool PowerAny() {
            g_luck_enabled || g_range_enabled || g_tp_enabled || g_tp_pending || ItemEspOn() ||
            g_light_enabled || g_reveal_enabled || g_freeze_enabled || g_vein_enabled || g_fish_enabled || g_homing_enabled ||
            g_fastatk_enabled || g_nokb_enabled || g_jump_enabled || g_dash_enabled || g_steal_enabled ||
-           g_pierce_enabled || g_split_enabled || g_ignore_enabled;
+           g_pierce_enabled || g_split_enabled || g_ignore_enabled || g_crit_enabled;
 }
 
 // goi tu luong ve; field nao thieu thi chi chuc nang do khong chay
@@ -4875,8 +4892,77 @@ static void AreaAtCursor(void* self) {
 
 // ===== ITEM =====
 // lam cac nut trong tab Item (tren luong game) va giu so luong do tieu hao
+static void BuildWeaponNames() {
+    static void *f_dict = nullptr, *f_dmg, *f_ammo, *f_pick, *f_axe, *f_ham;
+    if (!g_il2_base || !g_item_class) return;
+    if (!f_dict) {
+        void* cs = il2::find_class_any_image("Terraria.ID", "ContentSamples");
+        if (!cs) cs = il2::find_class_any_image("Terraria", "ContentSamples");
+        if (!cs) return;
+        f_dmg = Field(g_item_class, "damage"); f_ammo = Field(g_item_class, "ammo");
+        f_pick = Field(g_item_class, "pick");  f_axe = Field(g_item_class, "axe");
+        f_ham = Field(g_item_class, "hammer");
+        f_dict = Field(cs, "ItemsByType");
+    }
+    if (!f_dict || !f_dmg || !f_ammo || !f_pick || !f_axe || !f_ham) return;
+    uint8_t* dict = nullptr;
+    il2::f_field_static_get(f_dict, &dict);
+    if (!dict) return;
+    uint8_t* entries = *(uint8_t**)(dict + 0x18);
+    int32_t count = *(int32_t*)(dict + 0x20);
+    if (!entries || count <= 0 || count > *(int32_t*)(entries + 0x18)) return;
+    auto name = (uint8_t* (*)(int32_t, void*))(g_il2_base + 0x1603F0CULL);   // Lang.GetItemNameValue
+    int n = 0;
+    for (int i = 0; i < count && n < 1600; i++) {
+        uint8_t* e = entries + 0x20 + i * 24;             // hash, next, key, value
+        int32_t id = *(int32_t*)(e + 8);
+        void* item = *(void**)(e + 16);
+        if (!item || id <= 0) continue;
+        int32_t dmg = 0, ammo = 0, pick = 0, axe = 0, ham = 0;
+        ReadI32(item, f_dmg, &dmg); ReadI32(item, f_ammo, &ammo); ReadI32(item, f_pick, &pick);
+        ReadI32(item, f_axe, &axe); ReadI32(item, f_ham, &ham);
+        if (dmg <= 0 || ammo != 0 || pick > 0 || axe > 0 || ham > 0) continue;   // chi vu khi
+        uint8_t* s = name(id, nullptr);                   // il2cpp string: dai o 0x10, UTF-16 o 0x14
+        if (!s) continue;
+        int32_t len = *(int32_t*)(s + 0x10);
+        const uint16_t* c = (const uint16_t*)(s + 0x14);
+        int w = 0;
+        for (int k = 0; k < len && w < 47; k++)
+            if (c[k] >= 32 && c[k] < 127) g_wname[n][w++] = (char)c[k];
+        g_wname[n][w] = 0;
+        if (!w) continue;
+        g_wid[n++] = id;
+    }
+    g_wcount = n;
+}
+
+// prefix xin nhat theo loai vu khi; phu kien khong dong vao
+static void BestReforge(void* held) {
+    static void *f_acc, *f_melee, *f_ranged, *f_magic, *f_summon, *f_nomelee;
+    if (!f_acc) {
+        f_melee = Field(g_item_class, "melee");   f_ranged = Field(g_item_class, "ranged");
+        f_magic = Field(g_item_class, "magic");   f_summon = Field(g_item_class, "summon");
+        f_nomelee = Field(g_item_class, "noMelee"); f_acc = Field(g_item_class, "accessory");
+    }
+    if (!f_acc || !f_melee || !f_ranged || !f_magic || !f_summon || !f_nomelee) return;
+    uint8_t acc = 0, melee = 0, ranged = 0, magic = 0, summon = 0, nomelee = 0;
+    ReadU8(held, f_acc, &acc);     ReadU8(held, f_melee, &melee);   ReadU8(held, f_ranged, &ranged);
+    ReadU8(held, f_magic, &magic); ReadU8(held, f_summon, &summon); ReadU8(held, f_nomelee, &nomelee);
+    if (acc) return;
+    int best = 59;                                   // Godly
+    if (melee && !nomelee) best = 81;                // Legendary
+    else if (ranged) best = 82;                      // Unreal
+    else if (magic) best = 83;                       // Mythical
+    else if (summon) best = 57;                      // Ruthless
+    auto reset = (void (*)(void*, void*))(g_il2_base + 0xF59794ULL);
+    auto prefix = (uint8_t (*)(void*, int32_t, void*))(g_il2_base + 0xF54A48ULL);
+    reset(held, nullptr);
+    if (!prefix(held, best, nullptr)) { reset(held, nullptr); prefix(held, 59, nullptr); }
+}
+
 static void* ItemBeforeUse(void* self, int32_t* stack) {
     static void *f_stack, *f_cons, *f_dmg, *f_kb, *f_crit;
+    if (g_want_names) { g_want_names = false; BuildWeaponNames(); }
     if ((!g_item_action && !g_keep_enabled) || !g_il2_base || !g_item_class) return nullptr;
     if (!f_stack) {
         f_cons = Field(g_item_class, "consumable"); f_dmg = Field(g_item_class, "damage");
@@ -4896,6 +4982,8 @@ static void* ItemBeforeUse(void* self, int32_t* stack) {
     } else if (action == 2) {
         ((void (*)(void*, void*))(g_il2_base + 0xF59794ULL))(held, nullptr);                       // ResetPrefix
         ((uint8_t (*)(void*, int32_t, void*))(g_il2_base + 0xF54A48ULL))(held, g_item_arg, nullptr);  // Prefix
+    } else if (action == 6) {
+        BestReforge(held);
     } else if (action == 3) {
         int32_t d = 0;
         if (ReadI32(held, f_dmg, &d) && d > 0 && d < 100000) { d *= 2; il2::f_field_set_value(held, f_dmg, &d); }
@@ -5742,36 +5830,105 @@ static bool GiveStack(int32_t id, int32_t count) {
     return true;
 }
 
-static void GivePack(const int* ids, int n, int potion) {
-    for (int i = 0; i < n; i++) GiveStack(ids[i], 1);
-    GiveStack(potion, 30);
+// cong thang vao 4 o tien (slot 50..53)
+static void AddPlatinum(int32_t amount) {
+    void* player = GetLocalPlayer();
+    void* arr = nullptr; void* data = nullptr; int len = 0;
+    static void* f_type = nullptr;
+    if (!f_type && g_item_class) f_type = Field(g_item_class, "type");
+    if (!player || !f_type || !g_item_stack_field || !g_player_inventory_field) return;
+    il2::f_field_get_value(player, g_player_inventory_field, &arr);
+    if (!arr || !ReadArrayHeader(arr, g_item_arr_class, &data, &len) || len < 54) return;
+    void* empty = nullptr;
+    for (int i = 50; i < 54; i++) {
+        void* item = ((void**)data)[i];
+        int32_t type = 0, stack = 0;
+        if (!item) continue;
+        ReadI32(item, f_type, &type); ReadI32(item, g_item_stack_field, &stack);
+        if (type == 74 && stack > 0) {                 // da co Platinum: cong them
+            int32_t sum = stack + amount > 9999 ? 9999 : stack + amount;
+            il2::f_field_set_value(item, g_item_stack_field, &sum);
+            return;
+        }
+        if ((type == 0 || stack <= 0) && !empty) empty = item;
+    }
+    if (!empty) { GiveStack(74, amount); return; }     // o tien day: de vao tui
+    int32_t id = 74;
+    void* exc = nullptr;
+    if (g_m_item_netdefaults) {
+        void* args[1] = { &id };
+        il2::f_runtime_invoke(g_m_item_netdefaults, empty, args, &exc);
+    } else if (g_m_item_setdefs2) {
+        void* none = nullptr;
+        void* args[2] = { &id, &none };
+        il2::f_runtime_invoke(g_m_item_setdefs2, empty, args, &exc);
+    }
+    if (!exc) il2::f_field_set_value(empty, g_item_stack_field, &amount);
+}
+
+// ban phim ao (overlay khong mo duoc ban phim dien thoai)
+static void DrawKeyboard(char* q, int cap) {
+    static const char* rows[] = {"QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"};
+    float w = (ImGui::GetContentRegionAvail().x - 9 * 4.0f) / 10.0f;
+    int len = (int)strlen(q);
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4.0f, 4.0f));
+    for (int r = 0; r < 3; r++) {
+        if (r) { ImGui::Dummy(ImVec2(w * 0.5f * r, 1.0f)); ImGui::SameLine(); }
+        for (const char* c = rows[r]; *c; c++) {
+            char key[2] = {*c, 0};
+            if (c != rows[r]) ImGui::SameLine();
+            if (ImGui::Button(key, ImVec2(w, 44.0f)) && !UiTapBlocked() && len < cap - 1) { q[len++] = *c; q[len] = 0; }
+        }
+    }
+    if (ImGui::Button("SPACE", ImVec2(w * 4, 44.0f)) && !UiTapBlocked() && len < cap - 1) { q[len++] = ' '; q[len] = 0; }
+    ImGui::SameLine();
+    if (ImGui::Button("DEL", ImVec2(w * 2, 44.0f)) && !UiTapBlocked() && len > 0) q[--len] = 0;
+    ImGui::SameLine();
+    if (ImGui::Button("CLEAR", ImVec2(w * 2, 44.0f)) && !UiTapBlocked()) q[0] = 0;
+    ImGui::PopStyleVar();
+}
+
+static bool HasText(const char* name, const char* q, bool prefixOnly) {
+    size_t n = strlen(q);
+    for (const char* p = name; *p; p++) {
+        size_t k = 0;
+        while (k < n && p[k] && toupper((unsigned char)p[k]) == q[k]) k++;
+        if (k == n) return true;
+        if (prefixOnly) break;
+    }
+    return false;
 }
 
 static void DrawItemTab() {
-    BeginPanel("GIVE BY ID", IM_COL32(255, 200, 80, 255));
-    ImGui::SliderInt("##idc", &g_give_id, 1, 6100, "Slide ID %d");   // keo nhanh, +/- de chinh tung so
-    ImGui::InputInt("ID", &g_give_id, 1, 100);
+    static char query[24] = "";
+    if (g_wcount == 0) g_want_names = true;
+    BeginPanel("GIVE WEAPON", IM_COL32(255, 200, 80, 255));
+    ImGui::Text("Name: %s_", query);
+    DrawKeyboard(query, (int)sizeof(query));
     ImGui::SliderInt("##cnt", &g_give_stack, 1, 9999, "Amount %d");
-    if (g_give_id < 1) g_give_id = 1;
-    if (g_give_id > 6100) g_give_id = 6100;
-    if (ItemButton("Give Item")) GiveStack(g_give_id, g_give_stack);
-    if (ItemButton("100 Platinum Coins")) GiveStack(74, 100);
-    EndPanel();
-
-    BeginPanel("GEAR PACKS", IM_COL32(120, 230, 170, 255));
-    static const int early[] = {231, 232, 233, 273, 3019, 397, 54, 53, 49};
-    static const int hard[] = {559, 551, 552, 368, 578, 1336, 493, 490, 1613};
-    static const int endg[] = {2763, 2764, 2765, 4956, 1553, 3541, 3570, 5000, 3110, 3468};
-    if (ItemButton("Early Game Pack")) GivePack(early, 9, 188);
-    if (ItemButton("Hardmode Pack")) GivePack(hard, 9, 499);
-    if (ItemButton("Endgame Pack")) GivePack(endg, 10, 3544);
+    if (g_wcount == 0) ImGui::TextDisabled("Loading list... (enter a world)");
+    else if (query[0]) {
+        int shown = 0;
+        // ten bat dau bang chu da go hien truoc, sau do ten co chua
+        for (int pass = 0; pass < 2 && shown < 8; pass++)
+            for (int i = 0; i < g_wcount && shown < 8; i++) {
+                bool starts = HasText(g_wname[i], query, true);
+                if (pass == 0 ? !starts : (starts || !HasText(g_wname[i], query, false))) continue;
+                ImGui::PushID(g_wid[i]);
+                if (ItemButton(g_wname[i])) GiveStack(g_wid[i], g_give_stack);
+                ImGui::PopID();
+                shown++;
+            }
+        if (!shown) ImGui::TextDisabled("No weapon found");
+    }
+    if (ItemButton("Add 100 Platinum")) AddPlatinum(100);
     EndPanel();
 
     BeginPanel("HELD ITEM", IM_COL32(130, 160, 255, 255));
     CustomCheckbox("Infinite Consumables", &g_keep_enabled);
     if (ItemButton("Stack x9999")) g_item_action = 1;
+    if (ItemButton("Best Reforge")) g_item_action = 6;
     static const struct { const char* name; int id; } pre[] = {
-        {"Legendary (melee)", 81}, {"Unreal (ranged)", 82}, {"Mythical (magic)", 83}, {"Godly", 59},
         {"Menacing (accessory)", 72}, {"Warding (accessory)", 65}, {"Lucky (accessory)", 68}};
     for (const auto& x : pre)
         if (ItemButton(x.name)) { g_item_arg = x.id; g_item_action = 2; }
@@ -6096,6 +6253,7 @@ if (!down) {
             CustomCheckbox("Draw Target", &g_aim_draw);
             CustomCheckbox("Aim Through Walls", &g_aim_wall);
             CustomCheckbox("One Hit Kill", &g_onehit_enabled);
+            CustomCheckbox("100% Critical", &g_crit_enabled);
             CustomCheckbox("Freeze Enemies", &g_freeze_enabled);
             CustomCheckbox("Unlimited Minions", &g_minion_enabled);
             EndPanel();
@@ -6241,6 +6399,7 @@ static CfgBool kCfgBools[] = {
     {"g_range_enabled", &g_range_enabled, 1},
     {"g_vein_enabled", &g_vein_enabled, 1},
     {"g_homing_enabled", &g_homing_enabled, 1},
+    {"g_crit_enabled", &g_crit_enabled, 1},
     {"g_keep_enabled", &g_keep_enabled, 1},
     {"g_ignore_enabled", &g_ignore_enabled, 1},
     {"g_fastatk_enabled", &g_fastatk_enabled, 1},
