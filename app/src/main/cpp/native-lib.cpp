@@ -115,8 +115,11 @@ static bool g_keep_enabled = false;   // do tieu hao khong bi tru
 static volatile int g_item_action = 0, g_item_arg = 0;   // viec cho tick game lam
 static int g_give_stack = 1;
 static bool g_crit_enabled = false;   // 100% chi mang
-static char g_wname[1600][48];        // ten vu khi (tao 1 lan tu game)
-static int g_wid[1600];
+static char g_wname[7000][48];        // ten moi vat pham (tao 1 lan tu game)
+static int g_wid[7000];
+static int g_fav[12] = {0};           // vat pham yeu thich
+static bool g_vanity_enabled = false; // o trang tri cung cho chi so
+static volatile bool g_sell_req = false;
 static volatile int g_wcount = 0;
 static volatile bool g_want_names = false;
 static char g_query[48] = "";         // o tim vu khi
@@ -1801,6 +1804,9 @@ static void AutoFish(void* self);   // fwd
 static void AutoAttack(void* self);   // fwd
 
 static void FellTree(void* self);     // fwd
+typedef void (*EquipFwd)(void*, int32_t, void*);
+static void hook_UpdateEquips(void* self, int32_t i, void* method);
+static void** EquipsOrigSlot();
 static void AreaAtCursor(void* self);
 static void FastAttack(void* self);
 static void* ItemBeforeUse(void* self, int32_t* stack);
@@ -2471,6 +2477,9 @@ static void AimEnsureHooks(void) {
     if (!g_orig_npcai &&
         !AimHookOne((void*)(base + 0x125F898ULL), (void*)hook_NpcAI, (void**)&g_orig_npcai, "NPC.AI"))
         LOGE("Freeze: hook NPC.AI that bai");
+    if (!*EquipsOrigSlot() &&
+        !AimHookOne((void*)(base + 0x133DC9CULL), (void*)hook_UpdateEquips, EquipsOrigSlot(), "UpdateEquips"))
+        LOGE("Vanity: hook UpdateEquips that bai");
     if (!g_orig_newproj &&
         !AimHookOne((void*)(base + 0x14C4944ULL), (void*)hook_NewProjectile, (void**)&g_orig_newproj, "NewProjectile"))
         LOGE("Split: hook NewProjectile that bai");
@@ -4896,18 +4905,15 @@ static void AreaAtCursor(void* self) {
 // ===== ITEM =====
 // lam cac nut trong tab Item (tren luong game) va giu so luong do tieu hao
 static void BuildWeaponNames() {
-    static void *f_dict = nullptr, *f_dmg, *f_ammo, *f_pick, *f_axe, *f_ham;
+    static void* f_dict = nullptr;
     if (!g_il2_base || !g_item_class) return;
     if (!f_dict) {
         void* cs = il2::find_class_any_image("Terraria.ID", "ContentSamples");
         if (!cs) cs = il2::find_class_any_image("Terraria", "ContentSamples");
         if (!cs) return;
-        f_dmg = Field(g_item_class, "damage"); f_ammo = Field(g_item_class, "ammo");
-        f_pick = Field(g_item_class, "pick");  f_axe = Field(g_item_class, "axe");
-        f_ham = Field(g_item_class, "hammer");
         f_dict = Field(cs, "ItemsByType");
     }
-    if (!f_dict || !f_dmg || !f_ammo || !f_pick || !f_axe || !f_ham) return;
+    if (!f_dict) return;
     uint8_t* dict = nullptr;
     il2::f_field_static_get(f_dict, &dict);
     if (!dict) return;
@@ -4916,15 +4922,11 @@ static void BuildWeaponNames() {
     if (!entries || count <= 0 || count > *(int32_t*)(entries + 0x18)) return;
     auto name = (uint8_t* (*)(int32_t, void*))(g_il2_base + 0x1603F0CULL);   // Lang.GetItemNameValue
     int n = 0;
-    for (int i = 0; i < count && n < 1600; i++) {
+    for (int i = 0; i < count && n < 7000; i++) {
         uint8_t* e = entries + 0x20 + i * 24;             // hash, next, key, value
         int32_t id = *(int32_t*)(e + 8);
         void* item = *(void**)(e + 16);
         if (!item || id <= 0) continue;
-        int32_t dmg = 0, ammo = 0, pick = 0, axe = 0, ham = 0;
-        ReadI32(item, f_dmg, &dmg); ReadI32(item, f_ammo, &ammo); ReadI32(item, f_pick, &pick);
-        ReadI32(item, f_axe, &axe); ReadI32(item, f_ham, &ham);
-        if (dmg <= 0 || ammo != 0 || pick > 0 || axe > 0 || ham > 0) continue;   // chi vu khi
         uint8_t* s = name(id, nullptr);                   // il2cpp string: dai o 0x10, UTF-16 o 0x14
         if (!s) continue;
         int32_t len = *(int32_t*)(s + 0x10);
@@ -4983,7 +4985,7 @@ static void KeyboardTick() {
         if (!kb) {
             auto open = (void* (*)(void*, int32_t, uint8_t, uint8_t, uint8_t, uint8_t, void*, int32_t, void*))
                         (g_il2_base + 0x27786E4ULL);
-            kb = open(il2::f_string_new(g_query), 0, 0, 0, 0, 0, il2::f_string_new("Weapon name"), 40, nullptr);
+            kb = open(il2::f_string_new(g_query), 0, 0, 0, 0, 0, il2::f_string_new("Item name"), 40, nullptr);
             if (kb) handle = gc_new(kb, 0);               // giu doi tuong khoi bi GC
             snprintf(last, sizeof(last), "%s", g_query);
         }
@@ -5013,8 +5015,64 @@ static void KeyboardTick() {
     }
 }
 
+// ban moi thu o o 10..49 (giu hang nhanh, do da khoa sao, tien) bang ham ban cua game
+static void SellInventory(void* self) {
+    static void *f_type, *f_value, *f_fav;
+    if (!g_il2_base || !g_item_class || !g_player_inventory_field) return;
+    if (!f_type) {
+        f_value = Field(g_item_class, "value"); f_fav = Field(g_item_class, "favorited");
+        f_type = Field(g_item_class, "type");
+    }
+    void* arr = nullptr; void* data = nullptr; int len = 0;
+    il2::f_field_get_value(self, g_player_inventory_field, &arr);
+    if (!f_type || !f_value || !f_fav || !arr || !ReadArrayHeader(arr, g_item_arr_class, &data, &len)) return;
+    auto sell = (uint8_t (*)(void*, void*, int32_t, void*))(g_il2_base + 0x139DC00ULL);   // Player.SellItem
+    auto air = (void (*)(void*, void*))(g_il2_base + 0xF58238ULL);                        // Item.TurnToAir
+    for (int i = 10; i < 50 && i < len; i++) {
+        void* item = ((void**)data)[i];
+        int32_t type = 0, value = 0;
+        uint8_t fav = 0;
+        if (!item) continue;
+        ReadI32(item, f_type, &type); ReadI32(item, f_value, &value); ReadU8(item, f_fav, &fav);
+        if (type <= 0 || fav || value <= 0 || (type >= 71 && type <= 74)) continue;
+        if (sell(self, item, -1, nullptr)) air(item, nullptr);
+    }
+}
+
+// Player.UpdateEquips: ap chi so cho phu kien dat o o trang tri (13..19)
+typedef void (*EquipFn)(void*, int32_t, void*);
+static EquipFn g_orig_equips = nullptr;
+static void** EquipsOrigSlot() { return (void**)&g_orig_equips; }
+static void hook_UpdateEquips(void* self, int32_t i, void* method) {
+    if (g_orig_equips) g_orig_equips(self, i, method);
+    if (!g_vanity_enabled || self != GetLocalPlayer() || !g_il2_base || !g_item_class || !g_player_class) return;
+    static void *f_armor, *f_type, *f_acc, *f_def, *f_stat;
+    if (!f_armor) {
+        f_type = Field(g_item_class, "type");       f_acc = Field(g_item_class, "accessory");
+        f_def = Field(g_item_class, "defense");     f_stat = Field(g_player_class, "statDefense");
+        f_armor = Field(g_player_class, "armor");
+    }
+    void* arr = nullptr; void* data = nullptr; int len = 0;
+    if (!f_armor || !f_type || !f_acc) return;
+    il2::f_field_get_value(self, f_armor, &arr);
+    if (!arr || !ReadArrayHeader(arr, g_item_arr_class, &data, &len)) return;
+    for (int s = 13; s < 20 && s < len; s++) {
+        void* item = ((void**)data)[s];
+        int32_t type = 0, def = 0, total = 0;
+        uint8_t acc = 0;
+        if (!item || !ReadI32(item, f_type, &type) || type <= 0 || !ReadU8(item, f_acc, &acc) || !acc) continue;
+        ((void (*)(void*, void*, void*))(g_il2_base + 0x133E5F8ULL))(self, item, nullptr);                    // GrantPrefixBenefits
+        ((void (*)(void*, int32_t, void*, void*))(g_il2_base + 0x13405D4ULL))(self, s - 10, item, nullptr);   // ApplyEquipFunctional
+        if (f_def && f_stat && ReadI32(item, f_def, &def) && def > 0 && ReadI32(self, f_stat, &total)) {
+            total += def;
+            il2::f_field_set_value(self, f_stat, &total);
+        }
+    }
+}
+
 static void* ItemBeforeUse(void* self, int32_t* stack) {
     KeyboardTick();
+    if (g_sell_req) { g_sell_req = false; SellInventory(self); }
     static void *f_stack, *f_cons, *f_dmg, *f_kb, *f_crit;
     if (g_want_names) { g_want_names = false; BuildWeaponNames(); }
     if ((!g_item_action && !g_keep_enabled) || !g_il2_base || !g_item_class) return nullptr;
@@ -5936,9 +5994,19 @@ static bool HasText(const char* name, const char* q, bool prefixOnly) {
     return false;
 }
 
+// nut o luoi: col = vi tri trong hang, cols = so nut moi hang
+static bool GridButton(const char* label, int col, int cols) {
+    if (col) ImGui::SameLine(0.0f, 8.0f);
+    float w = (ImGui::GetContentRegionAvail().x - 8.0f * (cols - 1 - col)) / (float)(cols - col);
+    ImGui::PushID(label);
+    bool hit = SummonButton(label, ImVec2(w, 48.0f), 19.0f, UI_SUMMON_BTN) && !UiTapBlocked();
+    ImGui::PopID();
+    return hit;
+}
+
 static void DrawItemTab() {
     if (g_wcount == 0) g_want_names = true;
-    BeginPanel("GIVE WEAPON", IM_COL32(255, 200, 80, 255));
+    BeginPanel("GIVE ITEM", IM_COL32(255, 200, 80, 255));
     // o nhap: cham vao de mo ban phim dien thoai
     char box[80];
     snprintf(box, sizeof(box), "%s##box", g_query[0] ? g_query : "Tap to type...");
@@ -5947,8 +6015,8 @@ static void DrawItemTab() {
     if (g_wcount == 0) ImGui::TextDisabled("Loading list... (enter a world)");
     else if (g_query[0] && !g_query_id) {
         int shown = 0;
-        for (int pass = 0; pass < 2 && shown < 5; pass++)
-            for (int i = 0; i < g_wcount && shown < 5; i++) {
+        for (int pass = 0; pass < 2 && shown < 6; pass++)
+            for (int i = 0; i < g_wcount && shown < 6; i++) {
                 bool starts = HasText(g_wname[i], g_query, true);
                 if (pass == 0 ? !starts : (starts || !HasText(g_wname[i], g_query, false))) continue;
                 ImGui::PushID(g_wid[i]);
@@ -5960,24 +6028,70 @@ static void DrawItemTab() {
                 ImGui::PopID();
                 shown++;
             }
-        if (!shown) ImGui::TextDisabled("No weapon found");
+        if (!shown) ImGui::TextDisabled("No item found");
     }
-    ImGui::SliderInt("##cnt", &g_give_stack, 1, 9999, "Amount %d");
-    if (ItemButton("Give") && g_query_id) GiveStack(g_query_id, g_give_stack);
-    if (ItemButton("Add 100 Platinum")) AddPlatinum(100);
+    static const int amounts[] = {1, 30, 999, 9999};
+    for (int i = 0; i < 4; i++) {
+        char lab[16];
+        snprintf(lab, sizeof(lab), g_give_stack == amounts[i] ? "[x%d]" : "x%d", amounts[i]);
+        if (GridButton(lab, i, 4)) g_give_stack = amounts[i];
+    }
+    if (GridButton("Give", 0, 2) && g_query_id) GiveStack(g_query_id, g_give_stack);
+    if (GridButton("+100 Platinum", 1, 2)) AddPlatinum(100);
+    if (g_query_id) {
+        int at = -1, free_at = -1;
+        for (int k = 0; k < 12; k++) {
+            if (g_fav[k] == g_query_id) at = k;
+            if (!g_fav[k] && free_at < 0) free_at = k;
+        }
+        if (GridButton(at >= 0 ? "Remove favorite" : "Add favorite", 0, 1)) {
+            if (at >= 0) g_fav[at] = 0;
+            else if (free_at >= 0) g_fav[free_at] = g_query_id;
+        }
+    }
+    EndPanel();
+
+    BeginPanel("FAVORITES", IM_COL32(255, 220, 90, 255));
+    int col = 0;
+    for (int k = 0; k < 12; k++) {
+        if (!g_fav[k]) continue;
+        const char* name = nullptr;
+        for (int i = 0; i < g_wcount; i++)
+            if (g_wid[i] == g_fav[k]) { name = g_wname[i]; break; }
+        if (!name) continue;
+        ImGui::PushID(k);
+        if (GridButton(name, col, 2)) GiveStack(g_fav[k], g_give_stack);
+        ImGui::PopID();
+        col ^= 1;
+    }
+    bool any = false;
+    for (int k = 0; k < 12; k++) any |= g_fav[k] != 0;
+    if (!any) ImGui::TextDisabled("Search an item, then Add favorite");
+    EndPanel();
+
+    BeginPanel("INVENTORY", IM_COL32(255, 120, 110, 255));
+    static double confirm_until = 0.0;       // bam 2 lan moi ban, tranh mat do
+    bool asking = ImGui::GetTime() < confirm_until;
+    if (GridButton(asking ? "Tap again to SELL" : "Sell bag (keeps hotbar)", 0, 1)) {
+        if (asking) { g_sell_req = true; confirm_until = 0.0; }
+        else confirm_until = ImGui::GetTime() + 3.0;
+    }
     EndPanel();
 
     BeginPanel("HELD ITEM", IM_COL32(130, 160, 255, 255));
     CustomCheckbox("Infinite Consumables", &g_keep_enabled);
-    if (ItemButton("Stack x9999")) g_item_action = 1;
-    if (ItemButton("Best Reforge")) g_item_action = 6;
-    static const struct { const char* name; int id; } pre[] = {
-        {"Menacing (accessory)", 72}, {"Warding (accessory)", 65}, {"Lucky (accessory)", 68}};
-    for (const auto& x : pre)
-        if (ItemButton(x.name)) { g_item_arg = x.id; g_item_action = 2; }
-    if (ItemButton("Damage x2")) g_item_action = 3;
-    if (ItemButton("Knockback +3")) g_item_action = 4;
-    if (ItemButton("Crit +25")) g_item_action = 5;
+    if (GridButton("Best Reforge", 0, 2)) g_item_action = 6;
+    if (GridButton("Stack x9999", 1, 2)) g_item_action = 1;
+    if (GridButton("Damage x2", 0, 3)) g_item_action = 3;
+    if (GridButton("Knock +3", 1, 3)) g_item_action = 4;
+    if (GridButton("Crit +25", 2, 3)) g_item_action = 5;
+    EndPanel();
+
+    BeginPanel("ACCESSORY", IM_COL32(120, 230, 170, 255));
+    CustomCheckbox("Vanity Slots Give Stats", &g_vanity_enabled);
+    if (GridButton("Menacing", 0, 3)) { g_item_arg = 72; g_item_action = 2; }
+    if (GridButton("Warding", 1, 3))  { g_item_arg = 65; g_item_action = 2; }
+    if (GridButton("Lucky", 2, 3))    { g_item_arg = 68; g_item_action = 2; }
     EndPanel();
 }
 
@@ -6442,6 +6556,7 @@ static CfgBool kCfgBools[] = {
     {"g_range_enabled", &g_range_enabled, 1},
     {"g_vein_enabled", &g_vein_enabled, 1},
     {"g_homing_enabled", &g_homing_enabled, 1},
+    {"g_vanity_enabled", &g_vanity_enabled, 1},
     {"g_crit_enabled", &g_crit_enabled, 1},
     {"g_keep_enabled", &g_keep_enabled, 1},
     {"g_ignore_enabled", &g_ignore_enabled, 1},
@@ -6485,6 +6600,8 @@ static int ConfigSerialize(char* out, int cap) {
     for (const auto& c : kCfgNums)
         if (len < cap - 64)
             len += snprintf(out + len, cap - len, "%s 0 %.2f\n", c.key, c.i ? (float)*c.i : *c.f);
+    for (int k = 0; k < 12; k++)
+        if (len < cap - 64) len += snprintf(out + len, cap - len, "fav %d %d\n", k, g_fav[k]);
     return len;
 }
 
@@ -6495,6 +6612,7 @@ static void ConfigLoad() {
     int idx = 0;
     float val = 0.0f;
     while (fscanf(fp, "%63s %d %f", key, &idx, &val) == 3) {
+        if (!strcmp(key, "fav")) { if (idx >= 0 && idx < 12 && val > 0.0f && val < 7000.0f) g_fav[idx] = (int)val; continue; }
         for (auto& c : kCfgBools)
             if (!strcmp(key, c.key) && idx >= 0 && idx < c.n) c.v[idx] = val > 0.5f;
         for (auto& c : kCfgNums) {
