@@ -106,6 +106,10 @@ static bool    g_aim_hook_done = false;
 static bool g_aim_enabled = false;   // Aimbot
 static bool g_attack_enabled = false; // tu danh quai trong pham vi
 static bool g_homing_enabled = false; // dan tu duoi dich
+static bool g_fastatk_enabled = false, g_nokb_enabled = false, g_jump_enabled = false, g_dash_enabled = false;
+static bool g_steal_enabled = false, g_pierce_enabled = false, g_split_enabled = false;
+static float g_atk_speed = 2.0f;
+static int g_split_count = 3;
 static bool g_local_using = false;    // dang o trong ItemCheck cua nguoi choi
 static int g_attack_range = 25;       // o gach
 static bool AimOn() { return g_aim_enabled || g_attack_enabled; }
@@ -1785,6 +1789,7 @@ static void AutoAttack(void* self);   // fwd
 
 static void FellTree(void* self);     // fwd
 static void AreaAtCursor(void* self);
+static void FastAttack(void* self);
 
 static void hook_ItemCheck(void* self) {
     if (g_fish_enabled && self == GetLocalPlayer()) AutoFish(self);
@@ -1800,6 +1805,7 @@ static void hook_ItemCheck(void* self) {
     g_local_using = false;
     if (g_vein_enabled && local) FellTree(self);
     if (g_area_enabled && local) AreaAtCursor(self);
+    if (g_fastatk_enabled && local) FastAttack(self);
 }
 
 static void SurvivalTick(void* self);
@@ -1825,7 +1831,22 @@ static ResetFn g_orig_reset = nullptr;
 static uintptr_t g_il2_base = 0;
 static void hook_ResetEffects(void* self, void* method) {
     if (g_orig_reset) g_orig_reset(self, method);
-    if ((!g_minion_enabled && !g_range_enabled) || self != GetLocalPlayer()) return;
+    if ((!g_minion_enabled && !g_range_enabled && !g_nokb_enabled) || self != GetLocalPlayer()) return;
+    if (g_nokb_enabled && g_player_class) {
+        static void *f_nokb = nullptr, *f_immune = nullptr;
+        if (!f_nokb) f_nokb = Field(g_player_class, "noKnockback");
+        if (!f_immune) f_immune = Field(g_player_class, "buffImmune");
+        uint8_t on = 1;
+        if (f_nokb) il2::f_field_set_value(self, f_nokb, &on);
+        void* arr = nullptr;
+        if (f_immune && ReadRef(self, f_immune, &arr)) {
+            // slow, confused, cursed, silenced, darkness, chilled, frozen, webbed, stoned, tongued,
+            // obstructed, blackout
+            static const int cc[] = {32, 31, 33, 23, 22, 46, 47, 149, 156, 38, 163, 80};
+            int32_t len = *(int32_t*)((char*)arr + 0x18);
+            for (int id : cc) if (id < len) *((uint8_t*)arr + 0x20 + id) = 1;
+        }
+    }
     if (g_range_enabled && g_il2_base) {
         ((void (*)(int32_t, void*))(g_il2_base + 0x1317DACULL))(30, nullptr);   // set_tileRangeX
         ((void (*)(int32_t, void*))(g_il2_base + 0x1317E58ULL))(30, nullptr);   // set_tileRangeY
@@ -1939,6 +1960,26 @@ static void hook_KillWall(int32_t x, int32_t y, uint8_t fail, void* method) {
 }
 
 static int TileTypeAt(int32_t x, int32_t y);   // fwd
+
+static bool ProjIsNormal(int idx);   // fwd
+
+// Projectile.NewProjectile: ban them vai vien toa hinh quat
+typedef int32_t (*NewProjFn)(void*, float, float, float, float, int32_t, int32_t, float, int32_t,
+                             float, float, float, void*, void*);
+static NewProjFn g_orig_newproj = nullptr;
+static int32_t hook_NewProjectile(void* src, float x, float y, float sx, float sy, int32_t type, int32_t dmg,
+                                  float kb, int32_t owner, float a0, float a1, float a2, void* mod, void* method) {
+    int32_t idx = g_orig_newproj(src, x, y, sx, sy, type, dmg, kb, owner, a0, a1, a2, mod, method);
+    if (g_split_enabled && g_local_using && dmg > 0 && (sx != 0.0f || sy != 0.0f) && ProjIsNormal(idx)) {
+        int n = g_split_count < 2 ? 2 : (g_split_count > 9 ? 9 : g_split_count);
+        for (int k = 1; k < n; k++) {
+            float ang = 0.11f * (float)((k + 1) / 2) * ((k & 1) ? 1.0f : -1.0f);
+            float c = cosf(ang), s = sinf(ang);
+            g_orig_newproj(src, x, y, sx * c - sy * s, sx * s + sy * c, type, dmg, kb, owner, a0, a1, a2, mod, method);
+        }
+    }
+    return idx;
+}
 
 // Player.PickTile: dao them cac o xung quanh bang chinh ham cua game
 typedef void (*PickFn)(void*, int32_t, int32_t, int32_t, int32_t, void*);
@@ -2389,6 +2430,9 @@ static void AimEnsureHooks(void) {
     if (!g_orig_npcai &&
         !AimHookOne((void*)(base + 0x125F898ULL), (void*)hook_NpcAI, (void**)&g_orig_npcai, "NPC.AI"))
         LOGE("Freeze: hook NPC.AI that bai");
+    if (!g_orig_newproj &&
+        !AimHookOne((void*)(base + 0x14C4944ULL), (void*)hook_NewProjectile, (void**)&g_orig_newproj, "NewProjectile"))
+        LOGE("Split: hook NewProjectile that bai");
     if (!g_orig_wall &&
         !AimHookOne((void*)(base + 0x1888040ULL), (void*)hook_KillWall, (void**)&g_orig_wall, "KillWall"))
         LOGE("Area wall: hook KillWall that bai");
@@ -4429,7 +4473,9 @@ static bool PowerAny() {
            g_craft_enabled || g_minion_enabled || g_nocd_enabled || g_mine_enabled ||
            g_buff_enabled || g_invis_enabled || g_gravi_enabled || g_calm_enabled || g_battle_enabled ||
            g_luck_enabled || g_range_enabled || g_tp_enabled || g_tp_pending || ItemEspOn() ||
-           g_light_enabled || g_reveal_enabled || g_freeze_enabled || g_vein_enabled || g_fish_enabled || g_homing_enabled;
+           g_light_enabled || g_reveal_enabled || g_freeze_enabled || g_vein_enabled || g_fish_enabled || g_homing_enabled ||
+           g_fastatk_enabled || g_nokb_enabled || g_jump_enabled || g_dash_enabled || g_steal_enabled ||
+           g_pierce_enabled || g_split_enabled;
 }
 
 // goi tu luong ve; field nao thieu thi chi chuc nang do khong chay
@@ -4791,6 +4837,145 @@ static void AreaAtCursor(void* self) {
     AreaMine(self, x, y, pick, -1, nullptr);
 }
 
+// ===== DANH SIEU NHANH: rut ngan thoi gian vung / ban =====
+static void FastAttack(void* self) {
+    static void *f_anim, *f_time, *f_dmg, *f_pick, *f_axe, *f_ham;
+    static float acc = 0.0f;
+    if (!g_il2_base || !g_item_class || !g_player_class) return;
+    if (!f_anim) {
+        f_time = Field(g_player_class, "itemTime");
+        f_dmg = Field(g_item_class, "damage");   f_pick = Field(g_item_class, "pick");
+        f_axe = Field(g_item_class, "axe");      f_ham = Field(g_item_class, "hammer");
+        f_anim = Field(g_player_class, "itemAnimation");
+    }
+    if (!f_anim || !f_time || !f_dmg || !f_pick || !f_axe || !f_ham) return;
+    void* held = ((void* (*)(void*, void*))(g_il2_base + 0x13198A0ULL))(self, nullptr);
+    int32_t dmg = 0, pick = 0, axe = 0, ham = 0;
+    if (!held) return;
+    ReadI32(held, f_dmg, &dmg); ReadI32(held, f_pick, &pick); ReadI32(held, f_axe, &axe); ReadI32(held, f_ham, &ham);
+    if (dmg <= 0 || pick > 0 || axe > 0 || ham > 0) return;
+    acc += g_atk_speed - 1.0f;
+    int32_t cut = (int32_t)acc;
+    acc -= (float)cut;
+    void* fields[2] = {f_anim, f_time};
+    for (void* f : fields) {
+        int32_t v = 0;
+        if (cut > 0 && ReadI32(self, f, &v) && v > 1) {
+            v = v - cut < 1 ? 1 : v - cut;
+            il2::f_field_set_value(self, f, &v);
+        }
+    }
+}
+
+// loai dan bay binh thuong (khong phai minion, moc, giao, yoyo, phao cau, vu khi cam tay)
+static bool SpecialAi(int ai) {
+    return ai == 7 || ai == 15 || ai == 19 || ai == 20 || ai == 26 || ai == 61 || ai == 62 || ai == 66 ||
+           ai == 67 || ai == 75 || ai == 99;
+}
+
+static bool ProjIsNormal(int idx) {
+    static void *f_ai, *f_minion, *f_sentry;
+    if (!g_sv_projs || !g_sv_proj_arr || !g_sv_proj_cls || idx < 0) return false;
+    if (!f_ai) {
+        f_minion = Field(g_sv_proj_cls, "minion"); f_sentry = Field(g_sv_proj_cls, "sentry");
+        f_ai = Field(g_sv_proj_cls, "aiStyle");
+    }
+    void* arr = nullptr; void* data = nullptr; int len = 0;
+    il2::f_field_static_get(g_sv_projs, &arr);
+    if (!f_ai || !f_minion || !f_sentry || !arr || !ReadArrayHeader(arr, g_sv_proj_arr, &data, &len)) return false;
+    if (idx >= len - 1) return false;
+    void* o = ((void**)data)[idx];
+    int32_t ai = 0;
+    uint8_t minion = 0, sentry = 0;
+    if (!o) return false;
+    ReadI32(o, f_ai, &ai); ReadU8(o, f_minion, &minion); ReadU8(o, f_sentry, &sentry);
+    return !minion && !sentry && !SpecialAi(ai);
+}
+
+// ===== NHAY / LUOT VO HAN, BAN XUYEN TUONG, HUT MAU =====
+static void ExtraTick(void* self) {
+    static void *f_jump, *f_left, *f_right, *f_vel, *f_life, *f_max, *f_who;
+    static void *f_pact, *f_pfri, *f_pown, *f_collide, *f_nlife, *f_last, *f_ntype;
+    if (!g_jump_enabled && !g_dash_enabled && !g_pierce_enabled && !g_steal_enabled) return;
+    if (!f_who) {
+        f_jump = Field(g_player_class, "controlJump");   f_left = Field(g_player_class, "controlLeft");
+        f_right = Field(g_player_class, "controlRight"); f_vel = Field(g_player_class, "velocity");
+        f_life = Field(g_player_class, "statLife");      f_max = Field(g_player_class, "statLifeMax2");
+        f_nlife = Field(g_npc_class, "life");            f_last = Field(g_npc_class, "lastInteraction");
+        f_ntype = Field(g_npc_class, "type");
+        f_who = Field(g_player_class, "whoAmI");
+    }
+    if (!f_jump || !f_left || !f_right || !f_vel || !f_who) return;
+
+    static bool pj = false, pl = false, pr = false;
+    static int since_l = 99, since_r = 99;
+    uint8_t jump = 0, left = 0, right = 0;
+    ReadU8(self, f_jump, &jump); ReadU8(self, f_left, &left); ReadU8(self, f_right, &right);
+    V2 vel = {0.0f, 0.0f};
+    if (ReadF2(self, f_vel, &vel)) {
+        bool change = false;
+        // bam nhay giua khong trung = nhay tiep
+        if (g_jump_enabled && jump && !pj && fabsf(vel.y) > 0.05f) { vel.y = -8.5f; change = true; }
+        // gat nhanh 2 lan sang trai / phai = luot
+        if (since_l < 99) since_l++;
+        if (since_r < 99) since_r++;
+        if (left && !pl) { if (g_dash_enabled && since_l < 18) { vel.x = -18.0f; change = true; } since_l = 0; }
+        if (right && !pr) { if (g_dash_enabled && since_r < 18) { vel.x = 18.0f; change = true; } since_r = 0; }
+        if (change) il2::f_field_set_value(self, f_vel, &vel);
+    }
+    pj = jump; pl = left; pr = right;
+
+    int32_t me = 0;
+    ReadI32(self, f_who, &me);
+    void* arr = nullptr; void* data = nullptr; int len = 0;
+    if (g_pierce_enabled && g_sv_projs && g_sv_proj_cls) {
+        if (!f_collide) {
+            f_pact = Field(g_sv_proj_cls, "active"); f_pfri = Field(g_sv_proj_cls, "friendly");
+            f_pown = Field(g_sv_proj_cls, "owner");  f_collide = Field(g_sv_proj_cls, "tileCollide");
+        }
+        il2::f_field_static_get(g_sv_projs, &arr);
+        if (f_collide && f_pact && f_pfri && f_pown && arr && ReadArrayHeader(arr, g_sv_proj_arr, &data, &len)) {
+            for (int i = 0; i < len && i < 1000; i++) {
+                void* o = ((void**)data)[i];
+                uint8_t act = 0, fri = 0, off = 0;
+                int32_t own = -1;
+                if (!o || !ReadU8(o, f_pact, &act) || !act) continue;
+                ReadU8(o, f_pfri, &fri); ReadI32(o, f_pown, &own);
+                if (fri && own == me && ProjIsNormal(i)) il2::f_field_set_value(o, f_collide, &off);
+            }
+        }
+    }
+
+    // hut mau: hoi 5% luong mau quai bi mat do minh danh
+    static int32_t prev_life[201], prev_type[201];
+    static float heal = 0.0f;
+    arr = nullptr;
+    if (!g_steal_enabled || !f_life || !f_max || !f_nlife || !f_last || !f_ntype || !g_pw_n_friend) return;
+    il2::f_field_static_get(g_main_npc_field, &arr);
+    if (!arr || !ReadArrayHeader(arr, g_npc_arr_class, &data, &len)) return;
+    for (int i = 0; i < len && i < 200; i++) {
+        void* npc = ((void**)data)[i];
+        uint8_t act = 0, fri = 0;
+        int32_t life = 0, type = 0, last = 255;
+        if (!npc || !ReadU8(npc, g_f_active, &act) || !act) { prev_type[i] = 0; continue; }
+        ReadU8(npc, g_pw_n_friend, &fri);
+        ReadI32(npc, f_nlife, &life); ReadI32(npc, f_ntype, &type); ReadI32(npc, f_last, &last);
+        if (!fri && type == prev_type[i] && life < prev_life[i] && last == me)
+            heal += (float)(prev_life[i] - (life > 0 ? life : 0)) * 0.05f;
+        prev_type[i] = type; prev_life[i] = life;
+    }
+    if (heal >= 1.0f) {
+        int32_t cur = 0, mx = 0, add = (int32_t)heal;
+        heal -= (float)add;
+        if (add > 25) add = 25;
+        ReadI32(self, f_life, &cur); ReadI32(self, f_max, &mx);
+        if (cur > 0 && cur < mx) {
+            cur = cur + add > mx ? mx : cur + add;
+            il2::f_field_set_value(self, f_life, &cur);
+        }
+    }
+}
+
 // ===== DAN TU DUOI =====
 static void HomingTick(void* self) {
     static void *f_act, *f_pos, *f_vel, *f_fri, *f_own, *f_ai, *f_dmg, *f_minion, *f_sentry, *f_bob, *f_w, *f_h, *f_who;
@@ -4856,7 +5041,7 @@ static void HomingTick(void* self) {
             float d2 = (ex[k] - cx) * (ex[k] - cx) + (ey[k] - cy) * (ey[k] - cy);
             if (d2 < best) { best = d2; pick = k; }
         }
-        if (pick < 0 || (!g_aim_wall && !AimRayClear(cx, cy, ex[pick], ey[pick]))) continue;
+        if (pick < 0 || (!g_aim_wall && !g_pierce_enabled && !AimRayClear(cx, cy, ex[pick], ey[pick]))) continue;
         float dx = ex[pick] - cx, dy = ey[pick] - cy, d = sqrtf(dx * dx + dy * dy);
         if (d < 1.0f) continue;
         float k = d < 160.0f ? 0.6f : 0.25f;          // cang gan be lai cang gat
@@ -4943,6 +5128,7 @@ static void PowerPost(void* self, bool havePre, float ox, float oy) {
     MapTeleport(self);
     LightAndMap(self);
     HomingTick(self);
+    ExtraTick(self);
 
     if (g_fly_enabled) {
         int32_t wm = 0, rm = 0;
@@ -5747,6 +5933,12 @@ if (!down) {
             CustomCheckbox("Auto Attack", &g_attack_enabled);
             if (g_attack_enabled) ImGui::SliderInt("##atk", &g_attack_range, 5, 60, "Range %d");
             CustomCheckbox("Homing Shots", &g_homing_enabled);
+            CustomCheckbox("Shoot Through Walls", &g_pierce_enabled);
+            CustomCheckbox("Split Shots", &g_split_enabled);
+            if (g_split_enabled) ImGui::SliderInt("##split", &g_split_count, 2, 9, "%d shots");
+            CustomCheckbox("Fast Attack", &g_fastatk_enabled);
+            if (g_fastatk_enabled) ImGui::SliderFloat("##aspd", &g_atk_speed, 1.5f, 4.0f, "x%.1f");
+            CustomCheckbox("Life Steal", &g_steal_enabled);
             CustomCheckbox("Draw Target", &g_aim_draw);
             CustomCheckbox("Aim Through Walls", &g_aim_wall);
             CustomCheckbox("One Hit Kill", &g_onehit_enabled);
@@ -5755,6 +5947,7 @@ if (!down) {
             EndPanel();
             BeginPanel("SURVIVAL", IM_COL32(255, 140, 120, 255));
             CustomCheckbox("God Mode", &g_god_enabled);
+            CustomCheckbox("No Knockback / Control", &g_nokb_enabled);
             CustomCheckbox("Auto Dodge", &g_dodge_enabled);
             CustomCheckbox("Fast Heal", &g_heal_enabled);
             CustomCheckbox("Infinite Mana", &g_mana_enabled);
@@ -5763,6 +5956,8 @@ if (!down) {
             EndPanel();
             BeginPanel("MOVEMENT", IM_COL32(100, 210, 255, 255));
             CustomCheckbox("Infinite Flight", &g_fly_enabled);
+            CustomCheckbox("Infinite Jump", &g_jump_enabled);
+            CustomCheckbox("Infinite Dash (double tap)", &g_dash_enabled);
             CustomCheckbox("Super Speed", &g_speed_enabled);
             if (g_speed_enabled) ImGui::SliderFloat("##spd", &g_speed_mult, 1.2f, 4.0f, "x%.1f");
             CustomCheckbox("Noclip", &g_noclip_enabled);
@@ -5893,6 +6088,13 @@ static CfgBool kCfgBools[] = {
     {"g_range_enabled", &g_range_enabled, 1},
     {"g_vein_enabled", &g_vein_enabled, 1},
     {"g_homing_enabled", &g_homing_enabled, 1},
+    {"g_fastatk_enabled", &g_fastatk_enabled, 1},
+    {"g_nokb_enabled", &g_nokb_enabled, 1},
+    {"g_jump_enabled", &g_jump_enabled, 1},
+    {"g_dash_enabled", &g_dash_enabled, 1},
+    {"g_steal_enabled", &g_steal_enabled, 1},
+    {"g_pierce_enabled", &g_pierce_enabled, 1},
+    {"g_split_enabled", &g_split_enabled, 1},
     {"g_freeze_enabled", &g_freeze_enabled, 1},
     {"g_fish_enabled", &g_fish_enabled, 1},
     {"g_light_enabled", &g_light_enabled, 1},
@@ -5913,6 +6115,8 @@ static CfgNum kCfgNums[] = {
     {"attack_range", &g_attack_range, nullptr},
     {"area_size", &g_area_size, nullptr},
     {"speed_mult", nullptr, &g_speed_mult},
+    {"atk_speed", nullptr, &g_atk_speed},
+    {"split_count", &g_split_count, nullptr},
 };
 
 // moi dong: ten chi_so gia_tri
