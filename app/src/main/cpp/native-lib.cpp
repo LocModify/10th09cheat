@@ -119,6 +119,9 @@ static char g_wname[1600][48];        // ten vu khi (tao 1 lan tu game)
 static int g_wid[1600];
 static volatile int g_wcount = 0;
 static volatile bool g_want_names = false;
+static char g_query[48] = "";         // o tim vu khi
+static int g_query_id = 0;            // != 0: da chon 1 mon trong de xuat
+static volatile bool g_kb_open = false, g_kb_close = false;
 static int g_split_count = 3;
 static bool g_local_using = false;    // dang o trong ItemCheck cua nguoi choi
 static int g_attack_range = 25;       // o gach
@@ -4960,7 +4963,58 @@ static void BestReforge(void* held) {
     if (!prefix(held, best, nullptr)) { reset(held, nullptr); prefix(held, 59, nullptr); }
 }
 
+// ban phim dien thoai qua UnityEngine.TouchScreenKeyboard (chi goi tren luong game)
+static void KeyboardTick() {
+    static void* kb = nullptr;
+    static intptr_t handle = 0;
+    static char last[48] = "";
+    static intptr_t (*gc_new)(void*, int) = nullptr;
+    static void (*gc_free)(intptr_t) = nullptr;
+    if (!g_il2_base || !il2::f_string_new || !il2::f_string_len || !il2::f_string_chars) return;
+    if (!gc_new) {
+        void* lib = dlopen("libil2cpp.so", RTLD_LAZY);
+        if (!lib) return;
+        gc_free = (void (*)(intptr_t))dlsym(lib, "il2cpp_gchandle_free");
+        gc_new = (intptr_t (*)(void*, int))dlsym(lib, "il2cpp_gchandle_new");
+        if (!gc_new || !gc_free) return;
+    }
+    if (g_kb_open) {
+        g_kb_open = false;
+        if (!kb) {
+            auto open = (void* (*)(void*, int32_t, uint8_t, uint8_t, uint8_t, uint8_t, void*, int32_t, void*))
+                        (g_il2_base + 0x27786E4ULL);
+            kb = open(il2::f_string_new(g_query), 0, 0, 0, 0, 0, il2::f_string_new("Weapon name"), 40, nullptr);
+            if (kb) handle = gc_new(kb, 0);               // giu doi tuong khoi bi GC
+            snprintf(last, sizeof(last), "%s", g_query);
+        }
+    }
+    if (!kb) { g_kb_close = false; return; }
+    void* str = ((void* (*)(void*, void*))(g_il2_base + 0x27787A4ULL))(kb, nullptr);   // get_text
+    if (str) {
+        int len = il2::f_string_len(str);
+        const char16_t* c = il2::f_string_chars(str);
+        char now[48];
+        int w = 0;
+        for (int i = 0; i < len && w < 40; i++)
+            if (c[i] >= 32 && c[i] < 127) now[w++] = (char)c[i];
+        now[w] = 0;
+        if (!g_kb_close && strcmp(now, last)) {           // nguoi choi vua go
+            strcpy(last, now);
+            strcpy(g_query, now);
+            g_query_id = 0;
+        }
+    }
+    int status = ((int32_t (*)(void*, void*))(g_il2_base + 0x27788E0ULL))(kb, nullptr);   // 0 = dang hien
+    if (g_kb_close || status != 0) {
+        if (status == 0) ((void (*)(void*, uint8_t, void*))(g_il2_base + 0x277889CULL))(kb, 0, nullptr);
+        gc_free(handle);
+        kb = nullptr;
+        g_kb_close = false;
+    }
+}
+
 static void* ItemBeforeUse(void* self, int32_t* stack) {
+    KeyboardTick();
     static void *f_stack, *f_cons, *f_dmg, *f_kb, *f_crit;
     if (g_want_names) { g_want_names = false; BuildWeaponNames(); }
     if ((!g_item_action && !g_keep_enabled) || !g_il2_base || !g_item_class) return nullptr;
@@ -4980,6 +5034,11 @@ static void* ItemBeforeUse(void* self, int32_t* stack) {
         have = 9999;
         il2::f_field_set_value(held, f_stack, &have);
     } else if (action == 2) {
+        static void* f_isacc = nullptr;
+        uint8_t acc = 0;
+        if (!f_isacc) f_isacc = Field(g_item_class, "accessory");
+        if (f_isacc) ReadU8(held, f_isacc, &acc);
+        if (!acc) return nullptr;                                 // Warding... chi cho phu kien
         ((void (*)(void*, void*))(g_il2_base + 0xF59794ULL))(held, nullptr);                       // ResetPrefix
         ((uint8_t (*)(void*, int32_t, void*))(g_il2_base + 0xF54A48ULL))(held, g_item_arg, nullptr);  // Prefix
     } else if (action == 6) {
@@ -5866,33 +5925,11 @@ static void AddPlatinum(int32_t amount) {
     if (!exc) il2::f_field_set_value(empty, g_item_stack_field, &amount);
 }
 
-// ban phim ao (overlay khong mo duoc ban phim dien thoai)
-static void DrawKeyboard(char* q, int cap) {
-    static const char* rows[] = {"QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"};
-    float w = (ImGui::GetContentRegionAvail().x - 9 * 4.0f) / 10.0f;
-    int len = (int)strlen(q);
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4.0f, 4.0f));
-    for (int r = 0; r < 3; r++) {
-        if (r) { ImGui::Dummy(ImVec2(w * 0.5f * r, 1.0f)); ImGui::SameLine(); }
-        for (const char* c = rows[r]; *c; c++) {
-            char key[2] = {*c, 0};
-            if (c != rows[r]) ImGui::SameLine();
-            if (ImGui::Button(key, ImVec2(w, 44.0f)) && !UiTapBlocked() && len < cap - 1) { q[len++] = *c; q[len] = 0; }
-        }
-    }
-    if (ImGui::Button("SPACE", ImVec2(w * 4, 44.0f)) && !UiTapBlocked() && len < cap - 1) { q[len++] = ' '; q[len] = 0; }
-    ImGui::SameLine();
-    if (ImGui::Button("DEL", ImVec2(w * 2, 44.0f)) && !UiTapBlocked() && len > 0) q[--len] = 0;
-    ImGui::SameLine();
-    if (ImGui::Button("CLEAR", ImVec2(w * 2, 44.0f)) && !UiTapBlocked()) q[0] = 0;
-    ImGui::PopStyleVar();
-}
-
 static bool HasText(const char* name, const char* q, bool prefixOnly) {
     size_t n = strlen(q);
     for (const char* p = name; *p; p++) {
         size_t k = 0;
-        while (k < n && p[k] && toupper((unsigned char)p[k]) == q[k]) k++;
+        while (k < n && p[k] && toupper((unsigned char)p[k]) == toupper((unsigned char)q[k])) k++;
         if (k == n) return true;
         if (prefixOnly) break;
     }
@@ -5900,27 +5937,33 @@ static bool HasText(const char* name, const char* q, bool prefixOnly) {
 }
 
 static void DrawItemTab() {
-    static char query[24] = "";
     if (g_wcount == 0) g_want_names = true;
     BeginPanel("GIVE WEAPON", IM_COL32(255, 200, 80, 255));
-    ImGui::Text("Name: %s_", query);
-    DrawKeyboard(query, (int)sizeof(query));
-    ImGui::SliderInt("##cnt", &g_give_stack, 1, 9999, "Amount %d");
+    // o nhap: cham vao de mo ban phim dien thoai
+    char box[80];
+    snprintf(box, sizeof(box), "%s##box", g_query[0] ? g_query : "Tap to type...");
+    if (ImGui::Button(box, ImVec2(ImGui::GetContentRegionAvail().x, 48.0f)) && !UiTapBlocked()) g_kb_open = true;
+
     if (g_wcount == 0) ImGui::TextDisabled("Loading list... (enter a world)");
-    else if (query[0]) {
+    else if (g_query[0] && !g_query_id) {
         int shown = 0;
-        // ten bat dau bang chu da go hien truoc, sau do ten co chua
-        for (int pass = 0; pass < 2 && shown < 8; pass++)
-            for (int i = 0; i < g_wcount && shown < 8; i++) {
-                bool starts = HasText(g_wname[i], query, true);
-                if (pass == 0 ? !starts : (starts || !HasText(g_wname[i], query, false))) continue;
+        for (int pass = 0; pass < 2 && shown < 5; pass++)
+            for (int i = 0; i < g_wcount && shown < 5; i++) {
+                bool starts = HasText(g_wname[i], g_query, true);
+                if (pass == 0 ? !starts : (starts || !HasText(g_wname[i], g_query, false))) continue;
                 ImGui::PushID(g_wid[i]);
-                if (ItemButton(g_wname[i])) GiveStack(g_wid[i], g_give_stack);
+                if (ImGui::Selectable(g_wname[i], false, 0, ImVec2(0.0f, 34.0f)) && !UiTapBlocked()) {
+                    snprintf(g_query, sizeof(g_query), "%s", g_wname[i]);   // dien vao o tim kiem
+                    g_query_id = g_wid[i];
+                    g_kb_close = true;
+                }
                 ImGui::PopID();
                 shown++;
             }
         if (!shown) ImGui::TextDisabled("No weapon found");
     }
+    ImGui::SliderInt("##cnt", &g_give_stack, 1, 9999, "Amount %d");
+    if (ItemButton("Give") && g_query_id) GiveStack(g_query_id, g_give_stack);
     if (ItemButton("Add 100 Platinum")) AddPlatinum(100);
     EndPanel();
 
