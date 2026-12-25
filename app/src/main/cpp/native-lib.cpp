@@ -109,6 +109,10 @@ static bool g_homing_enabled = false; // dan tu duoi dich
 static bool g_fastatk_enabled = false, g_nokb_enabled = false, g_jump_enabled = false, g_dash_enabled = false;
 static bool g_steal_enabled = false, g_pierce_enabled = false, g_split_enabled = false;
 static float g_atk_speed = 2.0f;
+static bool g_ignore_enabled = false; // quai khong de y
+static bool g_keep_enabled = false;   // do tieu hao khong bi tru
+static volatile int g_item_action = 0, g_item_arg = 0;   // viec cho tick game lam
+static int g_give_id = 1, g_give_stack = 1;
 static int g_split_count = 3;
 static bool g_local_using = false;    // dang o trong ItemCheck cua nguoi choi
 static int g_attack_range = 25;       // o gach
@@ -1790,6 +1794,8 @@ static void AutoAttack(void* self);   // fwd
 static void FellTree(void* self);     // fwd
 static void AreaAtCursor(void* self);
 static void FastAttack(void* self);
+static void* ItemBeforeUse(void* self, int32_t* stack);
+static void ItemAfterUse(void* item, int32_t stack);
 
 static void hook_ItemCheck(void* self) {
     if (g_fish_enabled && self == GetLocalPlayer()) AutoFish(self);
@@ -1801,7 +1807,10 @@ static void hook_ItemCheck(void* self) {
     }
     bool local = self == GetLocalPlayer();
     g_local_using = local;
+    int32_t before = 0;
+    void* used = local ? ItemBeforeUse(self, &before) : nullptr;
     if (g_aim_orig_ichk) g_aim_orig_ichk(self);
+    if (used) ItemAfterUse(used, before);
     g_local_using = false;
     if (g_vein_enabled && local) FellTree(self);
     if (g_area_enabled && local) AreaAtCursor(self);
@@ -1831,7 +1840,16 @@ static ResetFn g_orig_reset = nullptr;
 static uintptr_t g_il2_base = 0;
 static void hook_ResetEffects(void* self, void* method) {
     if (g_orig_reset) g_orig_reset(self, method);
-    if ((!g_minion_enabled && !g_range_enabled && !g_nokb_enabled) || self != GetLocalPlayer()) return;
+    if ((!g_minion_enabled && !g_range_enabled && !g_nokb_enabled && !g_ignore_enabled) || self != GetLocalPlayer()) return;
+    if (g_ignore_enabled && g_player_class) {
+        static void *f_noaggro = nullptr;
+        if (!f_noaggro) f_noaggro = Field(g_player_class, "npcTypeNoAggro");
+        void* arr = nullptr;
+        if (f_noaggro && ReadRef(self, f_noaggro, &arr)) {
+            int32_t len = *(int32_t*)((char*)arr + 0x18);
+            if (len > 0 && len < 5000) memset((char*)arr + 0x20, 1, len);
+        }
+    }
     if (g_nokb_enabled && g_player_class) {
         static void *f_nokb = nullptr, *f_immune = nullptr;
         if (!f_nokb) f_nokb = Field(g_player_class, "noKnockback");
@@ -1919,11 +1937,14 @@ static int VeinOreAt(int32_t x, int32_t y);    // fwd
 static void VeinMine(int32_t x, int32_t y, int ore);
 static void AutoFish(void* self);
 
+static bool IgnoredAI(void* npc, void* method);   // fwd
+
 // NPC.AI: bo qua AI cua quai dang bi dong bang (va cham, mien thuong van chay)
 typedef void (*SelfFn)(void*, void*);
 static SelfFn g_orig_npcai = nullptr;
 static void hook_NpcAI(void* self, void* method) {
     if (g_freeze_enabled && FreezeNpc(self)) return;
+    if (g_ignore_enabled && g_orig_npcai && IgnoredAI(self, method)) return;
     if (g_orig_npcai) g_orig_npcai(self, method);
 }
 
@@ -4475,7 +4496,7 @@ static bool PowerAny() {
            g_luck_enabled || g_range_enabled || g_tp_enabled || g_tp_pending || ItemEspOn() ||
            g_light_enabled || g_reveal_enabled || g_freeze_enabled || g_vein_enabled || g_fish_enabled || g_homing_enabled ||
            g_fastatk_enabled || g_nokb_enabled || g_jump_enabled || g_dash_enabled || g_steal_enabled ||
-           g_pierce_enabled || g_split_enabled;
+           g_pierce_enabled || g_split_enabled || g_ignore_enabled;
 }
 
 // goi tu luong ve; field nao thieu thi chi chuc nang do khong chay
@@ -4680,6 +4701,21 @@ static bool FreezeNpc(void* npc) {
     return true;
 }
 
+// ===== QUAI KHONG DE Y =====
+// cho AI thuong (khong phai boss) chay khi nguoi choi "tam thoi da chet" => khong duoi theo
+static bool IgnoredAI(void* npc, void* method) {
+    if (!g_pw_ready || !g_pw_dead || !g_pw_n_friend || !g_pw_n_boss || !g_orig_npcai) return false;
+    uint8_t fri = 0, boss = 0, dead = 0, on = 1;
+    ReadU8(npc, g_pw_n_friend, &fri);
+    ReadU8(npc, g_pw_n_boss, &boss);
+    void* me = GetLocalPlayer();
+    if (fri || boss || !me || !ReadU8(me, g_pw_dead, &dead) || dead) return false;
+    il2::f_field_set_value(me, g_pw_dead, &on);
+    g_orig_npcai(npc, method);
+    il2::f_field_set_value(me, g_pw_dead, &dead);
+    return true;
+}
+
 // ===== DOC GACH =====
 static int TileTypeAt(int32_t x, int32_t y) {
     if (!g_il2_base) return -1;
@@ -4835,6 +4871,57 @@ static void AreaAtCursor(void* self) {
     if (abs(x - (int)(me.x / 16.0f)) > reach || abs(y - (int)(me.y / 16.0f)) > reach) return;
     wait = 6;
     AreaMine(self, x, y, pick, -1, nullptr);
+}
+
+// ===== ITEM =====
+// lam cac nut trong tab Item (tren luong game) va giu so luong do tieu hao
+static void* ItemBeforeUse(void* self, int32_t* stack) {
+    static void *f_stack, *f_cons, *f_dmg, *f_kb, *f_crit;
+    if ((!g_item_action && !g_keep_enabled) || !g_il2_base || !g_item_class) return nullptr;
+    if (!f_stack) {
+        f_cons = Field(g_item_class, "consumable"); f_dmg = Field(g_item_class, "damage");
+        f_kb = Field(g_item_class, "knockBack");    f_crit = Field(g_item_class, "crit");
+        f_stack = Field(g_item_class, "stack");
+    }
+    if (!f_stack || !f_cons || !f_dmg || !f_kb || !f_crit) return nullptr;
+    void* held = ((void* (*)(void*, void*))(g_il2_base + 0x13198A0ULL))(self, nullptr);
+    int32_t have = 0;
+    if (!held || !ReadI32(held, f_stack, &have) || have <= 0) return nullptr;
+
+    int action = g_item_action;
+    g_item_action = 0;
+    if (action == 1) {
+        have = 9999;
+        il2::f_field_set_value(held, f_stack, &have);
+    } else if (action == 2) {
+        ((void (*)(void*, void*))(g_il2_base + 0xF59794ULL))(held, nullptr);                       // ResetPrefix
+        ((uint8_t (*)(void*, int32_t, void*))(g_il2_base + 0xF54A48ULL))(held, g_item_arg, nullptr);  // Prefix
+    } else if (action == 3) {
+        int32_t d = 0;
+        if (ReadI32(held, f_dmg, &d) && d > 0 && d < 100000) { d *= 2; il2::f_field_set_value(held, f_dmg, &d); }
+    } else if (action == 4) {
+        float kb = 0.0f;
+        il2::f_field_get_value(held, f_kb, &kb);
+        kb = fminf(20.0f, kb + 3.0f);
+        il2::f_field_set_value(held, f_kb, &kb);
+    } else if (action == 5) {
+        int32_t c = 0;
+        if (ReadI32(held, f_crit, &c)) { c = c + 25 > 100 ? 100 : c + 25; il2::f_field_set_value(held, f_crit, &c); }
+    }
+
+    uint8_t cons = 0;
+    ReadU8(held, f_cons, &cons);
+    if (!g_keep_enabled || !cons) return nullptr;
+    *stack = have;
+    int32_t spare = have + 1;          // du 1 cai de mon cuoi khong bi xoa
+    il2::f_field_set_value(held, f_stack, &spare);
+    return held;
+}
+
+static void ItemAfterUse(void* item, int32_t stack) {
+    static void* f_stack = nullptr;
+    if (!f_stack) f_stack = Field(g_item_class, "stack");
+    if (f_stack) il2::f_field_set_value(item, f_stack, &stack);
 }
 
 // ===== DANH SIEU NHANH: rut ngan thoi gian vung / ban =====
@@ -5627,6 +5714,73 @@ static void DrawBall(float width, float height) {
 // v3.35: trang thai keo thanh tieu de (file-scope de test build gian static van on dinh)
 static ImVec2 g_title_drag_offset(0, 0);
 
+// ===== TAB ITEM =====
+static bool ItemButton(const char* label) {
+    ImGui::PushID(label);
+    bool hit = SummonButton(label, ImVec2(ImGui::GetContentRegionAvail().x, 52), 21.0f, UI_SUMMON_BTN) && !UiTapBlocked();
+    ImGui::PopID();
+    return hit;
+}
+
+static bool GiveStack(int32_t id, int32_t count) {
+    if (!GiveItemToInventory(id)) return false;
+    void* player = GetLocalPlayer();
+    void* arr = nullptr; void* data = nullptr; int len = 0;
+    static void* f_type = nullptr;
+    if (!f_type) f_type = Field(g_item_class, "type");
+    if (count <= 1 || !player || !f_type || !g_item_stack_field) return true;
+    il2::f_field_get_value(player, g_player_inventory_field, &arr);
+    if (!arr || !ReadArrayHeader(arr, g_item_arr_class, &data, &len)) return true;
+    for (int i = 0; i < 50 && i < len; i++) {
+        void* item = ((void**)data)[i];
+        int32_t type = 0, stack = 0;
+        if (!item || !ReadI32(item, f_type, &type) || type != id) continue;
+        if (!ReadI32(item, g_item_stack_field, &stack) || stack != 1) continue;
+        il2::f_field_set_value(item, g_item_stack_field, &count);
+        break;
+    }
+    return true;
+}
+
+static void GivePack(const int* ids, int n, int potion) {
+    for (int i = 0; i < n; i++) GiveStack(ids[i], 1);
+    GiveStack(potion, 30);
+}
+
+static void DrawItemTab() {
+    BeginPanel("GIVE BY ID", IM_COL32(255, 200, 80, 255));
+    ImGui::SliderInt("##idc", &g_give_id, 1, 6100, "Slide ID %d");   // keo nhanh, +/- de chinh tung so
+    ImGui::InputInt("ID", &g_give_id, 1, 100);
+    ImGui::SliderInt("##cnt", &g_give_stack, 1, 9999, "Amount %d");
+    if (g_give_id < 1) g_give_id = 1;
+    if (g_give_id > 6100) g_give_id = 6100;
+    if (ItemButton("Give Item")) GiveStack(g_give_id, g_give_stack);
+    if (ItemButton("100 Platinum Coins")) GiveStack(74, 100);
+    EndPanel();
+
+    BeginPanel("GEAR PACKS", IM_COL32(120, 230, 170, 255));
+    static const int early[] = {231, 232, 233, 273, 3019, 397, 54, 53, 49};
+    static const int hard[] = {559, 551, 552, 368, 578, 1336, 493, 490, 1613};
+    static const int endg[] = {2763, 2764, 2765, 4956, 1553, 3541, 3570, 5000, 3110, 3468};
+    if (ItemButton("Early Game Pack")) GivePack(early, 9, 188);
+    if (ItemButton("Hardmode Pack")) GivePack(hard, 9, 499);
+    if (ItemButton("Endgame Pack")) GivePack(endg, 10, 3544);
+    EndPanel();
+
+    BeginPanel("HELD ITEM", IM_COL32(130, 160, 255, 255));
+    CustomCheckbox("Infinite Consumables", &g_keep_enabled);
+    if (ItemButton("Stack x9999")) g_item_action = 1;
+    static const struct { const char* name; int id; } pre[] = {
+        {"Legendary (melee)", 81}, {"Unreal (ranged)", 82}, {"Mythical (magic)", 83}, {"Godly", 59},
+        {"Menacing (accessory)", 72}, {"Warding (accessory)", 65}, {"Lucky (accessory)", 68}};
+    for (const auto& x : pre)
+        if (ItemButton(x.name)) { g_item_arg = x.id; g_item_action = 2; }
+    if (ItemButton("Damage x2")) g_item_action = 3;
+    if (ItemButton("Knockback +3")) g_item_action = 4;
+    if (ItemButton("Crit +25")) g_item_action = 5;
+    EndPanel();
+}
+
 static void DrawMenu() {
     ImGui::SetNextWindowSize(ImVec2(680, 540), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowPos(ImVec2(60, 110), ImGuiCond_FirstUseEver);
@@ -5947,6 +6101,7 @@ if (!down) {
             EndPanel();
             BeginPanel("SURVIVAL", IM_COL32(255, 140, 120, 255));
             CustomCheckbox("God Mode", &g_god_enabled);
+            CustomCheckbox("Enemies Ignore Me", &g_ignore_enabled);
             CustomCheckbox("No Knockback / Control", &g_nokb_enabled);
             CustomCheckbox("Auto Dodge", &g_dodge_enabled);
             CustomCheckbox("Fast Heal", &g_heal_enabled);
@@ -5994,9 +6149,7 @@ if (!down) {
             EndPanel();
         }
         else if (current_tab == 3) {
-            BeginPanel("ITEM", IM_COL32(255, 200, 80, 255));
-            ImGui::TextDisabled("Item Settings - Coming soon");
-            EndPanel();
+            DrawItemTab();
         }
         else if (current_tab == 4) { DrawSummonTab(0); }
         else if (current_tab == 5) { DrawSummonTab(1); }
@@ -6088,6 +6241,8 @@ static CfgBool kCfgBools[] = {
     {"g_range_enabled", &g_range_enabled, 1},
     {"g_vein_enabled", &g_vein_enabled, 1},
     {"g_homing_enabled", &g_homing_enabled, 1},
+    {"g_keep_enabled", &g_keep_enabled, 1},
+    {"g_ignore_enabled", &g_ignore_enabled, 1},
     {"g_fastatk_enabled", &g_fastatk_enabled, 1},
     {"g_nokb_enabled", &g_nokb_enabled, 1},
     {"g_jump_enabled", &g_jump_enabled, 1},
