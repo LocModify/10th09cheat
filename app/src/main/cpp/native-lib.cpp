@@ -4738,7 +4738,7 @@ static void DrawFlyAura() {
     };
 
     // khoi tim: sinh sau ban chan, troi lai va no to
-    spawn += dt * (6.0f + 26.0f * power);
+    spawn += dt * (speed > 1.2f ? 0.0f : 6.0f);      // bay thi khong de lai chuoi cham
     while (spawn >= 1.0f) {
         spawn -= 1.0f;
         int s = next;
@@ -4801,46 +4801,63 @@ static void DrawFlyAura() {
         float u = cosf(th) * (ra + grow), v = sinf(th) * (rb + grow);
         return ImVec2(c.x + (dirx * u + side.x * v) * k, c.y + (diry * u + side.y * v) * k);
     };
-    struct Coat { int n; float grow, width, length; ImU32 col; };
+    // ===== vo lua kieu Super Saiyan: ngon lua nhon chay doc than ve phia dinh =====
+    ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
+    ImVec2 up(fx, fy), lat(-fy, fx);                       // truc ngon lua va truc ngang
+    float pulse = 1.0f + 0.05f * sinf(tm * 17.0f);
+    struct Coat { float size, tongues, speed, phase; ImU32 col; };
     const Coat coats[] = {
-        {13, 7.0f, 10.0f, 34.0f, IM_COL32(55, 12, 135, 190)},
-        {12, 1.0f,  7.0f, 27.0f, IM_COL32(135, 60, 255, 225)},
-        {9, -3.0f,  3.6f, 18.0f, IM_COL32(215, 185, 255, 215)},
+        {1.30f, 9.0f,  3.6f, 0.00f, IM_COL32(60, 10, 150, 165)},
+        {1.04f, 11.0f, 4.8f, 0.37f, IM_COL32(145, 65, 255, 215)},
+        {0.80f, 8.0f,  5.9f, 0.71f, IM_COL32(230, 205, 255, 190)},
     };
-    int seed = 1;
-    for (const auto& co : coats)
-        for (int i = 0; i < co.n; i++, seed++) {
-            float th = i * 6.28318f / co.n + seed * 0.37f + sinf(tm * 2.3f + seed) * 0.16f;
-            ImVec2 base = shell(th, co.grow);
-            float ox = (base.x - c.x), oy = (base.y - c.y), ol = sqrtf(ox * ox + oy * oy);
+    const int M = 96;
+    float height = 30.0f + 26.0f * power;                  // dinh lua vuon bao xa
+    for (const auto& co : coats) {
+        ImVec2 in[M + 1], mid[M + 1], out[M + 1];
+        for (int i = 0; i <= M; i++) {
+            float th = -3.14159f + 6.28318f * (i % M) / M;  // 0 = huong dinh lua
+            float cs = cosf(th), sn = sinf(th), top = fmaxf(0.0f, cs);
+            float side01 = fabsf(th) / 3.14159f;            // 0 o dinh, 1 o day
+            // rang cua di chuyen tu day len dinh
+            float s = side01 * co.tongues + tm * co.speed + co.phase + (th > 0.0f ? 0.43f : 0.0f);
+            float saw = s - floorf(s);
+            float tooth = powf(saw < 0.75f ? saw / 0.75f : (1.0f - saw) / 0.25f, 2.2f);
+            float amp = (5.0f + 19.0f * (1.0f - side01)) * (0.75f + 0.5f * FxRand((int)floorf(s) * 7 + (th > 0.0f)));
+            float along = cs * (26.0f + height * top * top * top);
+            float across = sn * 24.0f * (1.0f - 0.25f * top);
+            float ex = (up.x * along + lat.x * across) * co.size * pulse;
+            float ey = (up.y * along + lat.y * across) * co.size * pulse;
+            float ol = sqrtf(ex * ex + ey * ey);
             if (ol < 0.01f) ol = 1.0f;
-            ox /= ol; oy /= ol;
-            float rear = fmaxf(0.0f, ox * fx + oy * fy);        // phia sau lua dai hon
-            float flick = 0.65f + 0.35f * sinf(tm * (7.0f + 5.0f * FxRand(seed)) + seed * 2.1f);
-            float l = co.length * (0.55f + rear * (0.9f + 1.1f * power)) * flick;
-            for (int q = 0; q < N; q++) {
-                float u = (float)q / (N - 1);
-                float wave = sinf(u * 4.5f - tm * 11.0f + seed * 1.7f) * 5.0f * u;
-                p[q] = ImVec2(base.x + (fx * l * u + ox * 9.0f * sinf(u * 3.14159f) - fy * wave) * k,
-                              base.y + (fy * l * u + oy * 9.0f * sinf(u * 3.14159f) + fx * wave) * k);
-            }
-            FxRibbon(dl, p, N, co.width * k, co.col);
+            float nx = ex / ol, ny = ey / ol;
+            float tx = (nx * 0.45f + up.x * 0.9f) * tooth * amp * co.size;   // mui lua beo ve phia dinh
+            float ty = (ny * 0.45f + up.y * 0.9f) * tooth * amp * co.size;
+            in[i]  = ImVec2(c.x + ex * 0.62f * k, c.y + ey * 0.62f * k);
+            mid[i] = ImVec2(c.x + (ex + tx * 0.35f) * k, c.y + (ey + ty * 0.35f) * k);
+            out[i] = ImVec2(c.x + (ex + tx + nx * 4.0f) * k, c.y + (ey + ty + ny * 4.0f) * k);
         }
-    // vien sang xoay quanh than
-    for (int r = 0; r < 3; r++) {
-        float start = tm * (3.2f + r) + r * 2.09f;
-        for (int q = 0; q < 16; q++) p[q] = shell(start + q * 0.15f, 3.0f + 3.0f * r);
-        FxRibbon(dl, p, 16, 4.0f * k, IM_COL32(165, 95, 255, 210));
-        FxRibbon(dl, p, 16, 1.3f * k, IM_COL32(255, 250, 255, 235));
+        ImU32 clear = co.col & ~IM_COL32_A_MASK, soft = FxAlpha(co.col, 0.55f);
+        for (int i = 0; i < M; i++) {                      // trong suot o giua, dam o vien
+            dl->PrimReserve(12, 12);
+            dl->PrimVtx(in[i], uv, clear); dl->PrimVtx(mid[i], uv, co.col); dl->PrimVtx(mid[i + 1], uv, co.col);
+            dl->PrimVtx(in[i], uv, clear); dl->PrimVtx(mid[i + 1], uv, co.col); dl->PrimVtx(in[i + 1], uv, clear);
+            dl->PrimVtx(mid[i], uv, co.col); dl->PrimVtx(out[i], uv, soft); dl->PrimVtx(out[i + 1], uv, soft);
+            dl->PrimVtx(mid[i], uv, co.col); dl->PrimVtx(out[i + 1], uv, soft); dl->PrimVtx(mid[i + 1], uv, co.col);
+        }
+        if (co.size > 0.9f && co.size < 1.2f)
+            dl->AddPolyline(out, M, IM_COL32(215, 180, 255, 190), ImDrawFlags_Closed, 1.6f * k);
     }
-    // duoi ngan phia sau khi bay nhanh
-    for (int i = 0; i < 5 && power > 0.1f; i++) {
-        float off = (i - 2) * 11.0f, l = (40.0f + 55.0f * power) * (0.6f + 0.4f * FxRand(i + 40));
+    // vet khi boc nhanh ben trong vo lua
+    for (int i = 0; i < 8; i++) {
+        float ph = fmodf(tm * (1.8f + FxRand(i + 30)) + FxRand(i), 1.0f);
+        float off = (i < 4 ? -1.0f : 1.0f) * (16.0f + 12.0f * FxRand(i + 7)) * (1.0f - ph * 0.5f);
+        float from = -20.0f + ph * (50.0f + height);
         for (int q = 0; q < N; q++) {
-            float u = (float)q / (N - 1);
-            p[q] = at(20.0f + l * u, off * (1.0f - 0.4f * u) + sinf(u * 5.0f - tm * 13.0f + i) * 6.0f * u);
+            float d = from + q * 2.6f;
+            p[q] = ImVec2(c.x + (up.x * d + lat.x * off) * k, c.y + (up.y * d + lat.y * off) * k);
         }
-        FxRibbon(dl, p, N, 7.0f * k, IM_COL32(140, 70, 255, (int)(190 * power)));
+        FxRibbon(dl, p, N, 2.4f * k, IM_COL32(240, 225, 255, (int)(230 * sinf(ph * 3.14159f))));
     }
 
     // tia set: thinh thoang moi loe len o mot cho ngau nhien quanh nguoi
