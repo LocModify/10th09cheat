@@ -122,6 +122,9 @@ static bool g_fav_delete = false;     // dang o che do xoa yeu thich
 static bool g_nofall_enabled = false, g_freefly_enabled = false;
 static float g_fly_speed = 10.0f;     // px moi tick
 static float g_fly_vx = 0.0f, g_fly_vy = 0.0f;   // van toc bay co quan tinh
+static bool g_aura_enabled = true;    // hao quang khi bay
+static volatile float g_fx_x = 0.0f, g_fx_y = 0.0f;   // tam nhan vat (toa do the gioi)
+static volatile int g_fx_frames = 0;  // > 0: dang bay, ve hao quang
 static bool g_vanity_enabled = false; // o trang tri cung cho chi so
 static volatile bool g_sell_req = false;
 static volatile int g_wcount = 0;
@@ -4640,9 +4643,120 @@ static void ItemEspScan(void* self) {
     g_mark_count = n;
 }
 
+// ===== HAO QUANG BAY (ve o luong ve) =====
+// luoi sang hinh tam giac: day dam mau, mui trong dan
+static void FxBlade(ImDrawList* dl, ImVec2 a, ImVec2 b, ImVec2 tip, ImU32 col) {
+    ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
+    dl->PrimReserve(3, 3);
+    dl->PrimVtx(a, uv, col);
+    dl->PrimVtx(b, uv, col);
+    dl->PrimVtx(tip, uv, col & 0x00FFFFFFu);
+}
+
+static void FxStar(ImDrawList* dl, ImVec2 c, float r, ImU32 col) {
+    float w = r * 0.18f;
+    dl->AddQuadFilled(ImVec2(c.x, c.y - r), ImVec2(c.x + w, c.y), ImVec2(c.x, c.y + r), ImVec2(c.x - w, c.y), col);
+    dl->AddQuadFilled(ImVec2(c.x - r, c.y), ImVec2(c.x, c.y - w), ImVec2(c.x + r, c.y), ImVec2(c.x, c.y + w), col);
+}
+
+static float FxRand(int n) {   // so gia ngau nhien 0..1 on dinh theo n
+    float v = sinf((float)n * 12.9898f) * 43758.5453f;
+    return v - floorf(v);
+}
+
+static void DrawFlyAura() {
+    static float dirx = 1.0f, diry = 0.0f, power = 0.0f, ring = -1.0f;
+    static ImVec2 ring_at;
+    static bool was_fast = false;
+    if (g_fx_frames <= 0 || !g_freefly_enabled || !g_aura_enabled) { power = 0.0f; ring = -1.0f; was_fast = false; return; }
+    float dt = fminf(0.05f, ImGui::GetIO().DeltaTime);
+    g_fx_frames = g_fx_frames - 1;
+    V2 cam = GetCam(), z = GetZoom();
+    float k = z.x > 0.01f ? z.x : 1.0f;
+    ImVec2 c((g_fx_x - cam.x) * k, (g_fx_y - cam.y) * k);
+    float vx = g_fly_vx, vy = g_fly_vy, speed = sqrtf(vx * vx + vy * vy);
+    if (speed > 0.8f) {                          // huong vet xoay muot theo huong bay
+        dirx += (vx / speed - dirx) * fminf(1.0f, dt * 10.0f);
+        diry += (vy / speed - diry) * fminf(1.0f, dt * 10.0f);
+        float l = sqrtf(dirx * dirx + diry * diry);
+        if (l > 0.01f) { dirx /= l; diry /= l; }
+    }
+    float want = fminf(1.0f, speed / 14.0f);
+    power += (want - power) * fminf(1.0f, dt * 6.0f);
+    float tm = (float)ImGui::GetTime();
+    ImDrawList* dl = ImGui::GetBackgroundDrawList();
+    ImVec2 back(-dirx, -diry), side(diry, -dirx);
+    auto at = [&](float along, float off) {
+        return ImVec2(c.x + (back.x * along + side.x * off) * k, c.y + (back.y * along + side.y * off) * k);
+    };
+
+    // cat canh: vong xung kich tim
+    bool fast = speed > 4.0f;
+    if (fast && !was_fast) { ring = 0.0f; ring_at = ImVec2(g_fx_x, g_fx_y); }
+    was_fast = fast;
+    if (ring >= 0.0f) {
+        ring += dt * 2.6f;
+        if (ring >= 1.0f) ring = -1.0f;
+        else {
+            ImVec2 rc((ring_at.x - cam.x) * k, (ring_at.y - cam.y) * k);
+            int al = (int)(230 * (1.0f - ring));
+            dl->AddCircle(rc, (14.0f + 90.0f * ring) * k, IM_COL32(150, 70, 255, al), 48, 7.0f * (1.0f - ring) * k);
+            dl->AddCircle(rc, (8.0f + 62.0f * ring) * k, IM_COL32(235, 220, 255, al), 48, 2.5f * k);
+            for (int i = 0; i < 10; i++) {
+                float a = i * 0.628f + FxRand(i) * 0.4f, r0 = (16.0f + 60.0f * ring) * k, r1 = r0 + 34.0f * (1.0f - ring) * k;
+                ImVec2 d(cosf(a), sinf(a) * 0.6f);
+                FxBlade(dl, ImVec2(rc.x + d.x * r0 - d.y * 4 * k, rc.y + d.y * r0 + d.x * 4 * k),
+                        ImVec2(rc.x + d.x * r0 + d.y * 4 * k, rc.y + d.y * r0 - d.x * 4 * k),
+                        ImVec2(rc.x + d.x * r1, rc.y + d.y * r1), IM_COL32(180, 110, 255, al));
+            }
+        }
+    }
+
+    // dung yen / bay cham: lua tim boc quanh nguoi
+    for (int i = 0; i < 9; i++) {
+        float ph = fmodf(tm * 1.6f + FxRand(i), 1.0f);
+        float x = (FxRand(i + 20) - 0.5f) * 30.0f, y = 22.0f - ph * 40.0f;
+        int al = (int)(150 * (1.0f - ph) * (1.0f - power * 0.7f));
+        FxBlade(dl, ImVec2(c.x + (x - 4) * k, c.y + y * k), ImVec2(c.x + (x + 4) * k, c.y + y * k),
+                ImVec2(c.x + (x + sinf(tm * 6 + i) * 4) * k, c.y + (y - 18.0f) * k), IM_COL32(150, 80, 255, al));
+    }
+    if (power < 0.05f) return;
+
+    float len = 60.0f + 210.0f * power;
+    // 3 lop vet: khoi toi -> tim -> loi trang
+    struct Layer { int n; float width, length, spread; ImU32 col; };
+    const Layer layers[] = {
+        {7,  15.0f, 1.15f, 30.0f, IM_COL32(25, 5, 50, (int)(170 * power))},
+        {11,  8.0f, 1.00f, 22.0f, IM_COL32(125, 50, 255, (int)(215 * power))},
+        {7,   5.0f, 0.70f, 10.0f, IM_COL32(195, 150, 255, (int)(230 * power))},
+        {3,   4.0f, 0.45f,  4.0f, IM_COL32(255, 250, 255, (int)(245 * power))},
+    };
+    int seed = 1;
+    for (const auto& ly : layers)
+        for (int i = 0; i < ly.n; i++, seed++) {
+            float off = ((float)i / (float)(ly.n - 1) - 0.5f) * 2.0f * ly.spread;
+            float flick = 0.75f + 0.25f * sinf(tm * (14.0f + FxRand(seed) * 12.0f) + seed * 2.0f);
+            float l = len * ly.length * (0.55f + 0.45f * FxRand(seed + 40)) * flick;
+            float wave = sinf(tm * 9.0f + seed * 1.7f) * 7.0f;
+            ImVec2 a = at(6.0f, off * 0.45f + ly.width), b = at(6.0f, off * 0.45f - ly.width);
+            FxBlade(dl, a, b, at(l, off * 1.5f + wave), ly.col);
+        }
+    // manh vo va tia sao troi ve sau
+    for (int i = 0; i < 14; i++) {
+        float ph = fmodf(tm * (1.1f + FxRand(i + 60)) + FxRand(i + 80), 1.0f);
+        float off = (FxRand(i + 100) - 0.5f) * 70.0f;
+        ImVec2 q = at(20.0f + ph * len * 1.2f, off);
+        int al = (int)(255 * (1.0f - ph) * power);
+        if (i % 3 == 0) FxStar(dl, q, (4.0f + 7.0f * FxRand(i)) * k * (1.0f - ph * 0.5f), IM_COL32(230, 210, 255, al));
+        else FxBlade(dl, ImVec2(q.x - side.x * 3 * k, q.y - side.y * 3 * k), ImVec2(q.x + side.x * 3 * k, q.y + side.y * 3 * k),
+                     ImVec2(q.x + back.x * 16 * k, q.y + back.y * 16 * k), IM_COL32(170, 100, 255, al));
+    }
+}
+
 // goi tu luong ve: ve danh dau + bat thao tac giu tren ban do
 static void ItemEspAndMapInput() {
     ImGuiIO& io = ImGui::GetIO();
+    DrawFlyAura();
     if (g_buff_enabled && !IsInGameMenu()) {   // canh duoi, giua man hinh: khong vuong nut bam
         const char* s = "Full buff: activity";
         ImVec2 ts = ImGui::CalcTextSize(s);
@@ -5455,6 +5569,8 @@ static void FlyPose(void* self) {
     tick++;
     float speed = sqrtf(g_fly_vx * g_fly_vx + g_fly_vy * g_fly_vy);
     bool fast = speed > 2.5f;
+    V2 center = {0.0f, 0.0f};
+    if (ReadF2(self, g_pw_pos, &center)) { g_fx_x = center.x + 10.0f; g_fx_y = center.y + 21.0f; g_fx_frames = 20; }
     // goc than: ngang = gan nam, len = gan thang, xuong = chuc dau
     float target = 0.0f;
     if (fast && fabsf(g_fly_vx) > 0.6f) {
@@ -5480,7 +5596,7 @@ static void FlyPose(void* self) {
             V2 at = {pos.x + 10.0f - g_fly_vx / speed * 18.0f - 4.0f, pos.y + 21.0f - g_fly_vy / speed * 18.0f - 4.0f};
             auto dust = (int32_t (*)(V2, int32_t, int32_t, int32_t, float, float, int32_t, uint32_t, float, void*))
                         (g_il2_base + 0xF0B81CULL);
-            dust(at, 8, 8, (tick % 4) ? 15 : 57, -g_fly_vx * 0.12f, -g_fly_vy * 0.12f, 80, 0u, 1.25f, nullptr);
+            dust(at, 8, 8, 27, -g_fly_vx * 0.12f, -g_fly_vy * 0.12f, 80, 0u, 1.25f, nullptr);
         }
     }
 }
@@ -6529,6 +6645,7 @@ if (!down) {
             BeginPanel("MOVEMENT", IM_COL32(100, 210, 255, 255));
             CustomCheckbox("Infinite Flight", &g_fly_enabled);
             CustomCheckbox("Free Fly", &g_freefly_enabled);
+            if (g_freefly_enabled) CustomCheckbox("Fly Aura", &g_aura_enabled);
             if (g_freefly_enabled) ImGui::SliderFloat("##fly", &g_fly_speed, 4.0f, 30.0f, "Fly %.0f");
             CustomCheckbox("No Fall Damage", &g_nofall_enabled);
             CustomCheckbox("Infinite Jump", &g_jump_enabled);
@@ -6661,6 +6778,7 @@ static CfgBool kCfgBools[] = {
     {"g_range_enabled", &g_range_enabled, 1},
     {"g_vein_enabled", &g_vein_enabled, 1},
     {"g_homing_enabled", &g_homing_enabled, 1},
+    {"g_aura_enabled", &g_aura_enabled, 1},
     {"g_nofall_enabled", &g_nofall_enabled, 1},
     {"g_freefly_enabled", &g_freefly_enabled, 1},
     {"g_vanity_enabled", &g_vanity_enabled, 1},
