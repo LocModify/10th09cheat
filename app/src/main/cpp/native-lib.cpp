@@ -121,6 +121,7 @@ static int g_fav[12] = {0};           // vat pham yeu thich
 static bool g_fav_delete = false;     // dang o che do xoa yeu thich
 static bool g_nofall_enabled = false, g_freefly_enabled = false;
 static float g_fly_speed = 10.0f;     // px moi tick
+static float g_fly_vx = 0.0f, g_fly_vy = 0.0f;   // van toc bay co quan tinh
 static bool g_vanity_enabled = false; // o trang tri cung cho chi so
 static volatile bool g_sell_req = false;
 static volatile int g_wcount = 0;
@@ -5423,49 +5424,63 @@ static void LightAndMap(void* self) {
         ((void (*)(uint8_t, void*))(g_il2_base + 0x100AE9CULL))(1, nullptr);  // Main.refreshMap = true
 }
 
-// ===== DANG BAY: nghieng nguoi theo huong bay, chan thu lai, canh vo, vet bui sang =====
+// ===== DANG BAY kieu sieu nhan: tay vuon ve truoc, than nam theo van toc =====
+static void SetFrame(void* self, void* f, int index) {   // Rectangle {x, y, w, h}
+    int32_t rect[4] = {0, 0, 0, 0};
+    if (!f) return;
+    il2::f_field_get_value(self, f, rect);
+    rect[1] = (rect[3] > 0 ? rect[3] : 56) * index;
+    il2::f_field_set_value(self, f, rect);
+}
+
 static void FlyPose(void* self) {
-    static void *f_rot, *f_org, *f_leg, *f_wing, *f_dir;
-    static float rot = 0.0f;
+    static void *f_rot, *f_org, *f_leg, *f_body, *f_wing, *f_dir, *f_anim;
+    static float rot = 0.0f, phase = 0.0f;
     static bool posed = false;
     static int tick = 0;
     if (!g_freefly_enabled && !posed) return;
     if (!f_rot) {
         f_org = Field(g_player_class, "fullRotationOrigin"); f_leg = Field(g_player_class, "legFrame");
-        f_wing = Field(g_player_class, "wingFrame");         f_dir = Field(g_player_class, "direction");
+        f_body = Field(g_player_class, "bodyFrame");         f_wing = Field(g_player_class, "wingFrame");
+        f_dir = Field(g_player_class, "direction");          f_anim = Field(g_player_class, "itemAnimation");
         f_rot = Field(g_player_class, "fullRotation");
     }
     if (!f_rot || !f_org) return;
-    if (!g_freefly_enabled) {                       // tat: dung thang lai 1 lan
-        rot = 0.0f;
+    if (!g_freefly_enabled) {
+        rot = g_fly_vx = g_fly_vy = 0.0f;
         il2::f_field_set_value(self, f_rot, &rot);
         posed = false;
         return;
     }
-    int dx = (PwFlag(self, g_pw_right) ? 1 : 0) - (PwFlag(self, g_pw_left) ? 1 : 0);
-    int dy = (PwFlag(self, g_pw_down) ? 1 : 0) - ((PwFlag(self, g_pw_up) || PwFlag(self, g_pw_jump)) ? 1 : 0);
-    float lean = fminf(1.25f, 0.5f + g_fly_speed * 0.04f);       // bay cang nhanh cang nam ngang
-    float target = dx * lean * (dy < 0 ? 0.65f : (dy > 0 ? 1.35f : 1.0f));
-    rot += (target - rot) * 0.18f;                               // nghieng muot
+    tick++;
+    float speed = sqrtf(g_fly_vx * g_fly_vx + g_fly_vy * g_fly_vy);
+    bool fast = speed > 2.5f;
+    // goc than: ngang = gan nam, len = gan thang, xuong = chuc dau
+    float target = 0.0f;
+    if (fast && fabsf(g_fly_vx) > 0.6f) {
+        float ang = atan2f(fabsf(g_fly_vx), -g_fly_vy);        // 0 = bay thang len, 1.57 = ngang
+        target = (g_fly_vx > 0.0f ? 1.0f : -1.0f) * fminf(2.2f, ang * 0.92f);
+    }
+    rot += (target - rot) * 0.12f;
     V2 org = {10.0f, 21.0f};
     il2::f_field_set_value(self, f_org, &org);
     il2::f_field_set_value(self, f_rot, &rot);
     posed = true;
-    tick++;
-    if (dx && f_dir) { int32_t d = dx; il2::f_field_set_value(self, f_dir, &d); }
-    if (f_leg) {                                    // Rectangle {x, y, w, h}: khung chan khi nhay
-        int32_t rect[4] = {0, 0, 0, 0};
-        il2::f_field_get_value(self, f_leg, rect);
-        rect[1] = rect[3] > 0 ? rect[3] * 5 : 280;
-        il2::f_field_set_value(self, f_leg, rect);
-    }
-    if (f_wing) { int32_t wf = (tick / (dx || dy ? 4 : 8)) % 4; il2::f_field_set_value(self, f_wing, &wf); }
-    if ((dx || dy) && (tick % 3) == 0 && g_il2_base) {           // vet bui phep phia sau
+    if (f_dir && fabsf(g_fly_vx) > 0.6f) { int32_t d = g_fly_vx > 0.0f ? 1 : -1; il2::f_field_set_value(self, f_dir, &d); }
+    int32_t anim = 0;
+    if (f_anim) ReadI32(self, f_anim, &anim);
+    if (anim <= 0) SetFrame(self, f_body, fast ? 1 : 5);   // khi dang danh thi giu nguyen dong tac tay
+    SetFrame(self, f_leg, fast ? 0 : 5);                   // bay nhanh duoi thang chan, dung yen co chan
+    phase += 0.10f + speed * 0.012f;
+    if (f_wing) { int32_t wf = (int32_t)phase % 4; il2::f_field_set_value(self, f_wing, &wf); }
+
+    if (fast && (tick % 2) == 0 && g_il2_base) {           // hai luong sang xanh - vang phia sau
         V2 pos = {0.0f, 0.0f};
         if (ReadF2(self, g_pw_pos, &pos)) {
-            V2 at = {pos.x, pos.y + 16.0f};
-            ((int32_t (*)(V2, int32_t, int32_t, int32_t, float, float, int32_t, uint32_t, float, void*))
-                 (g_il2_base + 0xF0B81CULL))(at, 20, 20, 15, -dx * 2.0f, -dy * 2.0f, 100, 0u, 1.3f, nullptr);
+            V2 at = {pos.x + 10.0f - g_fly_vx / speed * 18.0f - 4.0f, pos.y + 21.0f - g_fly_vy / speed * 18.0f - 4.0f};
+            auto dust = (int32_t (*)(V2, int32_t, int32_t, int32_t, float, float, int32_t, uint32_t, float, void*))
+                        (g_il2_base + 0xF0B81CULL);
+            dust(at, 8, 8, (tick % 4) ? 15 : 57, -g_fly_vx * 0.12f, -g_fly_vy * 0.12f, 80, 0u, 1.25f, nullptr);
         }
     }
 }
@@ -5496,8 +5511,35 @@ static void PowerPost(void* self, bool havePre, float ox, float oy) {
         if (g_player_width_field)  ReadI32(self, g_player_width_field, &w);
         if (g_player_height_field) ReadI32(self, g_player_height_field, &h);
         if (ReadF2(self, g_pw_pos, &pos) && ReadF2(self, g_pw_vel, &vel)) {
-            if ((g_noclip_enabled || g_freefly_enabled) && havePre) {
-                float sp = g_freefly_enabled ? g_fly_speed : 8.0f * (g_speed_enabled ? g_speed_mult : 1.0f);
+            if (g_freefly_enabled && havePre) {
+                // gia toc muot: van toc tien dan ve huong can dieu khien
+                float tx = (float)(PwFlag(self, g_pw_right) - PwFlag(self, g_pw_left));
+                float ty = (float)(PwFlag(self, g_pw_down) - (PwFlag(self, g_pw_up) || PwFlag(self, g_pw_jump)));
+                float norm = (tx != 0.0f && ty != 0.0f) ? 0.7071f : 1.0f;
+                tx *= g_fly_speed * norm; ty *= g_fly_speed * norm;
+                float ease = (tx != 0.0f || ty != 0.0f) ? 0.14f : 0.09f;     // tha tay thi luot them mot chut
+                g_fly_vx += (tx - g_fly_vx) * ease;
+                g_fly_vy += (ty - g_fly_vy) * ease;
+                if (fabsf(g_fly_vx) < 0.05f) g_fly_vx = 0.0f;
+                if (fabsf(g_fly_vy) < 0.05f) g_fly_vy = 0.0f;
+                float hw = w * 0.5f, hh = h * 0.5f, x = ox, y = oy;
+                int steps = 1 + (int)(sqrtf(g_fly_vx * g_fly_vx + g_fly_vy * g_fly_vy) / 3.0f);
+                for (int k = 0; k < steps; k++) {
+                    float sx = g_fly_vx / steps, sy = g_fly_vy / steps;
+                    if (g_noclip_enabled || !SvBlocked(x + hw + sx, y + hh, hw, hh)) x += sx;
+                    else g_fly_vx = 0.0f;
+                    if (g_noclip_enabled || !SvBlocked(x + hw, y + hh + sy, hw, hh)) y += sy;
+                    else g_fly_vy = 0.0f;
+                }
+                x = fminf(ReadStaticI32Field(g_main_maxtilesx_field, 8400) * 16.0f - 700.0f, fmaxf(700.0f, x));
+                y = fminf(ReadStaticI32Field(g_main_maxtilesy_field, 2400) * 16.0f - 700.0f, fmaxf(700.0f, y));
+                V2 np = {x, y}, v = {g_fly_vx, g_fly_vy};
+                il2::f_field_set_value(self, g_pw_pos, &np);
+                il2::f_field_set_value(self, g_pw_vel, &v);     // game biet minh dang di chuyen
+                int32_t fall = (int32_t)(y / 16.0f);
+                if (g_pw_fall) il2::f_field_set_value(self, g_pw_fall, &fall);
+            } else if (g_noclip_enabled && havePre) {
+                float sp = 8.0f * (g_speed_enabled ? g_speed_mult : 1.0f);
                 V2 np = {ox, oy}, zero = {0.0f, 0.0f};
                 if (PwFlag(self, g_pw_left))  np.x -= sp;
                 if (PwFlag(self, g_pw_right)) np.x += sp;
@@ -5507,16 +5549,6 @@ static void PowerPost(void* self, bool havePre, float ox, float oy) {
                 float maxY = ReadStaticI32Field(g_main_maxtilesy_field, 2400) * 16.0f - 700.0f;
                 np.x = fminf(maxX, fmaxf(700.0f, np.x));
                 np.y = fminf(maxY, fmaxf(700.0f, np.y));
-                if (!g_noclip_enabled) {              // bay thuong van bi gach chan, truot doc tuong
-                    float hw = w * 0.5f, hh = h * 0.5f;
-                    float x = ox, y = oy, dx = np.x - ox, dy = np.y - oy;
-                    int steps = 1 + (int)(sqrtf(dx * dx + dy * dy) / 8.0f);
-                    for (int k = 0; k < steps; k++) {
-                        if (!SvBlocked(x + hw + dx / steps, y + hh, hw, hh)) x += dx / steps;
-                        if (!SvBlocked(x + hw, y + hh + dy / steps, hw, hh)) y += dy / steps;
-                    }
-                    np.x = x; np.y = y;
-                }
                 il2::f_field_set_value(self, g_pw_pos, &np);
                 il2::f_field_set_value(self, g_pw_vel, &zero);
                 int32_t fall = (int32_t)(np.y / 16.0f);
