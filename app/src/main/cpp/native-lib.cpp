@@ -4755,7 +4755,7 @@ static void DrawFlyAura() {
             hp[0] = now; ht[0] = tm;
             if (hn < H) hn++;
         }
-        while (hn > 0 && tm - ht[hn - 1] > 0.55f) hn--;          // diem qua cu tu bien mat
+        while (hn > 0 && tm - ht[hn - 1] > 0.75f) hn--;          // diem qua cu tu bien mat
         float fastness = fminf(1.0f, fmaxf(0.0f, (speed - 3.0f) / 9.0f));
         glow += (fastness - glow) * fminf(1.0f, dt * 5.0f);       // hien va tat tu tu
         if (hn > 3 && glow > 0.02f) {
@@ -4767,26 +4767,31 @@ static void DrawFlyAura() {
                 seg[i] = sqrtf(dx * dx + dy * dy);
                 total += seg[i];
             }
+            // vet bat dau o ngon duoi hao quang, khong dinh vao chan
+            float skip = 36.0f + (42.0f + 30.0f * power) * 0.95f;
+            float usable = total - skip;
             int j = 1;
             float walked = 0.0f;
             for (int i = 0; i < S; i++) {               // lay diem cach deu doc duong bay
-                float want = total * i / (S - 1);
+                float want = skip + fmaxf(0.0f, usable) * i / (S - 1);
                 while (j < hn - 1 && walked + seg[j] < want) walked += seg[j++];
                 float u = seg[j] > 0.001f ? fminf(1.0f, (want - walked) / seg[j]) : 0.0f;
                 path[i] = ImVec2((hp[j - 1].x + (hp[j].x - hp[j - 1].x) * u - cam.x) * k,
                                  (hp[j - 1].y + (hp[j].y - hp[j - 1].y) * u - cam.y) * k);
             }
-            for (int pass = 0; pass < 3; pass++) {      // lam muot cho khong co goc canh
+            for (int pass = 0; pass < 3 && usable > 12.0f; pass++) {      // lam muot cho khong co goc canh
                 for (int i = 0; i < S; i++) {
                     ImVec2 l = path[i > 0 ? i - 1 : i], r = path[i < S - 1 ? i + 1 : i];
                     smooth[i] = ImVec2((l.x + path[i].x * 2.0f + r.x) * 0.25f, (l.y + path[i].y * 2.0f + r.y) * 0.25f);
                 }
                 for (int i = 0; i < S; i++) path[i] = smooth[i];
             }
-            FxRibbon(dl, path, S, 34.0f * k, IM_COL32(70, 15, 170, (int)(130 * glow)));
-            FxRibbon(dl, path, S, 21.0f * k, IM_COL32(140, 60, 255, (int)(185 * glow)));
-            FxRibbon(dl, path, S, 10.0f * k, IM_COL32(200, 160, 255, (int)(215 * glow)));
-            FxRibbon(dl, path, S, 3.5f * k, IM_COL32(255, 250, 255, (int)(235 * glow)));
+            if (usable > 12.0f) {
+                FxRibbon(dl, path, S, 24.0f * k, IM_COL32(70, 15, 170, (int)(130 * glow)));
+                FxRibbon(dl, path, S, 15.0f * k, IM_COL32(140, 60, 255, (int)(185 * glow)));
+                FxRibbon(dl, path, S, 7.5f * k, IM_COL32(200, 160, 255, (int)(215 * glow)));
+                FxRibbon(dl, path, S, 2.8f * k, IM_COL32(255, 250, 255, (int)(235 * glow)));
+            }
         }
     }
 
