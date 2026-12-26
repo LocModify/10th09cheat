@@ -276,10 +276,9 @@ static bool AimManualHook(void* target, void* repl, void** orig_out) {
 static float ESP_BOX_SCALE_W = 2.0f;
 static float ESP_BOX_SCALE_H = 1.75f;
 
-static bool item_toggles[6] = {false};
+static bool item_toggles[7] = {false};
 static const char* item_names[] = {
-    "Life Crystal", "Life Fruit", "Chest", "Enchanted Sword", "Extractinator", "Plantera's Bulb"
-};
+    "Life Crystal", "Life Fruit", "Chest", "Enchanted Sword", "Extractinator", "Plantera's Bulb", "Huge Dragon Egg"};
 static const int item_count = sizeof(item_names) / sizeof(item_names[0]);
 
 static int esp_line_origin = 0;
@@ -4628,6 +4627,7 @@ static void ItemEspScan(void* self) {
             else if (ty == 187) { kind = 3; size = 3; }
             else if (ty == 219) { kind = 4; size = 3; }
             else if (ty == 238) kind = 5;
+            else if (ty == 752) kind = 6;   // Huge Dragon Egg (item 6142), 2x2
             if (kind < 0 || !item_toggles[kind]) continue;
             int fx = frameX(&h, nullptr), fy = frameY(&h, nullptr);
             // chi lay o goc tren trai cua vat
