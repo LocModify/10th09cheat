@@ -118,6 +118,9 @@ static bool g_crit_enabled = false;   // 100% chi mang
 static char g_wname[7000][48];        // ten moi vat pham (tao 1 lan tu game)
 static int g_wid[7000];
 static int g_fav[12] = {0};           // vat pham yeu thich
+static bool g_fav_delete = false;     // dang o che do xoa yeu thich
+static bool g_nofall_enabled = false, g_freefly_enabled = false;
+static float g_fly_speed = 10.0f;     // px moi tick
 static bool g_vanity_enabled = false; // o trang tri cung cho chi so
 static volatile bool g_sell_req = false;
 static volatile int g_wcount = 0;
@@ -1855,8 +1858,14 @@ static ResetFn g_orig_reset = nullptr;
 static uintptr_t g_il2_base = 0;
 static void hook_ResetEffects(void* self, void* method) {
     if (g_orig_reset) g_orig_reset(self, method);
-    if ((!g_minion_enabled && !g_range_enabled && !g_nokb_enabled && !g_ignore_enabled && !g_crit_enabled) ||
+    if ((!g_minion_enabled && !g_range_enabled && !g_nokb_enabled && !g_ignore_enabled && !g_crit_enabled && !g_nofall_enabled) ||
         self != GetLocalPlayer()) return;
+    if (g_nofall_enabled && g_player_class) {
+        static void* f_nofall = nullptr;
+        if (!f_nofall) f_nofall = Field(g_player_class, "noFallDmg");
+        uint8_t on = 1;
+        if (f_nofall) il2::f_field_set_value(self, f_nofall, &on);
+    }
     if (g_crit_enabled && g_player_class) {
         static void *f_mc = nullptr, *f_rc = nullptr, *f_gc = nullptr;
         if (!f_mc) f_mc = Field(g_player_class, "meleeCrit");
@@ -4525,7 +4534,8 @@ static bool PowerAny() {
            g_luck_enabled || g_range_enabled || g_tp_enabled || g_tp_pending || ItemEspOn() ||
            g_light_enabled || g_reveal_enabled || g_freeze_enabled || g_vein_enabled || g_fish_enabled || g_homing_enabled ||
            g_fastatk_enabled || g_nokb_enabled || g_jump_enabled || g_dash_enabled || g_steal_enabled ||
-           g_pierce_enabled || g_split_enabled || g_ignore_enabled || g_crit_enabled;
+           g_pierce_enabled || g_split_enabled || g_ignore_enabled || g_crit_enabled || g_nofall_enabled ||
+           g_freefly_enabled;
 }
 
 // goi tu luong ve; field nao thieu thi chi chuc nang do khong chay
@@ -4571,7 +4581,7 @@ static bool PwFlag(void* self, void* f) {
 }
 
 static bool PowerPrePos(void* self, float* x, float* y) {
-    if (!g_pw_ready || !g_noclip_enabled || !g_pw_pos || self != GetLocalPlayer()) return false;
+    if (!g_pw_ready || !(g_noclip_enabled || g_freefly_enabled) || !g_pw_pos || self != GetLocalPlayer()) return false;
     V2 p = {0.0f, 0.0f};
     if (!ReadF2(self, g_pw_pos, &p)) return false;
     *x = p.x; *y = p.y;
@@ -5413,11 +5423,59 @@ static void LightAndMap(void* self) {
         ((void (*)(uint8_t, void*))(g_il2_base + 0x100AE9CULL))(1, nullptr);  // Main.refreshMap = true
 }
 
+// ===== DANG BAY: nghieng nguoi theo huong bay, chan thu lai, canh vo, vet bui sang =====
+static void FlyPose(void* self) {
+    static void *f_rot, *f_org, *f_leg, *f_wing, *f_dir;
+    static float rot = 0.0f;
+    static bool posed = false;
+    static int tick = 0;
+    if (!g_freefly_enabled && !posed) return;
+    if (!f_rot) {
+        f_org = Field(g_player_class, "fullRotationOrigin"); f_leg = Field(g_player_class, "legFrame");
+        f_wing = Field(g_player_class, "wingFrame");         f_dir = Field(g_player_class, "direction");
+        f_rot = Field(g_player_class, "fullRotation");
+    }
+    if (!f_rot || !f_org) return;
+    if (!g_freefly_enabled) {                       // tat: dung thang lai 1 lan
+        rot = 0.0f;
+        il2::f_field_set_value(self, f_rot, &rot);
+        posed = false;
+        return;
+    }
+    int dx = (PwFlag(self, g_pw_right) ? 1 : 0) - (PwFlag(self, g_pw_left) ? 1 : 0);
+    int dy = (PwFlag(self, g_pw_down) ? 1 : 0) - ((PwFlag(self, g_pw_up) || PwFlag(self, g_pw_jump)) ? 1 : 0);
+    float lean = fminf(1.25f, 0.5f + g_fly_speed * 0.04f);       // bay cang nhanh cang nam ngang
+    float target = dx * lean * (dy < 0 ? 0.65f : (dy > 0 ? 1.35f : 1.0f));
+    rot += (target - rot) * 0.18f;                               // nghieng muot
+    V2 org = {10.0f, 21.0f};
+    il2::f_field_set_value(self, f_org, &org);
+    il2::f_field_set_value(self, f_rot, &rot);
+    posed = true;
+    tick++;
+    if (dx && f_dir) { int32_t d = dx; il2::f_field_set_value(self, f_dir, &d); }
+    if (f_leg) {                                    // Rectangle {x, y, w, h}: khung chan khi nhay
+        int32_t rect[4] = {0, 0, 0, 0};
+        il2::f_field_get_value(self, f_leg, rect);
+        rect[1] = rect[3] > 0 ? rect[3] * 5 : 280;
+        il2::f_field_set_value(self, f_leg, rect);
+    }
+    if (f_wing) { int32_t wf = (tick / (dx || dy ? 4 : 8)) % 4; il2::f_field_set_value(self, f_wing, &wf); }
+    if ((dx || dy) && (tick % 3) == 0 && g_il2_base) {           // vet bui phep phia sau
+        V2 pos = {0.0f, 0.0f};
+        if (ReadF2(self, g_pw_pos, &pos)) {
+            V2 at = {pos.x, pos.y + 16.0f};
+            ((int32_t (*)(V2, int32_t, int32_t, int32_t, float, float, int32_t, uint32_t, float, void*))
+                 (g_il2_base + 0xF0B81CULL))(at, 20, 20, 15, -dx * 2.0f, -dy * 2.0f, 100, 0u, 1.3f, nullptr);
+        }
+    }
+}
+
 static void PowerPost(void* self, bool havePre, float ox, float oy) {
     if (!g_pw_ready || !PowerAny() || !self || self != GetLocalPlayer() || IsInGameMenu()) return;
     if (PwFlag(self, g_pw_dead)) return;
     ItemEspScan(self);
     MapTeleport(self);
+    FlyPose(self);
     LightAndMap(self);
     HomingTick(self);
     ExtraTick(self);
@@ -5438,8 +5496,8 @@ static void PowerPost(void* self, bool havePre, float ox, float oy) {
         if (g_player_width_field)  ReadI32(self, g_player_width_field, &w);
         if (g_player_height_field) ReadI32(self, g_player_height_field, &h);
         if (ReadF2(self, g_pw_pos, &pos) && ReadF2(self, g_pw_vel, &vel)) {
-            if (g_noclip_enabled && havePre) {
-                float sp = 8.0f * (g_speed_enabled ? g_speed_mult : 1.0f);
+            if ((g_noclip_enabled || g_freefly_enabled) && havePre) {
+                float sp = g_freefly_enabled ? g_fly_speed : 8.0f * (g_speed_enabled ? g_speed_mult : 1.0f);
                 V2 np = {ox, oy}, zero = {0.0f, 0.0f};
                 if (PwFlag(self, g_pw_left))  np.x -= sp;
                 if (PwFlag(self, g_pw_right)) np.x += sp;
@@ -5449,6 +5507,16 @@ static void PowerPost(void* self, bool havePre, float ox, float oy) {
                 float maxY = ReadStaticI32Field(g_main_maxtilesy_field, 2400) * 16.0f - 700.0f;
                 np.x = fminf(maxX, fmaxf(700.0f, np.x));
                 np.y = fminf(maxY, fmaxf(700.0f, np.y));
+                if (!g_noclip_enabled) {              // bay thuong van bi gach chan, truot doc tuong
+                    float hw = w * 0.5f, hh = h * 0.5f;
+                    float x = ox, y = oy, dx = np.x - ox, dy = np.y - oy;
+                    int steps = 1 + (int)(sqrtf(dx * dx + dy * dy) / 8.0f);
+                    for (int k = 0; k < steps; k++) {
+                        if (!SvBlocked(x + hw + dx / steps, y + hh, hw, hh)) x += dx / steps;
+                        if (!SvBlocked(x + hw, y + hh + dy / steps, hw, hh)) y += dy / steps;
+                    }
+                    np.x = x; np.y = y;
+                }
                 il2::f_field_set_value(self, g_pw_pos, &np);
                 il2::f_field_set_value(self, g_pw_vel, &zero);
                 int32_t fall = (int32_t)(np.y / 16.0f);
@@ -6060,13 +6128,19 @@ static void DrawItemTab() {
             if (g_wid[i] == g_fav[k]) { name = g_wname[i]; break; }
         if (!name) continue;
         ImGui::PushID(k);
-        if (GridButton(name, col, 2)) GiveStack(g_fav[k], g_give_stack);
+        char lab[64];
+        snprintf(lab, sizeof(lab), g_fav_delete ? "X  %s" : "%s", name);
+        if (GridButton(lab, col, 2)) {
+            if (g_fav_delete) g_fav[k] = 0;
+            else GiveStack(g_fav[k], g_give_stack);
+        }
         ImGui::PopID();
         col ^= 1;
     }
     bool any = false;
     for (int k = 0; k < 12; k++) any |= g_fav[k] != 0;
-    if (!any) ImGui::TextDisabled("Search an item, then Add favorite");
+    if (!any) { ImGui::TextDisabled("Search an item, then Add favorite"); g_fav_delete = false; }
+    else if (GridButton(g_fav_delete ? "Done deleting" : "Delete...", 0, 1)) g_fav_delete = !g_fav_delete;
     EndPanel();
 
     BeginPanel("INVENTORY", IM_COL32(255, 120, 110, 255));
@@ -6249,10 +6323,6 @@ static void DrawMenu() {
     NavItem("Bound", 5, nullptr);
     NavItem("Boss", 6, nullptr);
     NavItem("Enemies", 7, nullptr);
-    NavItem("Melee", 8, nullptr);
-    NavItem("Ranged", 9, nullptr);
-    NavItem("Magic", 10, nullptr);
-    NavItem("Minion", 11, nullptr);
     // v3.59: clamp cuon theo tong cao nav (sau khi da layout xong)
     s_nav_total = (nav_y + s_nav_scroll) - sb_min.y - 6.0f;
     {
@@ -6426,6 +6496,9 @@ if (!down) {
             EndPanel();
             BeginPanel("MOVEMENT", IM_COL32(100, 210, 255, 255));
             CustomCheckbox("Infinite Flight", &g_fly_enabled);
+            CustomCheckbox("Free Fly", &g_freefly_enabled);
+            if (g_freefly_enabled) ImGui::SliderFloat("##fly", &g_fly_speed, 4.0f, 30.0f, "Fly %.0f");
+            CustomCheckbox("No Fall Damage", &g_nofall_enabled);
             CustomCheckbox("Infinite Jump", &g_jump_enabled);
             CustomCheckbox("Infinite Dash (double tap)", &g_dash_enabled);
             CustomCheckbox("Super Speed", &g_speed_enabled);
@@ -6556,6 +6629,8 @@ static CfgBool kCfgBools[] = {
     {"g_range_enabled", &g_range_enabled, 1},
     {"g_vein_enabled", &g_vein_enabled, 1},
     {"g_homing_enabled", &g_homing_enabled, 1},
+    {"g_nofall_enabled", &g_nofall_enabled, 1},
+    {"g_freefly_enabled", &g_freefly_enabled, 1},
     {"g_vanity_enabled", &g_vanity_enabled, 1},
     {"g_crit_enabled", &g_crit_enabled, 1},
     {"g_keep_enabled", &g_keep_enabled, 1},
@@ -6587,6 +6662,7 @@ static CfgNum kCfgNums[] = {
     {"attack_range", &g_attack_range, nullptr},
     {"area_size", &g_area_size, nullptr},
     {"speed_mult", nullptr, &g_speed_mult},
+    {"fly_speed", nullptr, &g_fly_speed},
     {"atk_speed", nullptr, &g_atk_speed},
     {"split_count", &g_split_count, nullptr},
 };
@@ -6615,7 +6691,9 @@ static void ConfigLoad() {
         if (!strcmp(key, "fav")) { if (idx >= 0 && idx < 12 && val > 0.0f && val < 7000.0f) g_fav[idx] = (int)val; continue; }
         for (auto& c : kCfgBools)
             if (!strcmp(key, c.key) && idx >= 0 && idx < c.n) c.v[idx] = val > 0.5f;
+        if (!strcmp(key, "fly_speed")) g_fly_speed = fminf(30.0f, fmaxf(4.0f, val));
         for (auto& c : kCfgNums) {
+            if (!strcmp(c.key, "fly_speed")) continue;
             if (strcmp(key, c.key)) continue;
             if (c.i) *c.i = (int)fminf(60.0f, fmaxf(2.0f, val));
             else *c.f = fminf(4.0f, fmaxf(1.2f, val));
