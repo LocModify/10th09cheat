@@ -4788,53 +4788,90 @@ static void DrawFlyAura() {
             dl->AddPolyline(ov, 25, IM_COL32(215, 190, 255, (int)(200 * a)), 0, 3.0f * a * k);
         }
     }
-    if (power < 0.05f) return;
-
-    // dai lua cong uon luon nhu trong gif
-    const int N = 14;
-    float len = 55.0f + 175.0f * power;
-    struct Layer { int n; float width, length, spread; ImU32 col; };
-    const Layer layers[] = {
-        {5, 13.0f, 1.15f, 26.0f, IM_COL32(45, 10, 110, (int)(200 * power))},
-        {6,  9.0f, 1.00f, 21.0f, IM_COL32(125, 55, 255, (int)(235 * power))},
-        {4,  6.0f, 0.75f, 11.0f, IM_COL32(195, 155, 255, (int)(240 * power))},
-        {2,  5.0f, 0.55f,  4.0f, IM_COL32(255, 248, 255, (int)(255 * power))},
+    // ===== lop lua om quanh nguoi =====
+    const int N = 10;
+    ImVec2 p[24];
+    // huong lua troi: dung yen thi boc len, bay thi cuon ra sau
+    float fx = back.x * power, fy = back.y * power - (1.0f - power) * 1.0f;
+    float fl = sqrtf(fx * fx + fy * fy);
+    if (fl < 0.01f) { fx = 0.0f; fy = -1.0f; fl = 1.0f; }
+    fx /= fl; fy /= fl;
+    float ra = 30.0f + 10.0f * power, rb = 29.0f;          // ban truc doc va ngang huong bay
+    auto shell = [&](float th, float grow) {               // diem tren elip quanh nguoi
+        float u = cosf(th) * (ra + grow), v = sinf(th) * (rb + grow);
+        return ImVec2(c.x + (dirx * u + side.x * v) * k, c.y + (diry * u + side.y * v) * k);
+    };
+    struct Coat { int n; float grow, width, length; ImU32 col; };
+    const Coat coats[] = {
+        {13, 7.0f, 10.0f, 34.0f, IM_COL32(55, 12, 135, 190)},
+        {12, 1.0f,  7.0f, 27.0f, IM_COL32(135, 60, 255, 225)},
+        {9, -3.0f,  3.6f, 18.0f, IM_COL32(215, 185, 255, 215)},
     };
     int seed = 1;
-    ImVec2 p[N];
-    for (const auto& ly : layers)
-        for (int i = 0; i < ly.n; i++, seed++) {
-            float off = ((float)i / (float)(ly.n - 1) - 0.5f) * 2.0f * ly.spread;
-            float l = len * ly.length * (0.65f + 0.35f * FxRand(seed + 40)) * (0.88f + 0.12f * sinf(tm * 8.0f + seed));
+    for (const auto& co : coats)
+        for (int i = 0; i < co.n; i++, seed++) {
+            float th = i * 6.28318f / co.n + seed * 0.37f + sinf(tm * 2.3f + seed) * 0.16f;
+            ImVec2 base = shell(th, co.grow);
+            float ox = (base.x - c.x), oy = (base.y - c.y), ol = sqrtf(ox * ox + oy * oy);
+            if (ol < 0.01f) ol = 1.0f;
+            ox /= ol; oy /= ol;
+            float rear = fmaxf(0.0f, ox * fx + oy * fy);        // phia sau lua dai hon
+            float flick = 0.65f + 0.35f * sinf(tm * (7.0f + 5.0f * FxRand(seed)) + seed * 2.1f);
+            float l = co.length * (0.55f + rear * (0.9f + 1.1f * power)) * flick;
             for (int q = 0; q < N; q++) {
                 float u = (float)q / (N - 1);
-                float wave = sinf(u * 5.5f - tm * 13.0f + seed * 1.9f) * 7.0f * u;
-                float bulge = off * (0.25f + sinf(3.14159f * fminf(1.0f, u * 0.85f)) * 0.9f);   // om lay nguoi roi mo ra
-                p[q] = at(16.0f + l * u, bulge + wave);
+                float wave = sinf(u * 4.5f - tm * 11.0f + seed * 1.7f) * 5.0f * u;
+                p[q] = ImVec2(base.x + (fx * l * u + ox * 9.0f * sinf(u * 3.14159f) - fy * wave) * k,
+                              base.y + (fy * l * u + oy * 9.0f * sinf(u * 3.14159f) + fx * wave) * k);
             }
-            FxRibbon(dl, p, N, ly.width * k, ly.col);
+            FxRibbon(dl, p, N, co.width * k, co.col);
         }
+    // vien sang xoay quanh than
+    for (int r = 0; r < 3; r++) {
+        float start = tm * (3.2f + r) + r * 2.09f;
+        for (int q = 0; q < 16; q++) p[q] = shell(start + q * 0.15f, 3.0f + 3.0f * r);
+        FxRibbon(dl, p, 16, 4.0f * k, IM_COL32(165, 95, 255, 210));
+        FxRibbon(dl, p, 16, 1.3f * k, IM_COL32(255, 250, 255, 235));
+    }
+    // duoi ngan phia sau khi bay nhanh
+    for (int i = 0; i < 5 && power > 0.1f; i++) {
+        float off = (i - 2) * 11.0f, l = (40.0f + 55.0f * power) * (0.6f + 0.4f * FxRand(i + 40));
+        for (int q = 0; q < N; q++) {
+            float u = (float)q / (N - 1);
+            p[q] = at(20.0f + l * u, off * (1.0f - 0.4f * u) + sinf(u * 5.0f - tm * 13.0f + i) * 6.0f * u);
+        }
+        FxRibbon(dl, p, N, 7.0f * k, IM_COL32(140, 70, 255, (int)(190 * power)));
+    }
 
-    // anh chop cong hai ben
-    int frame = (int)(tm / 0.09f);
-    for (int b = 0; b < 4; b++) {
-        int s = (frame * 31 + b * 977) % 9973;
-        if (FxRand(s) > 0.45f * power) continue;
-        float sg = (b & 1) ? 1.0f : -1.0f, along = 6.0f + FxRand(s + 1) * len * 0.5f;
-        float off = sg * (24.0f + FxRand(s + 2) * 16.0f), l = 34.0f + FxRand(s + 3) * 40.0f;
-        for (int q = 0; q < 10; q++) {
-            float u = q / 9.0f;
-            p[q] = at(along + l * u, off + sg * sinf(u * 3.14159f) * 11.0f);
+    // tia set: thinh thoang moi loe len o mot cho ngau nhien quanh nguoi
+    static float bolt_wait = 1.0f, bolt_left = 0.0f;
+    static int bolt_seed = 1;
+    if (bolt_left > 0.0f) bolt_left -= dt;
+    else if ((bolt_wait -= dt) <= 0.0f) {
+        bolt_seed = (bolt_seed * 73 + 41 + (int)(tm * 100.0f)) % 9973;
+        bolt_left = 0.14f;
+        bolt_wait = 0.5f + 1.8f * FxRand(bolt_seed + 5);
+    }
+    if (bolt_left > 0.0f) {
+        int count = FxRand(bolt_seed + 9) > 0.6f ? 2 : 1;
+        for (int b = 0; b < count; b++) {
+            int s = bolt_seed + b * 137;
+            float th = FxRand(s) * 6.28318f, turn = (FxRand(s + 1) - 0.5f) * 1.6f;
+            ImVec2 z2[6];
+            for (int j = 0; j < 6; j++)
+                z2[j] = shell(th + turn * j / 5.0f, -4.0f + j * 6.0f + (j ? (FxRand(s + 10 + j) - 0.5f) * 14.0f : 0.0f));
+            dl->AddPolyline(z2, 6, IM_COL32(150, 70, 255, 110), 0, 7.0f * k);
+            dl->AddPolyline(z2, 6, IM_COL32(215, 180, 255, 235), 0, 2.6f * k);
+            dl->AddPolyline(z2, 6, IM_COL32(255, 255, 255, 255), 0, 1.0f * k);
         }
-        FxRibbon(dl, p, 10, 5.5f * k, IM_COL32(170, 100, 255, 230));
-        FxRibbon(dl, p, 10, 1.8f * k, IM_COL32(255, 255, 255, 255));
     }
 
     // tia sao
-    for (int i = 0; i < 8; i++) {
-        float ph = fmodf(tm * (0.9f + FxRand(i + 60)) + FxRand(i + 80), 1.0f);
-        FxStar(dl, at(20.0f + ph * len * 1.15f, (FxRand(i + 100) - 0.5f) * 80.0f),
-               (3.0f + 7.0f * FxRand(i)) * k * sinf(ph * 3.14159f), IM_COL32(225, 205, 255, (int)(255 * power)));
+    for (int i = 0; i < 7; i++) {
+        float ph = fmodf(tm * (0.8f + FxRand(i + 60)) + FxRand(i + 80), 1.0f);
+        ImVec2 q = shell(FxRand(i + 100) * 6.28318f, 6.0f);
+        q.x += fx * ph * 60.0f * k; q.y += fy * ph * 60.0f * k;
+        FxStar(dl, q, (3.0f + 6.0f * FxRand(i)) * k * sinf(ph * 3.14159f), IM_COL32(225, 205, 255, 255));
     }
 }
 
