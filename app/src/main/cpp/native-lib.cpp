@@ -4659,6 +4659,15 @@ static void FxStar(ImDrawList* dl, ImVec2 c, float r, ImU32 col) {
     dl->AddQuadFilled(ImVec2(c.x - r, c.y), ImVec2(c.x, c.y - w), ImVec2(c.x + r, c.y), ImVec2(c.x, c.y + w), col);
 }
 
+// hinh thuoi: nhon ca 2 dau (dau va duoi trong dan) nen khong co canh vuong
+static void FxLens(ImDrawList* dl, ImVec2 head, ImVec2 a, ImVec2 b, ImVec2 tail, ImU32 col) {
+    ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
+    ImU32 clear = col & 0x00FFFFFFu;
+    dl->PrimReserve(6, 6);
+    dl->PrimVtx(a, uv, col); dl->PrimVtx(head, uv, clear); dl->PrimVtx(b, uv, col);
+    dl->PrimVtx(a, uv, col); dl->PrimVtx(b, uv, col);      dl->PrimVtx(tail, uv, clear);
+}
+
 static float FxRand(int n) {   // so gia ngau nhien 0..1 on dinh theo n
     float v = sinf((float)n * 12.9898f) * 43758.5453f;
     return v - floorf(v);
@@ -4715,7 +4724,7 @@ static void DrawFlyAura() {
     // dung yen / bay cham: lua tim boc quanh nguoi
     for (int i = 0; i < 9; i++) {
         float ph = fmodf(tm * 1.6f + FxRand(i), 1.0f);
-        float x = (FxRand(i + 20) - 0.5f) * 30.0f, y = 22.0f - ph * 40.0f;
+        float x = (FxRand(i + 20) - 0.5f) * 30.0f, y = 34.0f - ph * 34.0f;
         int al = (int)(150 * (1.0f - ph) * (1.0f - power * 0.7f));
         FxBlade(dl, ImVec2(c.x + (x - 4) * k, c.y + y * k), ImVec2(c.x + (x + 4) * k, c.y + y * k),
                 ImVec2(c.x + (x + sinf(tm * 6 + i) * 4) * k, c.y + (y - 18.0f) * k), IM_COL32(150, 80, 255, al));
@@ -4738,14 +4747,38 @@ static void DrawFlyAura() {
             float flick = 0.75f + 0.25f * sinf(tm * (14.0f + FxRand(seed) * 12.0f) + seed * 2.0f);
             float l = len * ly.length * (0.55f + 0.45f * FxRand(seed + 40)) * flick;
             float wave = sinf(tm * 9.0f + seed * 1.7f) * 7.0f;
-            ImVec2 a = at(6.0f, off * 0.45f + ly.width), b = at(6.0f, off * 0.45f - ly.width);
-            FxBlade(dl, a, b, at(l, off * 1.5f + wave), ly.col);
+            // bat dau sau ban chan, phinh ra roi thuon dan
+            float start = 24.0f + 8.0f * FxRand(seed + 7), belly = start + 18.0f;
+            float o = off * 0.55f;
+            FxLens(dl, at(start, o * 0.3f), at(belly, o + ly.width * 0.8f), at(belly, o - ly.width * 0.8f),
+                   at(start + l, off * 1.5f + wave), ly.col);
         }
+    // tia set chop hai ben: hinh doi moi 0.07 giay, moi tia chi hien tung luc
+    int frame = (int)(tm / 0.07f);
+    for (int bolt = 0; bolt < 6; bolt++) {
+        int s = frame * 31 + bolt * 977;
+        s %= 9973;
+        if (FxRand(s) > 0.55f * power + 0.1f) continue;
+        float sg = (bolt & 1) ? 1.0f : -1.0f;
+        float along = 8.0f + FxRand(s + 1) * len * 0.6f;
+        float off = sg * (18.0f + FxRand(s + 2) * 22.0f);
+        ImVec2 pts[7];
+        for (int j = 0; j < 7; j++) {
+            float jit = j == 0 ? 0.0f : (FxRand(s + 10 + j) - 0.5f) * 20.0f;
+            pts[j] = at(along + j * (9.0f + 5.0f * FxRand(s + 3)), off + jit + sg * j * 2.0f);
+        }
+        dl->AddPolyline(pts, 7, IM_COL32(140, 60, 255, 90), 0, 8.0f * k);
+        dl->AddPolyline(pts, 7, IM_COL32(190, 130, 255, 230), 0, 3.2f * k);
+        dl->AddPolyline(pts, 7, IM_COL32(255, 255, 255, 255), 0, 1.3f * k);
+        ImVec2 fork[3] = {pts[3], at(along + 46.0f, off + sg * 17.0f), at(along + 58.0f, off + sg * 29.0f)};
+        dl->AddPolyline(fork, 3, IM_COL32(215, 180, 255, 220), 0, 1.6f * k);
+        FxStar(dl, pts[0], 7.0f * k, IM_COL32(255, 245, 255, 230));
+    }
     // manh vo va tia sao troi ve sau
     for (int i = 0; i < 14; i++) {
         float ph = fmodf(tm * (1.1f + FxRand(i + 60)) + FxRand(i + 80), 1.0f);
         float off = (FxRand(i + 100) - 0.5f) * 70.0f;
-        ImVec2 q = at(20.0f + ph * len * 1.2f, off);
+        ImVec2 q = at(30.0f + ph * len * 1.2f, off);
         int al = (int)(255 * (1.0f - ph) * power);
         if (i % 3 == 0) FxStar(dl, q, (4.0f + 7.0f * FxRand(i)) * k * (1.0f - ph * 0.5f), IM_COL32(230, 210, 255, al));
         else FxBlade(dl, ImVec2(q.x - side.x * 3 * k, q.y - side.y * 3 * k), ImVec2(q.x + side.x * 3 * k, q.y + side.y * 3 * k),
