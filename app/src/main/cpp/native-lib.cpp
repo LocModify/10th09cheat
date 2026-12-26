@@ -4737,6 +4737,59 @@ static void DrawFlyAura() {
         return ImVec2(c.x + (back.x * along + side.x * off) * k, c.y + (back.y * along + side.y * off) * k);
     };
 
+    // ===== vet gia toc: bam theo duong da bay, thuon nho va mo dan =====
+    {
+        const int H = 90;
+        static ImVec2 hp[H];          // toa do the gioi, hp[0] moi nhat
+        static float ht[H];
+        static int hn = 0;
+        static float glow = 0.0f;
+        ImVec2 now(g_fx_x, g_fx_y);
+        if (hn > 2) {                 // quay dau gap hoac dich chuyen: bo vet cu de khong bi gap khuc
+            float ax = hp[0].x - hp[2].x, ay = hp[0].y - hp[2].y, bx = now.x - hp[0].x, by = now.y - hp[0].y;
+            float al = sqrtf(ax * ax + ay * ay), bl = sqrtf(bx * bx + by * by);
+            if (bl > 400.0f || (al > 4.0f && bl > 4.0f && (ax * bx + ay * by) / (al * bl) < -0.3f)) hn = 0;
+        }
+        if (!hn || fabsf(now.x - hp[0].x) + fabsf(now.y - hp[0].y) > 2.0f) {
+            for (int i = (hn < H - 1 ? hn : H - 1); i > 0; i--) { hp[i] = hp[i - 1]; ht[i] = ht[i - 1]; }
+            hp[0] = now; ht[0] = tm;
+            if (hn < H) hn++;
+        }
+        while (hn > 0 && tm - ht[hn - 1] > 0.55f) hn--;          // diem qua cu tu bien mat
+        float fastness = fminf(1.0f, fmaxf(0.0f, (speed - 3.0f) / 9.0f));
+        glow += (fastness - glow) * fminf(1.0f, dt * 5.0f);       // hien va tat tu tu
+        if (hn > 3 && glow > 0.02f) {
+            const int S = 36;
+            ImVec2 path[S], smooth[S];
+            float total = 0.0f, seg[H];
+            for (int i = 1; i < hn; i++) {
+                float dx = hp[i].x - hp[i - 1].x, dy = hp[i].y - hp[i - 1].y;
+                seg[i] = sqrtf(dx * dx + dy * dy);
+                total += seg[i];
+            }
+            int j = 1;
+            float walked = 0.0f;
+            for (int i = 0; i < S; i++) {               // lay diem cach deu doc duong bay
+                float want = total * i / (S - 1);
+                while (j < hn - 1 && walked + seg[j] < want) walked += seg[j++];
+                float u = seg[j] > 0.001f ? fminf(1.0f, (want - walked) / seg[j]) : 0.0f;
+                path[i] = ImVec2((hp[j - 1].x + (hp[j].x - hp[j - 1].x) * u - cam.x) * k,
+                                 (hp[j - 1].y + (hp[j].y - hp[j - 1].y) * u - cam.y) * k);
+            }
+            for (int pass = 0; pass < 3; pass++) {      // lam muot cho khong co goc canh
+                for (int i = 0; i < S; i++) {
+                    ImVec2 l = path[i > 0 ? i - 1 : i], r = path[i < S - 1 ? i + 1 : i];
+                    smooth[i] = ImVec2((l.x + path[i].x * 2.0f + r.x) * 0.25f, (l.y + path[i].y * 2.0f + r.y) * 0.25f);
+                }
+                for (int i = 0; i < S; i++) path[i] = smooth[i];
+            }
+            FxRibbon(dl, path, S, 34.0f * k, IM_COL32(70, 15, 170, (int)(130 * glow)));
+            FxRibbon(dl, path, S, 21.0f * k, IM_COL32(140, 60, 255, (int)(185 * glow)));
+            FxRibbon(dl, path, S, 10.0f * k, IM_COL32(200, 160, 255, (int)(215 * glow)));
+            FxRibbon(dl, path, S, 3.5f * k, IM_COL32(255, 250, 255, (int)(235 * glow)));
+        }
+    }
+
     // khoi tim: sinh sau ban chan, troi lai va no to
     spawn += dt * (speed > 1.2f ? 0.0f : 6.0f);      // bay thi khong de lai chuoi cham
     while (spawn >= 1.0f) {
