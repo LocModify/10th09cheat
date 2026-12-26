@@ -4796,7 +4796,7 @@ static void DrawFlyAura() {
     float fl = sqrtf(fx * fx + fy * fy);
     if (fl < 0.01f) { fx = 0.0f; fy = -1.0f; fl = 1.0f; }
     fx /= fl; fy /= fl;
-    float ra = 30.0f + 10.0f * power, rb = 29.0f;          // ban truc doc va ngang huong bay
+    float ra = 42.0f + 10.0f * power, rb = 41.0f;          // ban truc doc va ngang huong bay
     auto shell = [&](float th, float grow) {               // diem tren elip quanh nguoi
         float u = cosf(th) * (ra + grow), v = sinf(th) * (rb + grow);
         return ImVec2(c.x + (dirx * u + side.x * v) * k, c.y + (diry * u + side.y * v) * k);
@@ -4812,7 +4812,7 @@ static void DrawFlyAura() {
         {0.80f, 8.0f,  5.9f, 0.71f, IM_COL32(230, 205, 255, 190)},
     };
     const int M = 96;
-    float height = 30.0f + 26.0f * power;                  // dinh lua vuon bao xa
+    float height = 42.0f + 30.0f * power;                  // dinh lua vuon bao xa
     for (const auto& co : coats) {
         ImVec2 in[M + 1], mid[M + 1], out[M + 1];
         for (int i = 0; i <= M; i++) {
@@ -4823,9 +4823,9 @@ static void DrawFlyAura() {
             float s = side01 * co.tongues + tm * co.speed + co.phase + (th > 0.0f ? 0.43f : 0.0f);
             float saw = s - floorf(s);
             float tooth = powf(saw < 0.75f ? saw / 0.75f : (1.0f - saw) / 0.25f, 2.2f);
-            float amp = (5.0f + 19.0f * (1.0f - side01)) * (0.75f + 0.5f * FxRand((int)floorf(s) * 7 + (th > 0.0f)));
-            float along = cs * (26.0f + height * top * top * top);
-            float across = sn * 24.0f * (1.0f - 0.25f * top);
+            float amp = (7.0f + 24.0f * (1.0f - side01)) * (0.75f + 0.5f * FxRand((int)floorf(s) * 7 + (th > 0.0f)));
+            float along = cs * (36.0f + height * top * top * top);
+            float across = sn * 34.0f * (1.0f - 0.25f * top);
             float ex = (up.x * along + lat.x * across) * co.size * pulse;
             float ey = (up.y * along + lat.y * across) * co.size * pulse;
             float ol = sqrtf(ex * ex + ey * ey);
@@ -4851,7 +4851,7 @@ static void DrawFlyAura() {
     // vet khi boc nhanh ben trong vo lua
     for (int i = 0; i < 8; i++) {
         float ph = fmodf(tm * (1.8f + FxRand(i + 30)) + FxRand(i), 1.0f);
-        float off = (i < 4 ? -1.0f : 1.0f) * (16.0f + 12.0f * FxRand(i + 7)) * (1.0f - ph * 0.5f);
+        float off = (i < 4 ? -1.0f : 1.0f) * (22.0f + 16.0f * FxRand(i + 7)) * (1.0f - ph * 0.5f);
         float from = -20.0f + ph * (50.0f + height);
         for (int q = 0; q < N; q++) {
             float d = from + q * 2.6f;
@@ -5709,7 +5709,7 @@ static void FlyPose(void* self) {
     float speed = sqrtf(g_fly_vx * g_fly_vx + g_fly_vy * g_fly_vy);
     bool fast = speed > 2.5f;
     V2 center = {0.0f, 0.0f};
-    if (ReadF2(self, g_pw_pos, &center)) { g_fx_x = center.x + 10.0f; g_fx_y = center.y + 21.0f; g_fx_frames = 20; }
+    if (ReadF2(self, g_pw_pos, &center)) g_fx_frames = 20;
     // goc than: ngang = gan nam, len = gan thang, xuong = chuc dau
     float target = 0.0f;
     if (fast && fabsf(g_fly_vx) > 0.6f) {
@@ -5724,7 +5724,7 @@ static void FlyPose(void* self) {
     if (f_dir && fabsf(g_fly_vx) > 0.6f) { int32_t d = g_fly_vx > 0.0f ? 1 : -1; il2::f_field_set_value(self, f_dir, &d); }
     int32_t anim = 0;
     if (f_anim) ReadI32(self, f_anim, &anim);
-    if (anim <= 0) SetFrame(self, f_body, fast ? 1 : 5);   // khi dang danh thi giu nguyen dong tac tay
+    if (anim <= 0) SetFrame(self, f_body, 0);              // tay buong doc than; dang danh thi giu dong tac
     SetFrame(self, f_leg, fast ? 0 : 5);                   // bay nhanh duoi thang chan, dung yen co chan
     phase += 0.10f + speed * 0.012f;
     if (f_wing) { int32_t wf = (int32_t)phase % 4; il2::f_field_set_value(self, f_wing, &wf); }
@@ -5791,6 +5791,7 @@ static void PowerPost(void* self, bool havePre, float ox, float oy) {
                 V2 np = {x, y}, v = {g_fly_vx, g_fly_vy};
                 il2::f_field_set_value(self, g_pw_pos, &np);
                 il2::f_field_set_value(self, g_pw_vel, &v);     // game biet minh dang di chuyen
+                g_fx_x = x + hw; g_fx_y = y + hh;               // hao quang lay vi tri sau khi di chuyen
                 int32_t fall = (int32_t)(y / 16.0f);
                 if (g_pw_fall) il2::f_field_set_value(self, g_pw_fall, &fall);
             } else if (g_noclip_enabled && havePre) {
