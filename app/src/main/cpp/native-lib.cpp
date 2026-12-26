@@ -4767,8 +4767,12 @@ static void DrawFlyAura() {
                 seg[i] = sqrtf(dx * dx + dy * dy);
                 total += seg[i];
             }
-            // vet bat dau o ngon duoi hao quang, khong dinh vao chan
-            float skip = 36.0f + (42.0f + 30.0f * power) * 0.95f;
+            // goc vet nam trong lua duoi (qua khoi ban chan), de lien voi hao quang
+            float skip = 46.0f;
+            float ax = back.x * power, ay = back.y * power - (1.0f - power);   // truc duoi hao quang
+            float al = sqrtf(ax * ax + ay * ay);
+            if (al < 0.01f) { ax = 0.0f; ay = -1.0f; al = 1.0f; }
+            ax /= al; ay /= al;
             float usable = total - skip;
             int j = 1;
             float walked = 0.0f;
@@ -4778,6 +4782,11 @@ static void DrawFlyAura() {
                 float u = seg[j] > 0.001f ? fminf(1.0f, (want - walked) / seg[j]) : 0.0f;
                 path[i] = ImVec2((hp[j - 1].x + (hp[j].x - hp[j - 1].x) * u - cam.x) * k,
                                  (hp[j - 1].y + (hp[j].y - hp[j - 1].y) * u - cam.y) * k);
+                // doan gan goc di theo truc hao quang, xa dan moi uon theo duong da bay
+                float w = fminf(1.0f, fmaxf(0.0f, (want - skip) / 170.0f));
+                w = w * w * (3.0f - 2.0f * w);
+                ImVec2 axis(c.x + ax * want * k, c.y + ay * want * k);
+                path[i] = ImVec2(axis.x + (path[i].x - axis.x) * w, axis.y + (path[i].y - axis.y) * w);
             }
             for (int pass = 0; pass < 3 && usable > 12.0f; pass++) {      // lam muot cho khong co goc canh
                 for (int i = 0; i < S; i++) {
@@ -6663,8 +6672,7 @@ static void DrawMenu() {
     };
     NavItem("ESP", 0, "VISUALS");
     NavItem("Player", 1, "Players");
-    NavItem("Function", 2, "MISC");
-    NavItem("Item", 3, nullptr);
+    NavItem("Item", 3, "MISC");
     NavItem("NPC", 4, "SPAWN");
     NavItem("Bound", 5, nullptr);
     NavItem("Boss", 6, nullptr);
