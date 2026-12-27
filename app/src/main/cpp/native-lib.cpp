@@ -4655,7 +4655,7 @@ static ImU32 FxAlpha(ImU32 col, float a) {
 }
 
 // dai mau doc theo duong cong: giua dam, hai mep trong suot, hai dau thu tron
-static void FxRibbon(ImDrawList* dl, const ImVec2* pts, int n, float width, ImU32 col, float fadeIn = 0.0f) {
+static void FxRibbon(ImDrawList* dl, const ImVec2* pts, int n, float width, ImU32 col, bool comet = false) {
     ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
     ImVec2 pc, pl, pr;
     ImU32 pcol = 0;
@@ -4664,9 +4664,10 @@ static void FxRibbon(ImDrawList* dl, const ImVec2* pts, int n, float width, ImU3
         ImVec2 a = pts[i > 0 ? i - 1 : i], b = pts[i < n - 1 ? i + 1 : i];
         float dx = b.x - a.x, dy = b.y - a.y, l = sqrtf(dx * dx + dy * dy);
         if (l < 0.001f) l = 1.0f;
-        float w = width * powf(fmaxf(0.0f, sinf(3.14159f * (0.08f + u * 0.92f))), 0.8f);
+        float w = width * (comet ? powf(1.0f - u, 0.7f) * fminf(1.0f, 0.55f + u * 5.0f)   // vet: dau to, duoi nhon
+                                 : powf(fmaxf(0.0f, sinf(3.14159f * (0.08f + u * 0.92f))), 0.8f));
         ImVec2 c = pts[i], left(c.x - dy / l * w, c.y + dx / l * w), right(c.x + dy / l * w, c.y - dx / l * w);
-        ImU32 cc = FxAlpha(col, (1.0f - u * u) * (fadeIn > 0.0f ? fminf(1.0f, u / fadeIn) : 1.0f)), clear = col & ~IM_COL32_A_MASK;
+        ImU32 cc = FxAlpha(col, comet ? powf(1.0f - u, 1.25f) * fminf(1.0f, 0.5f + u * 12.0f) : 1.0f - u * u), clear = col & ~IM_COL32_A_MASK;
         if (i) {
             dl->PrimReserve(12, 12);
             dl->PrimVtx(pc, uv, pcol); dl->PrimVtx(pl, uv, clear); dl->PrimVtx(left, uv, clear);
@@ -4768,7 +4769,7 @@ static void DrawFlyAura() {
                 total += seg[i];
             }
             // goc vet nam trong lua duoi (qua khoi ban chan), de lien voi hao quang
-            float skip = 36.0f + (42.0f + 30.0f * power) * 0.85f;   // ngoai khoang rong, o ngon duoi
+            float skip = 36.0f + (42.0f + 30.0f * power) * 0.7f;    // bat dau trong lua duoi
             float ax = back.x * power, ay = back.y * power - (1.0f - power);   // truc duoi hao quang
             float al = sqrtf(ax * ax + ay * ay);
             if (al < 0.01f) { ax = 0.0f; ay = -1.0f; al = 1.0f; }
@@ -4796,10 +4797,10 @@ static void DrawFlyAura() {
                 for (int i = 0; i < S; i++) path[i] = smooth[i];
             }
             if (usable > 12.0f) {
-                FxRibbon(dl, path, S, 24.0f * k, IM_COL32(70, 15, 170, (int)(130 * glow)), 0.22f);
-                FxRibbon(dl, path, S, 15.0f * k, IM_COL32(140, 60, 255, (int)(185 * glow)), 0.22f);
-                FxRibbon(dl, path, S, 7.5f * k, IM_COL32(200, 160, 255, (int)(215 * glow)), 0.22f);
-                FxRibbon(dl, path, S, 2.8f * k, IM_COL32(255, 250, 255, (int)(235 * glow)), 0.22f);
+                FxRibbon(dl, path, S, 24.0f * k, IM_COL32(70, 15, 170, (int)(160 * glow)), true);
+                FxRibbon(dl, path, S, 15.0f * k, IM_COL32(140, 60, 255, (int)(230 * glow)), true);
+                FxRibbon(dl, path, S, 7.5f * k, IM_COL32(200, 160, 255, (int)(255 * glow)), true);
+                FxRibbon(dl, path, S, 2.8f * k, IM_COL32(255, 250, 255, (int)(255 * glow)), true);
             }
         }
     }
