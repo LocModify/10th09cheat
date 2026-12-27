@@ -293,7 +293,7 @@ static const int item_count = sizeof(item_names) / sizeof(item_names[0]);
 
 static int esp_line_origin = 0;
 static float g_saved_scroll_y = 0.0f;
-static float s_tab_scroll[12] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+static float s_tab_scroll[16] = {0.0f};   // moi tab 1 o (id lon nhat: World = 12)
 float g_dbg_scroll_y = -1.0f; // v3.34: debug scroll cho harness test
 float g_dbg_scroll_max = -1.0f;
 int g_dbg_swipe_dump = 0;     // v3.34: bat log chi tiet swipe cho harness
