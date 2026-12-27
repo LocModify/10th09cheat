@@ -3330,6 +3330,10 @@ static bool EnsureSummonReady() {
 
 // v3.32 UI: vuot de cuon menu thi KHONG tinh la bam nut (chan bam nham khi cuon)
 // Y tuong: khi nha ra, neu tay da keo xa vi tri bam (>10px) -> do la hanh dong cuon
+static const char* g_help_title = nullptr;
+static const char* g_help_text = nullptr;
+static const char* FindHelp(const char* label);
+static void HelpIcon(ImDrawList* dl, ImVec2 c);
 static bool g_ui_tap_cancel = false;   // cu cham nay la cuon, khong phai bam
 static void UiTrackTap() {
     static ImVec2 start;
@@ -3337,6 +3341,7 @@ static void UiTrackTap() {
     if (ImGui::IsMouseClicked(0)) {
         start = io.MousePos;
         g_ui_tap_cancel = g_scroll_momentum;   // cham de dung da truot => khong bam
+        if (g_help_text) { g_help_text = nullptr; g_ui_tap_cancel = true; }   // cham de dong ghi chu
     } else if (ImGui::IsMouseDown(0) || ImGui::IsMouseReleased(0)) {
         float dx = io.MousePos.x - start.x, dy = io.MousePos.y - start.y;
         if (dx * dx + dy * dy > 64.0f) g_ui_tap_cancel = true;
@@ -3412,6 +3417,19 @@ static void BeginPanel(const char* title, ImU32 accent) {
     float fs = 16.0f;
     dl->AddCircleFilled(ImVec2(g_panel_min.x + 17, g_panel_min.y + 21), 4.5f, accent, 12);
     if (font) AddTextShadowed(dl, font, fs, ImVec2(g_panel_min.x + 29, g_panel_min.y + 12), UI_TEXT, title);
+    if (const char* help = FindHelp(title)) {
+        ImVec2 keep = ImGui::GetCursorScreenPos();
+        ImVec2 c(g_panel_min.x + g_panel_w - 24.0f, g_panel_min.y + 21.0f);
+        ImGui::SetCursorScreenPos(ImVec2(c.x - 18.0f, c.y - 18.0f));
+        ImGui::PushID(title);
+        if (ImGui::InvisibleButton("##help", ImVec2(36.0f, 36.0f)) && !UiTapBlocked()) {
+            g_help_title = title;
+            g_help_text = help;
+        }
+        ImGui::PopID();
+        ImGui::SetCursorScreenPos(keep);
+        HelpIcon(dl, c);
+    }
     ImGui::Dummy(ImVec2(0, 33));
     ImGui::Indent(12);
 }
@@ -6295,7 +6313,8 @@ static void init_imgui() {
         font_config.PixelSnapH = true; font_config.RasterizerMultiply = 1.15f; font_config.FontDataOwnedByAtlas = false;
         LoadSystemFont();
         if (!g_font_data.empty()) {
-            ImFont* f = io.Fonts->AddFontFromMemoryTTF(g_font_data.data(), g_font_data.size(), 32.0f, &font_config);
+            ImFont* f = io.Fonts->AddFontFromMemoryTTF(g_font_data.data(), g_font_data.size(), 32.0f, &font_config,
+                                                       io.Fonts->GetGlyphRangesVietnamese());
             if (!f) io.Fonts->AddFontDefault();
             io.FontGlobalScale = 1.0f;
         } else {
@@ -6304,7 +6323,8 @@ static void init_imgui() {
         // v3.33 UI: nap font dam (that bai thi toan bo UI tu dung font thuong)
         LoadBoldFont();
         if (!g_font_bold_data.empty())
-            g_font_bold = io.Fonts->AddFontFromMemoryTTF(g_font_bold_data.data(), g_font_bold_data.size(), 32.0f, &font_config);
+            g_font_bold = io.Fonts->AddFontFromMemoryTTF(g_font_bold_data.data(), g_font_bold_data.size(), 32.0f, &font_config,
+                                                       io.Fonts->GetGlyphRangesVietnamese());
         if (g_font_bold) io.FontDefault = g_font_bold;
         ImGuiStyle& style = ImGui::GetStyle();
         // v3.33: ECSTACY glass theme — bo tron lon hon
@@ -6359,6 +6379,81 @@ static void init_imgui() {
     g_backend_ready = true; imgui_ready = true;
 }
 
+// ===== GHI CHU CHO CHUC NANG (bam dau cham than) =====
+static const char* FindHelp(const char* label) {
+    static const char* const kHelp[][2] = {
+        {"Aimbot", "Turns your attacks toward the nearest enemy you can see."},
+        {"Auto Attack", "Attacks enemies in the chosen range while you hold a weapon."},
+        {"Homing Shots", "Your bullets, arrows and spells curve toward enemies."},
+        {"Shoot Through Walls", "Your shots fly through blocks."},
+        {"Split Shots", "One shot becomes several in a fan."},
+        {"Life Steal", "Heals 5% of the damage you deal."},
+        {"Draw Target", "Draws lines and a box on the enemy being aimed at."},
+        {"Aim Through Walls", "Lets aim pick enemies hidden behind walls."},
+        {"One Hit Kill", "Enemies are left with 1 HP, so any hit kills."},
+        {"Freeze Enemies", "Enemies and bosses stand still. Touching them still hurts."},
+        {"Unlimited Minions", "Allows up to 100 minions and sentries."},
+        {"God Mode", "You take no damage."},
+        {"Enemies Ignore Me", "Normal enemies do not chase or hurt you. Bosses are not affected."},
+        {"No Knockback / Control", "No knockback, freeze, stone or slow effects."},
+        {"Auto Dodge", "Teleports you away from shots and enemies about to hit."},
+        {"No Cooldown / Debuff / Ammo", "No potion cooldown, removes debuffs, ammo is not used up."},
+        {"Free Fly", "Fly freely with the joystick. Blocks still stop you."},
+        {"Fly Aura", "Aura and light trail while flying."},
+        {"Infinite Flight", "Wings and rocket boots never run out."},
+        {"Infinite Dash (double tap)", "Flick left or right twice to dash."},
+        {"Noclip", "Fly through any block."},
+        {"Teleport (double-tap map)", "Open the full map and double-tap where you want to go."},
+        {"Fast Mine & Build", "Mine and place blocks faster."},
+        {"Long Reach", "Longer mining and building range."},
+        {"Area Mining", "Mining one tile breaks an area. A hammer also clears walls."},
+        {"Vein & Tree Mining", "One ore tile breaks the whole vein. One chop fells the tree."},
+        {"Free Craft", "Craft anything with no station and no materials used."},
+        {"Auto Fishing", "Cast once, then it reels in and recasts for you."},
+        {"Light Aura", "A glow around you, like holding a torch."},
+        {"Reveal Map", "Reveals the whole map. This is saved to your map file."},
+        {"Infinite Consumables", "Blocks, bombs and potions are not used up."},
+        {"Vanity Slots Give Stats", "Accessories in vanity slots also give their stats."},
+        {"Mobs", "Shows how many enemies are around."},
+        {"Fewer Enemies", "Calming effect: fewer enemies spawn."},
+        {"More Enemies", "Battle effect: more enemies spawn."},
+        {"Fast Sleep", "Speeds up time, only while sleeping in a bed."},
+        {"Stop Corruption spread", "Stops Corruption spreading. Does not remove what already spread."},
+        {"Stop Crimson spread", "Stops Crimson spreading. Does not remove what already spread."},
+        {"Stop Hallow spread", "Stops Hallow spreading. Does not remove what already spread."},
+        {"Fast Growth", "Plants grow faster. Biomes not blocked also spread faster."},
+        {"HELD ITEM", "Best Reforge gives the best prefix. Stack sets the amount to 9999. Damage, knockback and crit are temporary and reset when you rejoin."},
+        {"INVENTORY", "Sells your bag. Keeps hotbar, favorited items and coins. Tap twice. Cannot be undone."},
+        {"ACCESSORY", "Applies a prefix to the accessory you are holding."},
+        {"EVENTS", "Starts events instantly. Lunar Pillars cannot be stopped."},
+    };
+    for (const auto& e : kHelp)
+        if (!strcmp(e[0], label)) return e[1];
+    return nullptr;
+}
+static void HelpIcon(ImDrawList* dl, ImVec2 c) {
+    dl->AddCircleFilled(c, 11.0f, IM_COL32(255, 205, 80, 235), 20);
+    ImU32 dark = IM_COL32(40, 30, 10, 255);
+    dl->AddLine(ImVec2(c.x, c.y - 6.0f), ImVec2(c.x, c.y + 2.0f), dark, 3.0f);
+    dl->AddCircleFilled(ImVec2(c.x, c.y + 6.0f), 1.9f, dark, 8);
+}
+// hop ghi chu giua menu; cham bat ky dau de dong
+static void DrawHelpBox() {
+    if (!g_help_text) return;
+    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    ImFont* font = g_font_bold ? g_font_bold : ImGui::GetFont();
+    float w = fminf(430.0f, g_menu_rect[2] - g_menu_rect[0] - 30.0f), fs = 20.0f;
+    ImVec2 body = font->CalcTextSizeA(fs, 100000.0f, w - 32.0f, g_help_text);
+    float h = body.y + 92.0f;
+    ImVec2 a((g_menu_rect[0] + g_menu_rect[2] - w) * 0.5f, (g_menu_rect[1] + g_menu_rect[3] - h) * 0.5f), b(a.x + w, a.y + h);
+    dl->AddRectFilled(a, b, IM_COL32(16, 20, 34, 248), 14.0f);
+    dl->AddRect(a, b, IM_COL32(255, 255, 255, 150), 14.0f, 0, 1.4f);
+    HelpIcon(dl, ImVec2(a.x + 27.0f, a.y + 27.0f));
+    dl->AddText(font, fs, ImVec2(a.x + 46.0f, a.y + 17.0f), IM_COL32(255, 215, 110, 255), g_help_title);
+    dl->AddText(font, fs, ImVec2(a.x + 16.0f, a.y + 50.0f), IM_COL32(255, 255, 255, 255), g_help_text, nullptr, w - 32.0f);
+    dl->AddText(font, 15.0f, ImVec2(a.x + 16.0f, b.y - 26.0f), IM_COL32(180, 190, 215, 255), "Tap to close");
+}
+
 static bool CustomCheckbox(const char* label, bool* v) {
     // v3.31 UI: ECSTACY row — label ben trai, toggle pill ben phai (nguyen logic bool giu nhu cu)
     ImGuiWindow* window = ImGui::GetCurrentWindow();
@@ -6374,8 +6469,20 @@ static bool CustomCheckbox(const char* label, bool* v) {
     bool hovered, held;
     bool pressed = ImGui::ButtonBehavior(total_bb, id, &hovered, &held);
     if (pressed && UiTapBlocked()) pressed = false;
+    // dau cham than nam ngay sau ten chuc nang
+    const char* help = label ? FindHelp(label) : nullptr;
+    ImVec2 help_c(total_bb.Min.x + ImGui::CalcTextSize(label, nullptr, true).x + 26.0f, total_bb.Min.y + frame_h * 0.5f);
+    if (pressed && help) {
+        ImVec2 mp = ImGui::GetIO().MousePos;
+        if (fabsf(mp.x - help_c.x) < 22.0f && fabsf(mp.y - help_c.y) < 22.0f) {
+            g_help_title = label;
+            g_help_text = help;
+            pressed = false;
+        }
+    }
     if (pressed) { *v = !(*v); ImGui::MarkItemEdited(id); }
     ImDrawList* dl = window->DrawList;
+    if (help) HelpIcon(dl, help_c);
     ImFont* font = ImGui::GetFont();
     if (hovered) dl->AddRectFilled(total_bb.Min, total_bb.Max, IM_COL32(255, 255, 255, 12), 12.0f);
     if (label && label[0] && label[0] != '#') {
@@ -7055,12 +7162,6 @@ if (!down) {
             BeginPanel("TIME", IM_COL32(120, 200, 255, 255));
             CustomCheckbox("Fast Sleep", &g_sleep_enabled);
             if (g_sleep_enabled) ImGui::SliderInt("##sleep", &g_sleep_rate, 5, 200, "Time x%d");
-            ImGui::TextDisabled("Only works while sleeping in a bed");
-            CustomCheckbox("Freeze Time", &g_freeze_time);
-            if (GridButton("Morning", 0, 2)) g_world_action = 1;
-            if (GridButton("Noon", 1, 2)) g_world_action = 2;
-            if (GridButton("Dusk", 0, 2)) g_world_action = 3;
-            if (GridButton("Midnight", 1, 2)) g_world_action = 4;
             EndPanel();
             BeginPanel("WEATHER", IM_COL32(150, 180, 255, 255));
             if (GridButton("Rain", 0, 2)) g_world_action = 5;
@@ -7113,6 +7214,7 @@ if (!down) {
         }
         ImGui::Unindent(4);
     } ImGui::EndChild(); ImGui::End();
+    DrawHelpBox();
 
     if (show_exit_confirm) { ImGui::OpenPopup("Close Confirmation"); show_exit_confirm = false; }
     ImVec2 viewport_center = ImVec2(ImGui::GetIO().DisplaySize.x * 0.5f, ImGui::GetIO().DisplaySize.y * 0.5f);
@@ -7178,7 +7280,6 @@ static CfgBool kCfgBools[] = {
     {"g_vein_enabled", &g_vein_enabled, 1},
     {"g_homing_enabled", &g_homing_enabled, 1},
     {"g_sleep_enabled", &g_sleep_enabled, 1},
-    {"g_freeze_time", &g_freeze_time, 1},
     {"g_nospawn_enabled", &g_nospawn_enabled, 1},
     {"g_stop_corrupt", &g_stop_corrupt, 1},
     {"g_stop_crimson", &g_stop_crimson, 1},
