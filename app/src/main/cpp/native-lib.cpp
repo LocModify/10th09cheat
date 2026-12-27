@@ -123,6 +123,13 @@ static bool g_nofall_enabled = false, g_freefly_enabled = false;
 static float g_fly_speed = 10.0f;     // px moi tick
 static float g_fly_vx = 0.0f, g_fly_vy = 0.0f;   // van toc bay co quan tinh
 static bool g_aura_enabled = true;    // hao quang khi bay
+static bool g_sleep_enabled = false;  // tua nhanh thoi gian khi ngu
+static int g_sleep_rate = 30;         // goc cua game khi ngu la 5
+static bool g_freeze_time = false, g_nospawn_enabled = false;
+static bool g_stop_corrupt = false, g_stop_crimson = false, g_stop_hallow = false;
+static bool g_grow_enabled = false;
+static int g_grow_rate = 5;
+static volatile int g_world_action = 0;   // nut bam trong tab World, tick game xu ly
 static volatile float g_fx_x = 0.0f, g_fx_y = 0.0f;   // tam nhan vat (toa do the gioi)
 static volatile int g_fx_frames = 0;  // > 0: dang bay, ve hao quang
 static bool g_vanity_enabled = false; // o trang tri cung cho chi so
@@ -1986,6 +1993,141 @@ static void hook_NpcAI(void* self, void* method) {
     if (g_orig_npcai) g_orig_npcai(self, method);
 }
 
+// Main.UpdateTimeRate: game dat dayRate (ngu = 5), sau do tang len theo thanh keo
+typedef void (*TimeFn)(void*);
+static TimeFn g_orig_timerate = nullptr;
+static void WorldAction(int action);   // fwd
+static void hook_UpdateTimeRate(void* method) {
+    if (g_world_action) { int a = g_world_action; g_world_action = 0; WorldAction(a); }
+    if (g_orig_timerate) g_orig_timerate(method);
+    if (g_freeze_time && g_main_class && il2::f_field_static_set) {   // dayRate = 0: dong ho dung
+        static void* f_stop = nullptr;
+        if (!f_stop) f_stop = Field(g_main_class, "dayRate");
+        int32_t zero = 0;
+        if (f_stop) il2::f_field_static_set(f_stop, &zero);
+        return;
+    }
+    if (!g_sleep_enabled || !g_main_class || !g_player_class || !il2::f_field_static_set) return;
+    static void *f_sleep = nullptr, *f_rate = nullptr;
+    if (!f_sleep) f_sleep = Field(g_player_class, "sleeping");
+    if (!f_rate) f_rate = Field(g_main_class, "dayRate");
+    void* me = GetLocalPlayer();
+    if (!me || !f_sleep || !f_rate) return;
+    uint8_t helper[64] = {0};                    // PlayerSleepingHelper, byte dau = isSleeping
+    il2::f_field_get_value(me, f_sleep, helper);
+    if (!helper[0]) return;
+    int32_t rate = g_sleep_rate;
+    il2::f_field_static_set(f_rate, &rate);
+}
+
+// ----- tab World -----
+static void SetMainStatic(const char* name, void* value) {
+    if (!g_main_class || !il2::f_field_static_set) return;
+    void* f = Field(g_main_class, name);
+    if (f) il2::f_field_static_set(f, value);
+}
+
+static void SetClock(bool day, double time) {
+    uint8_t d = day ? 1 : 0;
+    SetMainStatic("dayTime", &d);
+    SetMainStatic("time", &time);
+}
+
+static void WorldAction(int action) {
+    if (!g_il2_base) return;
+    auto run = [](uint64_t rva) { ((void (*)(void*))(g_il2_base + rva))(nullptr); };
+    auto runBool = [](uint64_t rva, uint8_t v) { ((void (*)(uint8_t, void*))(g_il2_base + rva))(v, nullptr); };
+    auto invade = [](int32_t type) { ((void (*)(int32_t, void*))(g_il2_base + 0x1118268ULL))(type, nullptr); };
+    uint8_t on = 1, off = 0;
+    float wind = 0.0f;
+    int32_t none = 0;
+    switch (action) {
+    case 1: SetClock(true, 0.0); break;
+    case 2: SetClock(true, 27000.0); break;
+    case 3: SetClock(false, 0.0); break;
+    case 4: SetClock(false, 16200.0); break;
+    case 5: ((void (*)(uint8_t, uint64_t, uint8_t, void*))(g_il2_base + 0x1118A74ULL))(0, 0, 0, nullptr); break;  // StartRain
+    case 6: runBool(0x11189D4ULL, 1); break;                  // StopRain
+    case 7: run(0xC63B38ULL); break;                          // StartSandstorm
+    case 8: run(0xC63AECULL); break;                          // StopSandstorm
+    case 9: SetMainStatic("windSpeedTarget", &wind); break;
+    case 10: wind = 0.8f; SetMainStatic("windSpeedTarget", &wind); break;
+    case 11: SetClock(false, 0.0); SetMainStatic("bloodMoon", &on); break;
+    case 12: SetClock(true, 0.0); SetMainStatic("eclipse", &on); break;
+    case 13: SetClock(false, 0.0); run(0x10488C8ULL); break;   // startPumpkinMoon
+    case 14: SetClock(false, 0.0); run(0x1048AC0ULL); break;   // startSnowMoon
+    case 15: invade(1); break;                                 // Goblin
+    case 16: invade(2); break;                                 // Frost Legion
+    case 17: invade(3); break;                                 // Pirates
+    case 18: invade(4); break;                                 // Martians
+    case 19: runBool(0x1119434ULL, 1); break;                  // StartSlimeRain
+    case 20: ((uint8_t (*)(uint8_t, void*))(g_il2_base + 0x173005CULL))(0, nullptr); break;   // dropMeteor
+    case 21: run(0x1909338ULL); break;                         // TriggerLunarApocalypse
+    case 22: run(0xC39828ULL); break;                          // Party
+    case 23: run(0xC5F490ULL); break;                          // Lantern Night
+    case 24:
+        SetMainStatic("bloodMoon", &off); SetMainStatic("eclipse", &off);
+        run(0x10487A8ULL);                                     // stopMoonEvent
+        SetMainStatic("invasionType", &none); SetMainStatic("invasionSize", &none);
+        runBool(0x10D1C1CULL, 1); runBool(0x11189D4ULL, 1); run(0xC63AECULL);
+        break;
+    default: break;
+    }
+}
+
+static int TileTypeAt(int32_t x, int32_t y);
+// loai gach nhiem nao dang bi chan lan
+static bool SpreadBlocked(int ty) {
+    static const int corrupt[] = {23, 24, 25, 32, 112, 163, 398, 400, 661};
+    static const int crimson[] = {199, 200, 201, 203, 205, 234, 352, 399, 401, 662};
+    static const int hallow[]  = {109, 110, 113, 115, 116, 117, 164, 402, 403, 492};
+    if (g_stop_corrupt) for (int v : corrupt) if (v == ty) return true;
+    if (g_stop_crimson) for (int v : crimson) if (v == ty) return true;
+    if (g_stop_hallow)  for (int v : hallow)  if (v == ty) return true;
+    return false;
+}
+static bool AnySpreadStop() { return g_stop_corrupt || g_stop_crimson || g_stop_hallow; }
+
+typedef void (*HardFn)(int32_t, int32_t, int32_t, void*);
+static HardFn g_orig_hard = nullptr;
+static void hook_HardUpdate(int32_t i, int32_t j, int32_t type, void* method) {
+    if (AnySpreadStop() && SpreadBlocked(type)) return;
+    if (g_orig_hard) g_orig_hard(i, j, type, method);
+}
+typedef void (*TileUpFn)(int32_t, int32_t, uint8_t, int32_t, void*);
+static TileUpFn g_orig_over = nullptr, g_orig_under = nullptr;
+static void hook_OverTile(int32_t i, int32_t j, uint8_t spawns, int32_t dist, void* method) {
+    if (AnySpreadStop() && SpreadBlocked(TileTypeAt(i, j))) return;
+    if (g_orig_over) g_orig_over(i, j, spawns, dist, method);
+}
+static void hook_UnderTile(int32_t i, int32_t j, uint8_t spawns, int32_t dist, void* method) {
+    if (AnySpreadStop() && SpreadBlocked(TileTypeAt(i, j))) return;
+    if (g_orig_under) g_orig_under(i, j, spawns, dist, method);
+}
+
+typedef void (*VoidFn)(void*);
+static VoidFn g_orig_world = nullptr, g_orig_spawn = nullptr;
+static void hook_UpdateWorld(void* method) {
+    int n = g_grow_enabled ? (g_grow_rate < 1 ? 1 : (g_grow_rate > 20 ? 20 : g_grow_rate)) : 1;
+    for (int k = 0; k < n && g_orig_world; k++) g_orig_world(method);
+}
+static void hook_SpawnNPC(void* method) {
+    if (!g_nospawn_enabled && g_orig_spawn) g_orig_spawn(method);
+}
+#define WORLD_HOOKS(X) \
+    X(g_orig_hard, hook_HardUpdate, 0x18ABA84ULL, "hardUpdateWorld") \
+    X(g_orig_over, hook_OverTile, 0x18B99C8ULL, "OvergroundTile") \
+    X(g_orig_under, hook_UnderTile, 0x18C16ECULL, "UndergroundTile") \
+    X(g_orig_world, hook_UpdateWorld, 0x18B74F4ULL, "UpdateWorld") \
+    X(g_orig_spawn, hook_SpawnNPC, 0x12C7888ULL, "SpawnNPC")
+static void* AimHookOne(void* fn, void* repl, void** orig, const char* tag);   // fwd
+static void WorldHooksInstall(uintptr_t base) {
+#define WORLD_INSTALL(orig, repl, rva, tag) \
+    if (!orig && !AimHookOne((void*)(base + rva), (void*)repl, (void**)&orig, tag)) LOGE("World: hook that bai %s", tag);
+    WORLD_HOOKS(WORLD_INSTALL)
+#undef WORLD_INSTALL
+}
+
 // thanh icon buff: hien 3.5 giay sau khi bat Full Buff roi an (buff van con)
 static bool BuffIconsHidden() {
     static double since = 0.0;
@@ -2381,6 +2523,7 @@ static void AimScan(void) {
 // tu Il2CppMethodInfo (offset 0), kiem tra bang dladdr con thuoc libil2cpp; neu
 // khong duoc thi dung base + RVA lay tu dump.cs cua dung ban game nay.
 static void* AimHookOne(void* fn, void* repl, void** orig, const char* tag);   // v3.47: fwd
+static void WorldHooksInstall(uintptr_t base);
 
 static void AimEnsureHooks(void) {
     if (g_aim_hook_done) return;
@@ -2489,6 +2632,10 @@ static void AimEnsureHooks(void) {
     if (!g_orig_npcai &&
         !AimHookOne((void*)(base + 0x125F898ULL), (void*)hook_NpcAI, (void**)&g_orig_npcai, "NPC.AI"))
         LOGE("Freeze: hook NPC.AI that bai");
+    if (!g_orig_timerate &&
+        !AimHookOne((void*)(base + 0x1031F70ULL), (void*)hook_UpdateTimeRate, (void**)&g_orig_timerate, "UpdateTimeRate"))
+        LOGE("World: hook UpdateTimeRate that bai");
+    WorldHooksInstall(base);
     if (!*EquipsOrigSlot() &&
         !AimHookOne((void*)(base + 0x133DC9CULL), (void*)hook_UpdateEquips, EquipsOrigSlot(), "UpdateEquips"))
         LOGE("Vanity: hook UpdateEquips that bai");
@@ -3374,6 +3521,13 @@ static void DrawNavIcon(ImDrawList* dl, const ImVec2& c, int id, ImU32 col) {
         dl->AddTriangleFilled(ImVec2(s.x + 6.5f, s.y), ImVec2(s.x, s.y - 2.2f), ImVec2(s.x, s.y + 2.2f), col);
         dl->AddCircleFilled(ImVec2(c.x - 5.5f, c.y - 6.0f), 1.4f, col, 8);
         dl->AddCircleFilled(ImVec2(c.x + 7.0f, c.y + 5.0f), 1.4f, col, 8);
+        break; }
+    case 12: { // World: qua dia cau
+        dl->AddCircle(c, 9.0f, col, 24, 2.0f);
+        ImVec2 el[20];                          // kinh tuyen (ImGui cu khong co AddEllipse)
+        for (int k = 0; k < 20; k++) el[k] = ImVec2(c.x + cosf(k * 0.314159f) * 4.2f, c.y + sinf(k * 0.314159f) * 9.0f);
+        dl->AddPolyline(el, 20, col, ImDrawFlags_Closed, 1.5f);
+        dl->AddLine(ImVec2(c.x - 9.0f, c.y), ImVec2(c.x + 9.0f, c.y), col, 1.5f);
         break; }
     case 11: { // Minion: linh thu (ma nho)
         dl->AddCircleFilled(ImVec2(c.x, c.y - 1.5f), 8.0f, col, 20);
@@ -4538,6 +4692,7 @@ static bool PowerAny() {
            g_light_enabled || g_reveal_enabled || g_freeze_enabled || g_vein_enabled || g_fish_enabled || g_homing_enabled ||
            g_fastatk_enabled || g_nokb_enabled || g_jump_enabled || g_dash_enabled || g_steal_enabled ||
            g_pierce_enabled || g_split_enabled || g_ignore_enabled || g_crit_enabled || g_nofall_enabled ||
+           g_world_action || g_freeze_time || g_sleep_enabled || g_stop_corrupt || g_stop_crimson || g_stop_hallow ||
            g_freefly_enabled;
 }
 
@@ -6674,6 +6829,7 @@ static void DrawMenu() {
     NavItem("ESP", 0, "VISUALS");
     NavItem("Player", 1, "Players");
     NavItem("Item", 3, "MISC");
+    NavItem("World", 12, nullptr);
     NavItem("NPC", 4, "SPAWN");
     NavItem("Bound", 5, nullptr);
     NavItem("Boss", 6, nullptr);
@@ -6895,6 +7051,42 @@ if (!down) {
         else if (current_tab == 3) {
             DrawItemTab();
         }
+        else if (current_tab == 12) {
+            BeginPanel("TIME", IM_COL32(120, 200, 255, 255));
+            CustomCheckbox("Fast Sleep", &g_sleep_enabled);
+            if (g_sleep_enabled) ImGui::SliderInt("##sleep", &g_sleep_rate, 5, 200, "Time x%d");
+            ImGui::TextDisabled("Only works while sleeping in a bed");
+            CustomCheckbox("Freeze Time", &g_freeze_time);
+            if (GridButton("Morning", 0, 2)) g_world_action = 1;
+            if (GridButton("Noon", 1, 2)) g_world_action = 2;
+            if (GridButton("Dusk", 0, 2)) g_world_action = 3;
+            if (GridButton("Midnight", 1, 2)) g_world_action = 4;
+            EndPanel();
+            BeginPanel("WEATHER", IM_COL32(150, 180, 255, 255));
+            if (GridButton("Rain", 0, 2)) g_world_action = 5;
+            if (GridButton("Stop rain", 1, 2)) g_world_action = 6;
+            if (GridButton("Sandstorm", 0, 2)) g_world_action = 7;
+            if (GridButton("Stop sand", 1, 2)) g_world_action = 8;
+            if (GridButton("Calm wind", 0, 2)) g_world_action = 9;
+            if (GridButton("Windy", 1, 2)) g_world_action = 10;
+            EndPanel();
+            BeginPanel("EVENTS", IM_COL32(255, 130, 120, 255));
+            static const char* ev[] = {"Blood Moon", "Eclipse", "Pumpkin Moon", "Frost Moon", "Goblins",
+                                       "Frost Legion", "Pirates", "Martians", "Slime Rain", "Meteor",
+                                       "Lunar Pillars", "Party", "Lantern Night"};
+            for (int k = 0; k < 13; k++)
+                if (GridButton(ev[k], k % 2, 2)) g_world_action = 11 + k;
+            if (GridButton("Stop all events", 0, 1)) g_world_action = 24;
+            EndPanel();
+            BeginPanel("BIOME & SPAWN", IM_COL32(150, 230, 130, 255));
+            CustomCheckbox("Stop Corruption spread", &g_stop_corrupt);
+            CustomCheckbox("Stop Crimson spread", &g_stop_crimson);
+            CustomCheckbox("Stop Hallow spread", &g_stop_hallow);
+            CustomCheckbox("No Enemy Spawn", &g_nospawn_enabled);
+            CustomCheckbox("Fast Growth", &g_grow_enabled);
+            if (g_grow_enabled) ImGui::SliderInt("##grow", &g_grow_rate, 2, 20, "Growth x%d");
+            EndPanel();
+        }
         else if (current_tab == 4) { DrawSummonTab(0); }
         else if (current_tab == 5) { DrawSummonTab(1); }
         else if (current_tab == 6) { DrawSummonTab(2); }
@@ -6985,6 +7177,13 @@ static CfgBool kCfgBools[] = {
     {"g_range_enabled", &g_range_enabled, 1},
     {"g_vein_enabled", &g_vein_enabled, 1},
     {"g_homing_enabled", &g_homing_enabled, 1},
+    {"g_sleep_enabled", &g_sleep_enabled, 1},
+    {"g_freeze_time", &g_freeze_time, 1},
+    {"g_nospawn_enabled", &g_nospawn_enabled, 1},
+    {"g_stop_corrupt", &g_stop_corrupt, 1},
+    {"g_stop_crimson", &g_stop_crimson, 1},
+    {"g_stop_hallow", &g_stop_hallow, 1},
+    {"g_grow_enabled", &g_grow_enabled, 1},
     {"g_aura_enabled", &g_aura_enabled, 1},
     {"g_nofall_enabled", &g_nofall_enabled, 1},
     {"g_freefly_enabled", &g_freefly_enabled, 1},
@@ -7020,6 +7219,8 @@ static CfgNum kCfgNums[] = {
     {"area_size", &g_area_size, nullptr},
     {"speed_mult", nullptr, &g_speed_mult},
     {"fly_speed", nullptr, &g_fly_speed},
+    {"sleep_rate", &g_sleep_rate, nullptr},
+    {"grow_rate", &g_grow_rate, nullptr},
     {"atk_speed", nullptr, &g_atk_speed},
     {"split_count", &g_split_count, nullptr},
 };
@@ -7048,9 +7249,10 @@ static void ConfigLoad() {
         if (!strcmp(key, "fav")) { if (idx >= 0 && idx < 12 && val > 0.0f && val < 7000.0f) g_fav[idx] = (int)val; continue; }
         for (auto& c : kCfgBools)
             if (!strcmp(key, c.key) && idx >= 0 && idx < c.n) c.v[idx] = val > 0.5f;
+        if (!strcmp(key, "sleep_rate")) g_sleep_rate = (int)fminf(200.0f, fmaxf(5.0f, val));
         if (!strcmp(key, "fly_speed")) g_fly_speed = fminf(30.0f, fmaxf(4.0f, val));
         for (auto& c : kCfgNums) {
-            if (!strcmp(c.key, "fly_speed")) continue;
+            if (!strcmp(c.key, "fly_speed") || !strcmp(c.key, "sleep_rate")) continue;
             if (strcmp(key, c.key)) continue;
             if (c.i) *c.i = (int)fminf(60.0f, fmaxf(2.0f, val));
             else *c.f = fminf(4.0f, fmaxf(1.2f, val));
