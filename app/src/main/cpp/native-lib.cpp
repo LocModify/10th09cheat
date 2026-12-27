@@ -130,6 +130,14 @@ static bool g_stop_corrupt = false, g_stop_crimson = false, g_stop_hallow = fals
 static bool g_grow_enabled = false;
 static int g_grow_rate = 5;
 static volatile int g_world_action = 0;   // nut bam trong tab World, tick game xu ly
+// ----- Build -----
+static volatile bool g_build_preview = false;
+static volatile int g_build_x = 0, g_build_y = 0;    // o goc tren trai
+static volatile int g_build_cmd = 0;                  // 1 bat xem truoc, 2 xay, 3 hoan tac
+static volatile int g_build_left = 0;                 // so o con dang xay
+static volatile bool g_build_can_undo = false;
+static float g_build_panel[4] = {0, 0, 0, 0};         // khung bang Build
+static float g_build_box[4] = {0, 0, 0, 0};           // khung nha tren man hinh (de keo)
 static volatile float g_fx_x = 0.0f, g_fx_y = 0.0f;   // tam nhan vat (toa do the gioi)
 static volatile int g_fx_frames = 0;  // > 0: dang bay, ve hao quang
 static bool g_vanity_enabled = false; // o trang tri cung cho chi so
@@ -1997,8 +2005,10 @@ static void hook_NpcAI(void* self, void* method) {
 typedef void (*TimeFn)(void*);
 static TimeFn g_orig_timerate = nullptr;
 static void WorldAction(int action);   // fwd
+static void BuildTick();
 static void hook_UpdateTimeRate(void* method) {
     if (g_world_action) { int a = g_world_action; g_world_action = 0; WorldAction(a); }
+    BuildTick();
     if (g_orig_timerate) g_orig_timerate(method);
     if (g_freeze_time && g_main_class && il2::f_field_static_set) {   // dayRate = 0: dong ho dung
         static void* f_stop = nullptr;
@@ -3549,6 +3559,11 @@ static void DrawNavIcon(ImDrawList* dl, const ImVec2& c, int id, ImU32 col) {
         dl->AddPolyline(el, 20, col, ImDrawFlags_Closed, 1.5f);
         dl->AddLine(ImVec2(c.x - 9.0f, c.y), ImVec2(c.x + 9.0f, c.y), col, 1.5f);
         break; }
+    case 13: { // Build: cai bua
+        dl->AddLine(ImVec2(c.x - 7.0f, c.y + 9.0f), ImVec2(c.x + 2.0f, c.y - 1.0f), col, 3.0f);
+        dl->AddQuadFilled(ImVec2(c.x - 3.0f, c.y - 6.0f), ImVec2(c.x + 2.0f, c.y - 10.0f),
+                          ImVec2(c.x + 10.0f, c.y - 1.0f), ImVec2(c.x + 5.0f, c.y + 3.0f), col);
+        break; }
     case 11: { // Minion: linh thu (ma nho)
         dl->AddCircleFilled(ImVec2(c.x, c.y - 1.5f), 8.0f, col, 20);
         dl->AddRectFilled(ImVec2(c.x - 8.0f, c.y - 1.5f), ImVec2(c.x + 8.0f, c.y + 6.0f), col, 0.0f);
@@ -4713,7 +4728,7 @@ static bool PowerAny() {
            g_light_enabled || g_reveal_enabled || g_freeze_enabled || g_vein_enabled || g_fish_enabled || g_homing_enabled ||
            g_fastatk_enabled || g_nokb_enabled || g_jump_enabled || g_dash_enabled || g_steal_enabled ||
            g_pierce_enabled || g_split_enabled || g_ignore_enabled || g_crit_enabled || g_nofall_enabled ||
-           g_world_action || g_freeze_time || g_sleep_enabled || g_stop_corrupt || g_stop_crimson || g_stop_hallow ||
+           g_world_action || g_build_cmd || g_build_preview || g_freeze_time || g_sleep_enabled || g_stop_corrupt || g_stop_crimson || g_stop_hallow ||
            g_freefly_enabled;
 }
 
@@ -5251,6 +5266,190 @@ static bool IgnoredAI(void* npc, void* method) {
     g_orig_npcai(npc, method);
     il2::f_field_set_value(me, g_pw_dead, &dead);
     return true;
+}
+
+// ===== BUILD: ban ve khung nha (43 x 39 o) =====
+// G gach xam, T go, D go den (mai), B cot go, F san go, / bac thang
+// tuong: P trang, S gach xam, W go, R go den
+static const char* const kHouseTiles[] = {
+    "..........................TTT..............",
+    ".T...............TDDDDDDDDTTTDDDDDDDD......",
+    ".T...............T.....DDT.TDDD.....T......",
+    ".T...............T....DDT.B.TDDD....T......",
+    ".TDDDDDDDDDDDDDDDD...DDT..B..TTDD...T......",
+    ".TDDDDDDDDDDDDDDDD..DDT...B....TDD..T......",
+    ".TDDDDDDDDDDDDDDDD.DDT....B.....TDD.T......",
+    ".T...............TDDT.....B......TDDT......",
+    "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT....",
+    "....B...B...B.....B..B...B...B..B...B......",
+    "....B...B...B.....B..B...B...B..B...B......",
+    "....B...B...B.....B..B...B...B..B...B......",
+    "....B...B...B.....B..B...B...B..B...B......",
+    "....B...B...B.....B..B...B...B..B...B......",
+    "....B...B...B.....B..B...B...B..B...B......",
+    "....B..FFFFFFFFFFFB..B...B...B..B...B......",
+    ".GGGGGGGGGGGGGGGGGGGGFFFFF/GGGGGGGGGGG.....",
+    ".GGGGGGGG...B......GGGGG./.B.....BGGGG.....",
+    "....B...B...B......GGG.../.B.....B.GGG.....",
+    "....B...B...B......GGG../..B.....B.GGG.....",
+    "....B...B...B......GGG../..B.....B.GGG.....",
+    "....B...B...B......GGG./...B.....B.GGG.....",
+    "....B...B...B.......B../...B.....B.........",
+    "....B...B...B.......B./....B.....B.........",
+    "....B...B...B.......B./....B.....B.........",
+    "GGGGGGGGGGGGGGGGGGGGG/GFFFFFFF/GGGGGGGGGGG.",
+    "GGGGGGGGGGGGGGGGGGGGGGGFFFFFF/FGGGGGGGGGGG.",
+    "GGGGGGGG....B.......B......../.B..GGGGGGGG.",
+    "..GGGG......B.......B......./..B....GG.....",
+    "..GGGG......B.......B......./..B....GG.....",
+    ".....B......B.......B....../...B....B......",
+    ".....B......B.......B...../....B....B......",
+    ".....B......B.......B...../....B....B......",
+    "..GGGGGGGGGGGGGGGGGGGGGGG/GGGGGGGGGGGGG....",
+    "..GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG....",
+    "..GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG....",
+    ".....B......B.......B.......B.......B......",
+    ".....B......B.......B.......B.......B......",
+    ".....B......B.......B.......B.......B......",
+};
+static const char* const kHouseWalls[] = {
+    "...........................................",
+    "..........................R................",
+    ".........................RPR...............",
+    ".......................RRPPPRR.............",
+    ".RRRRRRRRRRRRRRRRR....RRPPPPPRR............",
+    ".RRRRRRRRRRRRRRRRR...RRPPPPPPPPRR..........",
+    ".RRRRRRRRRRRRRRRRR..RRPPPPPPPPPPRR.........",
+    ".RRRRRRRRRRRRRRRRRRRRPPPPPPPPPPPPRRR.......",
+    ".RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR......",
+    ".................WWWPPPPPPPPPPPPPPPP.......",
+    ".................WWWPPPPPPPPPPPPPPPP.......",
+    ".................WWWPPPPPPPPPPPPPPPP.......",
+    ".................WWWPPPPPPPPPPPPPPPP.......",
+    ".................WWWPPPPPPPPPPPPPPPP.......",
+    ".................WWWPPPPPPPPPPPPPPPP.......",
+    ".................WWWPPPPPPPPPPPPPPPP.......",
+    ".................WWWPPPPPPPPPPPPPPPP.......",
+    "............SSSSSSSSSWWWWPPPPPPPPPPP.......",
+    "............SSSSSSSSSWWWWPPPPPPPPPPP.......",
+    "............SSSSSSSSSWWWWPPPPPPPPPPP.......",
+    "............SSSSSSSSSWWWWPPPPPPPPPPP.......",
+    "............SSSSSSSSSWWWWPPPPPPPPPPP.......",
+    "............SSSSSSSSSWWWWPPPPPPPPPPP.......",
+    "............SSSSSSSSSWWWWPPPPPPPPPPP.......",
+    "............SSSSSSSSSWWWWPPPPPPPPPPP.......",
+    "............SSSSSSSSSWWWWPPPPPPPPPPP.......",
+    ".....PPPPPPPPPPPPPPPPSSSSSSSSSSSSSSSS......",
+    ".....PPPPPPPPPPPPPPPPSSSSSSSSSSSSSSSS......",
+    ".....PPPPPPPPPPPPPPPPSSSSSSSSSSSSSSSS......",
+    ".....PPPPPPPPPPPPPPPPSSSSSSSSSSSSSSSS......",
+    ".....PPPPPPPPPPPPPPPPSSSSSSSSSSSSSSSS......",
+    ".....PPPPPPPPPPPPPPPPSSSSSSSSSSSSSSSS......",
+    ".....PPPPPPPPPPPPPPPPSSSSSSSSSSSSSSSS......",
+    ".....PPPPPPPPPPPPPPPPSSSSSSSSSSSSSSSS......",
+    "...........................................",
+    "...........................................",
+    "...........................................",
+    "...........................................",
+    "...........................................",
+};
+static const int HOUSE_W = 43, HOUSE_H = 39;
+static uint8_t g_house_blocked[HOUSE_H][HOUSE_W];    // 1: cho do da co gach / tuong
+static uint8_t g_house_placed[HOUSE_H][HOUSE_W];     // bit1 gach, bit2 tuong do mod dat
+static int g_placed_x = 0, g_placed_y = 0;
+
+static int HouseTileId(char c) {
+    switch (c) { case 'G': return 38; case 'T': return 30; case 'D': return 157; case 'B': return 124;
+                 case 'F': case '/': return 19; default: return -1; }
+}
+static int HouseWallId(char c) {
+    switch (c) { case 'P': return 142; case 'S': return 5; case 'W': return 4; case 'R': return 41; default: return 0; }
+}
+static int WallAt(int32_t x, int32_t y) {
+    if (!g_il2_base || x < 5 || y < 5) return 0;
+    int32_t h = ((int32_t (*)(int32_t, int32_t, void*))(g_il2_base + 0x15EDEE8ULL))(x, y, nullptr);
+    return ((uint16_t (*)(int32_t*, void*))(g_il2_base + 0x16D8758ULL))(&h, nullptr);
+}
+static int TileTypeAt(int32_t x, int32_t y);
+
+// goi moi tick game
+static void BuildTick() {
+    static int pass = 0, row = 0, column = 0, mask_wait = 0;
+    static bool building = false;
+    void* me = GetLocalPlayer();
+    if (!me || !g_il2_base || IsInGameMenu()) { building = false; g_build_left = 0; g_build_preview = false; return; }
+    int mx = ReadStaticI32Field(g_main_maxtilesx_field, 8400), my = ReadStaticI32Field(g_main_maxtilesy_field, 2400);
+    int cmd = g_build_cmd;
+    g_build_cmd = 0;
+    if (cmd == 1 && !building) {                       // dat ban xem truoc canh nhan vat, day nha ngang chan
+        V2 pos = {0.0f, 0.0f};
+        if (g_player_pos_field && ReadF2(me, g_player_pos_field, &pos)) {
+            g_build_x = (int)(pos.x / 16.0f) + 3;
+            g_build_y = (int)((pos.y + 42.0f) / 16.0f) - HOUSE_H + 1;
+            g_build_preview = true;
+            mask_wait = 0;
+        }
+    } else if (cmd == 2 && g_build_preview && !building) {
+        building = true; pass = row = column = 0;
+        g_placed_x = g_build_x; g_placed_y = g_build_y;
+        memset(g_house_placed, 0, sizeof(g_house_placed));
+        g_build_preview = false;
+        g_build_can_undo = false;
+    } else if (cmd == 3 && g_build_can_undo && !building) {   // chi go nhung o mod da dat
+        auto killTile = (void (*)(int32_t, int32_t, uint8_t, uint8_t, uint8_t, void*))(g_il2_base + 0x1733398ULL);
+        auto killWall = (void (*)(int32_t, int32_t, uint8_t, void*))(g_il2_base + 0x1888040ULL);
+        for (int j = 0; j < HOUSE_H; j++)
+            for (int i = 0; i < HOUSE_W; i++)
+                if (g_house_placed[j][i] & 1) killTile(g_placed_x + i, g_placed_y + j, 0, 0, 1, nullptr);
+        for (int j = 0; j < HOUSE_H; j++)
+            for (int i = 0; i < HOUSE_W; i++)
+                if (g_house_placed[j][i] & 2) killWall(g_placed_x + i, g_placed_y + j, 0, nullptr);
+        g_build_can_undo = false;
+    }
+
+    if (g_build_preview && --mask_wait <= 0) {         // danh dau o bi vuong
+        mask_wait = 6;
+        for (int j = 0; j < HOUSE_H; j++)
+            for (int i = 0; i < HOUSE_W; i++) {
+                int x = g_build_x + i, y = g_build_y + j;
+                uint8_t b = 0;
+                if (x < 10 || y < 10 || x >= mx - 10 || y >= my - 10) b = 1;
+                else if (kHouseTiles[j][i] != '.') b = TileTypeAt(x, y) >= 0;
+                else if (kHouseWalls[j][i] != '.') b = WallAt(x, y) != 0;
+                g_house_blocked[j][i] = b;
+            }
+    }
+    if (!building) return;
+
+    // xay dan moi tick: tuong -> gach (duoi len) -> cot -> san va bac thang
+    auto placeTile = (uint8_t (*)(int32_t, int32_t, int32_t, uint8_t, uint8_t, int32_t, int32_t, void*))(g_il2_base + 0x1718364ULL);
+    auto placeWall = (void (*)(int32_t, int32_t, int32_t, uint8_t, void*))(g_il2_base + 0x18D5E58ULL);
+    auto slope = (uint8_t (*)(int32_t, int32_t, int32_t, uint8_t, uint8_t, void*))(g_il2_base + 0x17447E8ULL);
+    int budget = 40;
+    while (budget > 0 && pass < 4) {
+        int i = column, j = HOUSE_H - 1 - row;
+        char c = kHouseTiles[j][i], wc = kHouseWalls[j][i];
+        int x = g_placed_x + i, y = g_placed_y + j;
+        bool inside = x >= 10 && y >= 10 && x < mx - 10 && y < my - 10;
+        if (inside && pass == 0 && wc != '.' && WallAt(x, y) == 0) {
+            placeWall(x, y, HouseWallId(wc), 1, nullptr);
+            if (WallAt(x, y) != 0) g_house_placed[j][i] |= 2;
+            budget--;
+        }
+        bool turn = (pass == 1 && (c == 'G' || c == 'T' || c == 'D')) || (pass == 2 && c == 'B') ||
+                    (pass == 3 && (c == 'F' || c == '/'));
+        if (inside && turn && TileTypeAt(x, y) < 0) {
+            placeTile(x, y, HouseTileId(c), 1, 0, -1, 0, nullptr);
+            if (TileTypeAt(x, y) >= 0) {
+                g_house_placed[j][i] |= 1;
+                if (c == '/') slope(x, y, 2, 1, 1, nullptr);
+            }
+            budget--;
+        }
+        if (++column >= HOUSE_W) { column = 0; if (++row >= HOUSE_H) { row = 0; pass++; } }
+    }
+    g_build_left = (4 - pass) * HOUSE_W * HOUSE_H;
+    if (pass >= 4) { building = false; g_build_left = 0; g_build_can_undo = true; }
 }
 
 // ===== DOC GACH =====
@@ -6791,6 +6990,79 @@ static void DrawItemTab() {
     EndPanel();
 }
 
+// ===== BUILD: xem truoc mau xanh + bang dieu khien rieng =====
+static void DrawBuildUI() {
+    g_build_box[2] = 0.0f;
+    g_build_panel[2] = 0.0f;
+    if (!g_build_preview && !g_build_can_undo && g_build_left <= 0) return;
+    ImGuiIO& io = ImGui::GetIO();
+    if (g_build_preview) {
+        V2 cam = GetCam(), z = GetZoom();
+        float zx = z.x > 0.01f ? z.x : 1.0f, zy = z.y > 0.01f ? z.y : 1.0f;
+        // keo ban xem truoc: bat dau cham trong khung nha
+        static bool drag = false;
+        static float ax = 0.0f, ay = 0.0f;
+        static int sx = 0, sy = 0;
+        float x0 = (g_build_x * 16.0f - cam.x) * zx, y0 = (g_build_y * 16.0f - cam.y) * zy;
+        float cw = 16.0f * zx, ch = 16.0f * zy;
+        ImVec2 mp = io.MousePos;
+        if (ImGui::IsMouseClicked(0) && !io.WantCaptureMouse && mp.x >= x0 && mp.y >= y0 &&
+            mp.x <= x0 + cw * HOUSE_W && mp.y <= y0 + ch * HOUSE_H) {
+            drag = true; ax = mp.x; ay = mp.y; sx = g_build_x; sy = g_build_y;
+        }
+        if (!ImGui::IsMouseDown(0)) drag = false;
+        if (drag) {
+            g_build_x = sx + (int)floorf((mp.x - ax) / cw + 0.5f);
+            g_build_y = sy + (int)floorf((mp.y - ay) / ch + 0.5f);
+            x0 = (g_build_x * 16.0f - cam.x) * zx; y0 = (g_build_y * 16.0f - cam.y) * zy;
+        }
+        g_build_box[0] = x0; g_build_box[1] = y0; g_build_box[2] = x0 + cw * HOUSE_W; g_build_box[3] = y0 + ch * HOUSE_H;
+        ImDrawList* dl = ImGui::GetBackgroundDrawList();
+        for (int j = 0; j < HOUSE_H; j++)
+            for (int i = 0; i < HOUSE_W; i++) {
+                char c = kHouseTiles[j][i], wc = kHouseWalls[j][i];
+                if (c == '.' && wc == '.') continue;
+                ImVec2 a(x0 + i * cw, y0 + j * ch), b(a.x + cw, a.y + ch);
+                bool bad = g_house_blocked[j][i] != 0;
+                if (wc != '.') dl->AddRectFilled(a, b, bad && c == '.' ? IM_COL32(255, 70, 70, 80) : IM_COL32(60, 140, 255, 70));
+                if (c == '.') continue;
+                ImU32 col = bad ? IM_COL32(255, 60, 60, 170) : IM_COL32(70, 170, 255, 170);
+                if (c == 'B') { a.x += cw * 0.28f; b.x -= cw * 0.28f; }
+                if (c == 'F' || c == '/') b.y = a.y + ch * 0.35f;
+                dl->AddRectFilled(a, b, col);
+                dl->AddRect(a, b, IM_COL32(190, 230, 255, 150));
+            }
+        dl->AddRect(ImVec2(x0, y0), ImVec2(x0 + cw * HOUSE_W, y0 + ch * HOUSE_H), IM_COL32(120, 200, 255, 200), 0.0f, 0, 2.0f);
+    }
+
+    // bang rieng o mep phai
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 12.0f, io.DisplaySize.y * 0.45f), ImGuiCond_Always, ImVec2(1.0f, 0.5f));
+    ImGui::SetNextWindowBgAlpha(0.88f);
+    ImGui::Begin("##build", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                                     ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+    ImGui::TextUnformatted("BUILD");
+    ImVec2 half(78.0f, 46.0f), full(164.0f, 46.0f);
+    if (g_build_preview) {
+        ImGui::TextDisabled("Drag the house");
+        if (ImGui::Button("Left", half)) g_build_x = g_build_x - 1;
+        ImGui::SameLine();
+        if (ImGui::Button("Right", half)) g_build_x = g_build_x + 1;
+        if (ImGui::Button("Up", half)) g_build_y = g_build_y - 1;
+        ImGui::SameLine();
+        if (ImGui::Button("Down", half)) g_build_y = g_build_y + 1;
+        if (ImGui::Button("BUILD", full)) g_build_cmd = 2;
+        if (ImGui::Button("Cancel", full)) g_build_preview = false;
+    } else if (g_build_left > 0) {
+        ImGui::TextUnformatted("Building...");
+    } else {
+        if (ImGui::Button("Undo", full)) g_build_cmd = 3;
+        if (ImGui::Button("Close", full)) g_build_can_undo = false;
+    }
+    ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
+    g_build_panel[0] = wp.x; g_build_panel[1] = wp.y; g_build_panel[2] = wp.x + ws.x; g_build_panel[3] = wp.y + ws.y;
+    ImGui::End();
+}
+
 static void DrawMenu() {
     ImGui::SetNextWindowSize(ImVec2(680, 540), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowPos(ImVec2(60, 110), ImGuiCond_FirstUseEver);
@@ -6941,6 +7213,7 @@ static void DrawMenu() {
     NavItem("Player", 1, "Players");
     NavItem("Item", 3, "MISC");
     NavItem("World", 12, nullptr);
+    NavItem("Build", 13, nullptr);
     NavItem("NPC", 4, "SPAWN");
     NavItem("Bound", 5, nullptr);
     NavItem("Boss", 6, nullptr);
@@ -7161,6 +7434,12 @@ if (!down) {
         }
         else if (current_tab == 3) {
             DrawItemTab();
+        }
+        else if (current_tab == 13) {
+            BeginPanel("BUILD", IM_COL32(90, 170, 255, 255));
+            if (GridButton("Preview: House frame", 0, 1)) { g_build_cmd = 1; menu_open = false; }
+            ImGui::TextDisabled("Size 43 x 39, needs a world");
+            EndPanel();
         }
         else if (current_tab == 12) {
             BeginPanel("TIME", IM_COL32(120, 200, 255, 255));
@@ -7428,6 +7707,7 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
                 RunESP();
                 SummonTick();
                 ConfigTick();
+                DrawBuildUI();
                 if (menu_open) DrawMenu();
                 else if (show_ball) DrawBall((float)width, (float)height);
                 ImGui::Render(); ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
@@ -7473,7 +7753,11 @@ static bool TouchIsOurs(int action, float x, float y) {
     if (action == 0) {
         bool in_menu = menu_open && x >= g_menu_rect[0] && y >= g_menu_rect[1] &&
                        x <= g_menu_rect[2] && y <= g_menu_rect[3];
-        ours = in_menu || io.WantCaptureMouse || show_exit_confirm;
+        bool in_build = g_build_panel[2] > 0.0f && x >= g_build_panel[0] && y >= g_build_panel[1] &&
+                        x <= g_build_panel[2] && y <= g_build_panel[3];
+        bool in_house = g_build_box[2] > 0.0f && x >= g_build_box[0] && y >= g_build_box[1] &&
+                        x <= g_build_box[2] && y <= g_build_box[3];
+        ours = in_menu || in_build || in_house || io.WantCaptureMouse || show_exit_confirm;
     }
     return ours;
 }
