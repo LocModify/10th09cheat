@@ -2071,6 +2071,7 @@ static void WorldAction(int action) {
         SetMainStatic("invasionType", &none); SetMainStatic("invasionSize", &none);
         runBool(0x10D1C1CULL, 1); runBool(0x11189D4ULL, 1); run(0xC63AECULL);
         break;
+    case 25: run(0x15F5A38ULL); break;                         // Chest.SetupTravelShop
     default: break;
     }
 }
@@ -2881,6 +2882,7 @@ if (now_l - s_last_log > 5.0) {
 }
 
 static const SummonEntry kSummonTown[] = {
+    {"Travelling Merchant", 368},
     {"Merchant", 17}, {"Nurse", 18}, {"Arms Dealer", 19}, {"Dryad", 20},
     {"Guide", 22}, {"Demolitionist", 38}, {"Clothier", 54},
     {"Goblin Tinkerer", 107}, {"Wizard", 108}, {"Mechanic", 124},
@@ -4415,6 +4417,7 @@ static void DrawSummonTab(int which) {
                 if (!FindTownNpc(399, nullptr)) SummonNpc(399, false, true);
             } else {
                 SummonNpc(entries[i].id, is_town, is_boss);
+                if (entries[i].id == 368) g_world_action = 25;   // tao hang moi cho ong ban dao
             }
         };
         if (hs) {
@@ -6431,11 +6434,13 @@ static const char* FindHelp(const char* label) {
         if (!strcmp(e[0], label)) return e[1];
     return nullptr;
 }
-static void HelpIcon(ImDrawList* dl, ImVec2 c) {
-    dl->AddCircleFilled(c, 11.0f, IM_COL32(255, 205, 80, 235), 20);
-    ImU32 dark = IM_COL32(40, 30, 10, 255);
-    dl->AddLine(ImVec2(c.x, c.y - 6.0f), ImVec2(c.x, c.y + 2.0f), dark, 3.0f);
-    dl->AddCircleFilled(ImVec2(c.x, c.y + 6.0f), 1.9f, dark, 8);
+static void HelpIcon(ImDrawList* dl, ImVec2 c) {   // vong tron + dau hoi, trang trong nhu menu
+    ImU32 col = IM_COL32(255, 255, 255, 190);
+    dl->AddCircle(c, 10.5f, col, 28, 1.8f);
+    dl->PathArcTo(ImVec2(c.x, c.y - 2.4f), 3.4f, 3.14159f, 6.9f, 14);       // phan cong phia tren
+    dl->PathBezierCubicCurveTo(ImVec2(c.x + 1.2f, c.y + 1.2f), ImVec2(c.x, c.y + 1.2f), ImVec2(c.x, c.y + 3.0f), 8);
+    dl->PathStroke(col, 0, 1.8f);
+    dl->AddCircleFilled(ImVec2(c.x, c.y + 6.0f), 1.3f, col, 8);
 }
 // hop ghi chu giua menu; cham bat ky dau de dong
 static void DrawHelpBox() {
@@ -6444,14 +6449,13 @@ static void DrawHelpBox() {
     ImFont* font = g_font_bold ? g_font_bold : ImGui::GetFont();
     float w = fminf(430.0f, g_menu_rect[2] - g_menu_rect[0] - 30.0f), fs = 20.0f;
     ImVec2 body = font->CalcTextSizeA(fs, 100000.0f, w - 32.0f, g_help_text);
-    float h = body.y + 92.0f;
+    float h = body.y + 66.0f;
     ImVec2 a((g_menu_rect[0] + g_menu_rect[2] - w) * 0.5f, (g_menu_rect[1] + g_menu_rect[3] - h) * 0.5f), b(a.x + w, a.y + h);
     dl->AddRectFilled(a, b, IM_COL32(16, 20, 34, 248), 14.0f);
     dl->AddRect(a, b, IM_COL32(255, 255, 255, 150), 14.0f, 0, 1.4f);
     HelpIcon(dl, ImVec2(a.x + 27.0f, a.y + 27.0f));
-    dl->AddText(font, fs, ImVec2(a.x + 46.0f, a.y + 17.0f), IM_COL32(255, 215, 110, 255), g_help_title);
+    dl->AddText(font, fs, ImVec2(a.x + 46.0f, a.y + 17.0f), IM_COL32(255, 255, 255, 255), g_help_title);
     dl->AddText(font, fs, ImVec2(a.x + 16.0f, a.y + 50.0f), IM_COL32(255, 255, 255, 255), g_help_text, nullptr, w - 32.0f);
-    dl->AddText(font, 15.0f, ImVec2(a.x + 16.0f, b.y - 26.0f), IM_COL32(180, 190, 215, 255), "Tap to close");
 }
 
 static bool CustomCheckbox(const char* label, bool* v) {
