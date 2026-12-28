@@ -136,6 +136,7 @@ static volatile int g_build_x = 0, g_build_y = 0;    // o goc tren trai
 static volatile int g_build_cmd = 0;                  // 1 bat xem truoc, 2 xay, 3 hoan tac
 static volatile int g_build_left = 0;                 // so o con dang xay
 static volatile bool g_build_can_undo = false;
+static volatile int g_build_blocked = 0, g_build_missing = 0;
 static float g_build_panel[4] = {0, 0, 0, 0};         // khung bang Build
 static float g_build_box[4] = {0, 0, 0, 0};           // khung nha tren man hinh (de keo)
 static volatile float g_fx_x = 0.0f, g_fx_y = 0.0f;   // tam nhan vat (toa do the gioi)
@@ -5268,167 +5269,118 @@ static bool IgnoredAI(void* npc, void* method) {
     return true;
 }
 
-// ===== BUILD: ban ve khung nha (43 x 39 o) =====
-// G gach xam, T go, D go den (mai), B cot go, F san go, / bac thang
-// tuong: P trang, S gach xam, W go, R go den
+// ===== BUILD: nha 31 x 21, doi xung, 4 phong =====
+// G gach xam, T go, D ngoi mai, F san go (lo len tang); tuong: P trang, W go, N kinh
 static const char* const kHouseTiles[] = {
-    "..........................TTT..............",
-    ".T...............hDDDDDDDDDDDDDDDDDDb......",
-    ".T...............TDDDDDDDTBTDDDDDDDDD......",
-    ".T...............TDDDDDDT.B.TDDDDDDDD......",
-    ".TDDDDDDDDDDDDDDDDDDDDDT..B..TDDDDDDD......",
-    ".TDDDDDDDDDDDDDDDDDDDDT...B....TDDDDD......",
-    ".TDDDDDDDDDDDDDDDDDDDT....B.....TDDDD......",
-    ".T...............TDDDDDDDDDDDbFFFFFFD......",
-    "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT....",
-    "....B...B...B.....B..B...B...B..B...B......",
-    "....B...B...B.....B..B...B...BFFFFFFB......",
-    "....B...B...B.....B..B...B...B..B...B......",
-    "....B...B...B.....B..B...B...B..B...B......",
-    "....B...B...B.....B..B...B...B..B...B......",
-    "....B...B...B.....B..B...B...B..B...B......",
-    "....B..FFFFFFFFFFFB..B...B...B..B...B......",
-    ".QQQQQQQQQQQQQQQQQQQQFFFFFFQ/QQQQQQQQQ.....",
-    ".GGGGGGGG...B......GGGGG.../.....BGGGG.....",
-    "....B...B...B............./B.TTTTB.GGFTTTT.",
-    "....B...B...B......GGG.../.B.....B.GGG.....",
-    "....B...B...B......GG.../..B.....B.GGG.....",
-    "....B...B...B...FFFG.../...B.....B.GGG.....",
-    "....B...B...B.......B./....B.....B.........",
-    "....B...B...B.......B/.....B.....B.........",
-    "....B...B...B......./......B.....B.........",
-    "QQQQQQQQQQQQQQQQQQQQQQQFFFFFFFF/QQQQQQQQQQ.",
-    "GGGGGGGGGGGGGGGGGGGGGGGFFFFFFF/GGGGGGGGGGG.",
-    "GGGGGGGG....B.......B......../.B..GGGGGGGG.",
-    "..GGGG......B.......B......./..B....GG.....",
-    "..GGGG......B.......B....../...B....GG.....",
-    ".....B......B.......B...../....B....B......",
-    ".....B......B.......B..../.....B....B......",
-    ".....B......B.......B.../......B....B......",
-    "..GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG....",
-    "..GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG....",
-    "..GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG....",
-    ".....B......B.......B.......B.......B......",
-    ".....B......B.......B.......B.......B......",
-    ".....B......B.......B.......B.......B......",
+    "..............DDD..............",
+    "............DD...DD............",
+    "..........DD.......DD..........",
+    "........DD...........DD........",
+    "......DD...............DD......",
+    "....DD...................DD....",
+    "..DD.......................DD..",
+    "TTTTTTTTTTTTTTTTTTTTTTTTFFTTTTT",
+    "..T............T............T..",
+    "..T............T............T..",
+    "..T............T............T..",
+    "..T............T............T..",
+    "..T............T............T..",
+    ".GGGGGGGGGGGGGGGGGGGGGGGGGFFGG.",
+    "..T............T............T..",
+    "..T............T............T..",
+    "...............................",
+    "...............................",
+    "...............................",
+    ".GGGGGGGGGGGGGGGGGGGGGGGGGGGGG.",
+    "..GGGGGGGGGGGGGGGGGGGGGGGGGGG..",
 };
 static const char* const kHouseWalls[] = {
-    "...........................................",
-    ".....L.LL.L.......RRRRRRRRRRRRRRRRRRR......",
-    "....LL..LL........RRRRRRRRPRRRRRRRRRR......",
-    "....LLLLLLL.......RRRRRRRPPPRRRRRRRRR......",
-    ".RRL.L....L.RRRRRRRRRRRRPPPPPRRRRRRRR......",
-    ".RRRRRRRLLLLRRRRRRRRRRRPPPPPPPPRRRRRR......",
-    ".RRRRRRRLLL.RRRRRRRRRRPPPPPPPPPPRRRRR......",
-    ".RRRRRRR..LLRRRRRRRRRPPPPPPPPPPPPRRRR......",
-    ".RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR......",
-    ".................WWWPPPPPPPPPPPPPPPP.......",
-    ".................WWWPPPPPPPPPPPPPPPP.......",
-    ".................WWWPPPPPPPPPPNNNNNN.......",
-    ".................WWWPPPPPPPPPPNNNNNN.......",
-    ".................WWWPPPPPPPPPPNNNNNN.......",
-    ".LL..............WWWPPPPPPPPPPNNNNNN.......",
-    "LLLL.............WWWPPPPPPPPPPPPPPPP.......",
-    ".LLL.............WWWPPPPPPPPPPPPPPPP.......",
-    "LGGGGGGGGGGGGSSSSSSSSWWWWPPPPPPPPPPP.......",
-    ".GGGGGGGGGGGGSSSSSSSSWWWWPPPPPPPPPPP.......",
-    "LGGGGGGGGGGGGSSSSSSSSWWWWPPPPPPPPPPP.......",
-    ".GGGGGGGGGGGGSSSSSSSSWWWWPPPPPPPPPPP.......",
-    ".GGGGGGGGGGGGSSSSSSSSWWWWPPPPPPPPPPP.......",
-    ".GGGGGGGGGGGGSSSSSSSSWWWWPPPPPPPPPPP.......",
-    ".GGGGGGGGGGGGSSSSSSSSWWWWPPPPPPPPPPP..EEEE.",
-    ".GGGGGGGGGGGGSSSSSSSSWWWWPPPPPPPPPPP..EEEE.",
-    ".GGGGGGGGGGGGSSSSSSSSWWWWPPPPPPPPPPP..EEEE.",
-    "L....PPPPPPPPPPPPPPPPSSSSSSSSSSSSSSSS......",
-    "L....PPPPPPPPPPPPPPPPSSSSSSSSSSSSSSS.L.LLL.",
-    "L.LLLLPPPPPPPPPPPPPPPSSSSSSSSSSSSSSSLLLLLL.",
-    "L.LLLLPPPPPPPPPPPPPPPSSSSSSSSSSSSSSSLL.LL..",
-    "L...L.PPPPPPPPPPPPPPPSSSSSSSSSSSSSSSS......",
-    ".LL.LLPPPPPPPPPPPPPPPSSSSSSSSSSSSSSSS......",
-    ".....PPPPPPPPPPPPPPPPSSSSSSSSSSSSSSSS......",
-    ".....PPPPPPPPPPPPPPPPSSSSSSSSSSSSSSSS......",
-    "...........................................",
-    "...........................................",
-    "...........................................",
-    "...........................................",
-    "...........................................",
+    "...............................",
+    "..............WWW..............",
+    "............WWWWWWW............",
+    "..........WWWWNNNWWWW..........",
+    "........WWWWWWNNNWWWWWW........",
+    "......WWWWWWWWNNNWWWWWWWW......",
+    "....WWWWWWWWWWWWWWWWWWWWWWW....",
+    "...............................",
+    "..WWPPPPPPPPPPWWWPPPPPPPPPPWW..",
+    "..WWPPPPPPPPNNWWWPPPPPPPPPPWW..",
+    "..WWPPPPPPPPNNWWWPPPPPPPPPPWW..",
+    "..WWWWWWWWWWNNWWWWWWWWWWWWWWW..",
+    "..WWWWWWWWWWWWWWWWWWWWWWWWWWW..",
+    "...............................",
+    "..WWPPPPPPPPPPWWWPPPPPPPPNNWW..",
+    "..WWPPPPPPPPPPWWWPPPPPPPPNNWW..",
+    "..WWPPPPPPPPPPWWWPPPPPPPPNNWW..",
+    "..WWWWWWWWWWWWWWWWWWWWWWWWWWW..",
+    "..WWWWWWWWWWWWWWWWWWWWWWWWWWW..",
+    "...............................",
+    "...............................",
 };
-struct HouseItem { short item; signed char x, y, w, h; char mode; };   // mode: f dat san, h treo, p cay trong chau (item = kieu cay)
+struct HouseItem { short item; signed char x, y, w, h, dir; };   // x, y = goc tren trai cua khung do vat
 static const HouseItem kHouseItems[] = {
-    {1704, 6, 32, 1, 2, 'f'},   // GoldenChair
-    {32, 8, 32, 3, 2, 'f'},   // WoodenTable
-    {2151, 9, 30, 2, 2, 'f'},   // GoldenCandelabra
-    {4430, 13, 32, 2, 3, 'f'},   // PottedForestCedar
-    {3364, 15, 32, 3, 2, 'f'},   // Fireplace
-    {31, 15, 30, 1, 1, 'f'},   // Bottle
-    {2133, 19, 32, 1, 3, 'f'},   // GoldenLamp
-    {2137, 21, 32, 3, 4, 'f'},   // GoldenBookcase
-    {3885, 29, 32, 2, 2, 'f'},   // GoldenChest
-    {5221, 32, 28, 3, 3, 'h'},   // MorningHunt
-    {2151, 33, 32, 2, 2, 'f'},   // GoldenCandelabra
-    {2133, 36, 32, 1, 3, 'f'},   // GoldenLamp
-    {2143, 15, 27, 3, 3, 'h'},   // GoldenChandelier
-    {1716, 3, 24, 3, 2, 'f'},   // GoldenTable
-    {5008, 4, 22, 1, 1, 'f'},   // TeaKettle
-    {2405, 9, 24, 3, 2, 'f'},   // GoldenSofa
-    {2137, 13, 24, 3, 4, 'f'},   // GoldenBookcase
-    {2405, 17, 24, 3, 2, 'f'},   // GoldenSofa
-    {149, 16, 20, 1, 1, 'f'},   // Book
-    {149, 17, 20, 1, 1, 'f'},   // Book
-    {149, 18, 20, 1, 1, 'f'},   // Book
-    {2389, 28, 24, 3, 2, 'f'},   // GoldenDresser
-    {2151, 28, 22, 2, 2, 'f'},   // GoldenCandelabra
-    {1720, 31, 24, 4, 2, 'f'},   // GoldenBed
-    {337, 29, 19, 1, 3, 'h'},   // RedBanner
-    {337, 32, 19, 1, 3, 'h'},   // RedBanner
-    {2143, 9, 17, 3, 3, 'h'},   // GoldenChandelier
-    {3215, 5, 15, 1, 1, 'f'},   // DayBloomPlanterBox
-    {3215, 6, 15, 1, 1, 'f'},   // DayBloomPlanterBox
-    {3215, 7, 15, 1, 1, 'f'},   // DayBloomPlanterBox
-    {3216, 9, 15, 1, 1, 'f'},   // MoonglowPlanterBox
-    {3216, 10, 15, 1, 1, 'f'},   // MoonglowPlanterBox
-    {3216, 11, 15, 1, 1, 'f'},   // MoonglowPlanterBox
-    {3222, 13, 15, 1, 1, 'f'},   // FireBlossomPlanterBox
-    {3222, 14, 15, 1, 1, 'f'},   // FireBlossomPlanterBox
-    {3222, 15, 15, 1, 1, 'f'},   // FireBlossomPlanterBox
-    {2448, 18, 11, 2, 3, 'h'},   // SwordfishTrophy
-    {2444, 22, 11, 3, 3, 'h'},   // CompassRose
-    {2446, 26, 11, 3, 3, 'h'},   // GoldfishTrophy
-    {1716, 22, 15, 3, 2, 'f'},   // GoldenTable
-    {356, 23, 13, 1, 1, 'f'},   // Bowl
-    {337, 30, 11, 1, 3, 'h'},   // RedBanner
-    {337, 35, 11, 1, 3, 'h'},   // RedBanner
-    {2147, 22, 9, 1, 2, 'h'},   // GoldenLantern
-    {2147, 31, 9, 1, 2, 'h'},   // GoldenLantern
-    {2147, 1, 9, 1, 2, 'h'},   // GoldenLantern
-    {2147, 15, 9, 1, 2, 'h'},   // GoldenLantern
-    {171, 39, 19, 2, 2, 'h'},   // Sign
-    {0, 5, 14, 1, 1, 'p'},
-    {0, 7, 14, 1, 1, 'p'},
-    {1, 9, 14, 1, 1, 'p'},
-    {1, 11, 14, 1, 1, 'p'},
-    {6, 13, 14, 1, 1, 'p'},
-    {6, 15, 14, 1, 1, 'p'},
+    {25, 2, 16, 1, 3, -1},   // WoodenDoor
+    {25, 15, 16, 1, 3, -1},   // WoodenDoor
+    {25, 28, 16, 1, 3, -1},   // WoodenDoor
+    {1704, 4, 17, 1, 2, 1},   // GoldenChair
+    {32, 5, 17, 3, 2, -1},   // WoodenTable
+    {1704, 8, 17, 1, 2, -1},   // GoldenChair
+    {2143, 7, 14, 3, 3, -1},   // GoldenChandelier
+    {2137, 11, 15, 3, 4, -1},   // GoldenBookcase
+    {3364, 17, 17, 3, 2, -1},   // Fireplace
+    {2444, 17, 14, 3, 3, -1},   // CompassRose
+    {1704, 21, 17, 1, 2, 1},   // GoldenChair
+    {32, 22, 17, 3, 2, -1},   // WoodenTable
+    {2147, 23, 14, 1, 2, -1},   // GoldenLantern
+    {3885, 25, 17, 2, 2, -1},   // GoldenChest
+    {1720, 4, 11, 4, 2, 1},   // GoldenBed
+    {2444, 4, 8, 3, 3, -1},   // CompassRose
+    {337, 8, 8, 1, 3, -1},   // RedBanner
+    {2389, 9, 11, 3, 2, -1},   // GoldenDresser
+    {2143, 9, 8, 3, 3, -1},   // GoldenChandelier
+    {1704, 13, 11, 1, 2, -1},   // GoldenChair
+    {1704, 17, 11, 1, 2, 1},   // GoldenChair
+    {32, 18, 11, 3, 2, -1},   // WoodenTable
+    {1704, 21, 11, 1, 2, -1},   // GoldenChair
+    {2446, 18, 8, 3, 3, -1},   // GoldfishTrophy
+    {2147, 22, 8, 1, 2, -1},   // GoldenLantern
+    {2137, 23, 9, 3, 4, -1},   // GoldenBookcase
+    {2147, 15, 1, 1, 2, -1},   // GoldenLantern
+    {3885, 8, 5, 2, 2, -1},   // GoldenChest
+    {2405, 19, 5, 3, 2, -1},   // GoldenSofa
+    {2147, 1, 8, 1, 2, -1},   // GoldenLantern
+    {2147, 29, 8, 1, 2, -1},   // GoldenLantern
 };
-static const int HOUSE_W = 43, HOUSE_H = 39;
-static uint8_t g_house_blocked[HOUSE_H][HOUSE_W];    // 1: cho do da co gach / tuong
-static uint8_t g_house_placed[HOUSE_H][HOUSE_W];     // bit1 gach, bit2 tuong do mod dat
+static const int HOUSE_W = 31, HOUSE_H = 21;
+static const int HOUSE_ITEMS = (int)(sizeof(kHouseItems) / sizeof(kHouseItems[0]));
+static uint8_t g_house_blocked[HOUSE_H][HOUSE_W];    // 1: cho do dang bi vuong
+static uint8_t g_house_placed[HOUSE_H][HOUSE_W];     // 1 khoi, 2 tuong, 4 do vat
 static int g_placed_x = 0, g_placed_y = 0;
 
 static int HouseTileId(char c) {
-    switch (c) { case 'G': return 38; case 'T': case 'h': case 'i': return 30; case 'D': case 'a': case 'b': return 313; case 'Q': return 39; case 'B': return 124;
-                 case 'F': case '/': return 19; default: return -1; }
+    switch (c) { case 'G': return 38; case 'T': return 30; case 'D': return 313; case 'F': return 19; default: return -1; }
 }
 static int HouseWallId(char c) {
-    switch (c) { case 'P': return 142; case 'S': return 5; case 'W': return 4; case 'R': return 41;
-                 case 'N': return 21; case 'G': return 88; case 'E': return 106; case 'L': return 60; default: return 0; }
+    switch (c) { case 'P': return 142; case 'W': return 4; case 'N': return 21; default: return 0; }
 }
+static int TileTypeAt(int32_t x, int32_t y);
 static int WallAt(int32_t x, int32_t y) {
     if (!g_il2_base || x < 5 || y < 5) return 0;
     int32_t h = ((int32_t (*)(int32_t, int32_t, void*))(g_il2_base + 0x15EDEE8ULL))(x, y, nullptr);
     return ((uint16_t (*)(int32_t*, void*))(g_il2_base + 0x16D8758ULL))(&h, nullptr);
 }
-static int TileTypeAt(int32_t x, int32_t y);
+// co cay, hoa, day leo, chum nho: duoc don tu dong truoc khi xay
+static bool IsSmallPlant(int ty) {
+    static const int plants[] = {3, 20, 24, 52, 61, 62, 71, 73, 74, 82, 83, 84, 110, 113, 115, 185, 186, 187, 201, 205, 233, 324, 637};
+    for (int v : plants) if (v == ty) return true;
+    return false;
+}
+static bool CellWanted(int i, int j) {
+    if (kHouseTiles[j][i] != '.') return true;
+    for (const HouseItem& it : kHouseItems)
+        if (i >= it.x && i < it.x + it.w && j >= it.y && j < it.y + it.h) return true;
+    return false;
+}
 
 // o gach (createTile) va kieu dang (placeStyle) cua mot vat pham, doc tu ContentSamples
 static bool ItemPlaceInfo(int32_t id, int32_t* tile, int32_t* style) {
@@ -5457,75 +5409,81 @@ static bool ItemPlaceInfo(int32_t id, int32_t* tile, int32_t* style) {
     return false;
 }
 
-// dat 1 do vat: thu cac diem neo trong khung cua no cho toi khi game nhan
-static void PlaceHouseItem(const HouseItem& it) {
+// do vat nam dung het khung cua no chua
+static bool ItemExact(const HouseItem& it, int tile) {
+    for (int j = 0; j < it.h; j++)
+        for (int i = 0; i < it.w; i++) {
+            int ty = TileTypeAt(g_placed_x + it.x + i, g_placed_y + it.y + j);
+            if (ty != tile && !(tile == 10 && ty == 11)) return false;   // 11 = cua dang mo
+        }
+    return true;
+}
+
+// thu tung diem neo; dat lech thi go ra va thu diem khac
+static bool PlaceHouseItem(const HouseItem& it) {
     int32_t tile = -1, style = 0;
-    if (it.mode == 'p') {                       // cay hoa trong chau: khong qua vat pham
-        int x = g_placed_x + it.x, y = g_placed_y + it.y;
-        if (TileTypeAt(x, y) >= 0) return;
-        ((uint8_t (*)(int32_t, int32_t, int32_t, uint8_t, uint8_t, int32_t, int32_t, void*))(g_il2_base + 0x1718364ULL))
-            (x, y, 83, 1, 0, -1, it.item, nullptr);
-        if (TileTypeAt(x, y) == 83) g_house_placed[it.y][it.x] |= 1;
-        return;
-    }
-    if (!ItemPlaceInfo(it.item, &tile, &style)) return;
-    int x = g_placed_x + it.x, y = g_placed_y + it.y;
-    int top = it.mode == 'f' ? y - it.h + 1 : y;
-    bool empty[8][8] = {};
-    for (int a = 0; a < 6; a++)
-        for (int b = 0; b < 6; b++) empty[a][b] = TileTypeAt(x - 1 + a, top - 1 + b) < 0;
+    if (!ItemPlaceInfo(it.item, &tile, &style)) return false;
+    if (ItemExact(it, tile)) return true;
     auto object = (uint8_t (*)(int32_t, int32_t, int32_t, uint8_t, int32_t, int32_t, int32_t, int32_t, void*))(g_il2_base + 0x184517CULL);
     auto chest = (int32_t (*)(int32_t, int32_t, uint16_t, uint8_t, int32_t, void*))(g_il2_base + 0x17F5614ULL);
     auto single = (uint8_t (*)(int32_t, int32_t, int32_t, uint8_t, uint8_t, int32_t, int32_t, void*))(g_il2_base + 0x1718364ULL);
-    bool done = false;
-    for (int dy = 0; dy < it.h && !done; dy++)
-        for (int k = 0; k <= it.w && !done; k++) {
-            int ax = x + (k == 0 ? it.w / 2 : k - 1), ay = it.mode == 'f' ? y - dy : y + dy;
-            if (tile == 21) chest(ax, ay, (uint16_t)tile, 0, style, nullptr);   // ruong can du lieu ruong rieng
-            else if (it.w == 1 && it.h == 1) single(ax, ay, tile, 1, 0, -1, style, nullptr);
-            else object(ax, ay, tile, 1, style, 0, -1, -1, nullptr);
-            for (int a = 0; a < 6; a++)
-                for (int b = 0; b < 6; b++)
-                    if (empty[a][b] && TileTypeAt(x - 1 + a, top - 1 + b) == tile) done = true;
+    auto kill = (void (*)(int32_t, int32_t, uint8_t, uint8_t, uint8_t, void*))(g_il2_base + 0x1733398ULL);
+    int x = g_placed_x + it.x, top = g_placed_y + it.y;
+    bool hanging = it.y > 0 && kHouseTiles[it.y - 1][it.x + it.w / 2] != '.';
+    for (int a = 0; a < it.h; a++)
+        for (int b = 0; b < it.w; b++) {
+            int dx = (it.w / 2 + b) % it.w;                        // giua truoc
+            int dy = hanging ? a : it.h - 1 - a;                   // treo: tren truoc; dat san: day truoc
+            bool empty[8][8] = {};
+            for (int p = 0; p < 6; p++)
+                for (int q = 0; q < 6; q++) empty[p][q] = TileTypeAt(x - 1 + p, top - 1 + q) < 0;
+            if (tile == 21) chest(x + dx, top + dy, (uint16_t)tile, 0, style, nullptr);
+            else if (tile == 10) single(x + dx, top + dy, tile, 1, 0, -1, style, nullptr);
+            else object(x + dx, top + dy, tile, 1, style, 0, -1, it.dir, nullptr);
+            if (ItemExact(it, tile)) return true;
+            for (int p = 0; p < 6; p++)
+                for (int q = 0; q < 6; q++)
+                    if (empty[p][q] && TileTypeAt(x - 1 + p, top - 1 + q) == tile)
+                        kill(x - 1 + p, top - 1 + q, 0, 0, 1, nullptr);
         }
-    // nho cac o vua sinh ra de Undo go duoc
-    for (int a = 0; a < 6; a++)
-        for (int b = 0; b < 6; b++) {
-            int i = it.x - 1 + a, j = top - g_placed_y - 1 + b;
-            if (i >= 0 && j >= 0 && i < HOUSE_W && j < HOUSE_H && empty[a][b] && TileTypeAt(x - 1 + a, top - 1 + b) == tile)
-                g_house_placed[j][i] |= 1;
-        }
+    return false;
 }
 
 // goi moi tick game
 static void BuildTick() {
-    static int pass = 0, row = 0, column = 0, mask_wait = 0, item_next = 0;
+    static int stage = 0, cursor = 0, round_no = 0, mask_wait = 0, missing = 0;
     static bool building = false;
     void* me = GetLocalPlayer();
     if (!me || !g_il2_base || IsInGameMenu()) { building = false; g_build_left = 0; g_build_preview = false; return; }
     int mx = ReadStaticI32Field(g_main_maxtilesx_field, 8400), my = ReadStaticI32Field(g_main_maxtilesy_field, 2400);
+    auto killTile = (void (*)(int32_t, int32_t, uint8_t, uint8_t, uint8_t, void*))(g_il2_base + 0x1733398ULL);
+    auto killWall = (void (*)(int32_t, int32_t, uint8_t, void*))(g_il2_base + 0x1888040ULL);
     int cmd = g_build_cmd;
     g_build_cmd = 0;
-    if (cmd == 1 && !building) {                       // dat ban xem truoc canh nhan vat, day nha ngang chan
+    if (cmd == 1 && !building) {                       // day nha nam ngay TREN mat dat, ben phai nhan vat
         V2 pos = {0.0f, 0.0f};
         if (g_player_pos_field && ReadF2(me, g_player_pos_field, &pos)) {
             g_build_x = (int)(pos.x / 16.0f) + 3;
-            g_build_y = (int)((pos.y + 42.0f) / 16.0f) - HOUSE_H + 1;
+            g_build_y = (int)((pos.y + 42.0f) / 16.0f) - HOUSE_H;
             g_build_preview = true;
+            g_build_can_undo = false;
             mask_wait = 0;
         }
-    } else if (cmd == 2 && g_build_preview && !building) {
-        building = true; pass = row = column = item_next = 0;
+    } else if (cmd == 2 && g_build_preview && !building && g_build_blocked == 0) {
+        building = true; stage = cursor = round_no = missing = 0;
         g_placed_x = g_build_x; g_placed_y = g_build_y;
         memset(g_house_placed, 0, sizeof(g_house_placed));
         g_build_preview = false;
         g_build_can_undo = false;
-    } else if (cmd == 3 && g_build_can_undo && !building) {   // chi go nhung o mod da dat
-        auto killTile = (void (*)(int32_t, int32_t, uint8_t, uint8_t, uint8_t, void*))(g_il2_base + 0x1733398ULL);
-        auto killWall = (void (*)(int32_t, int32_t, uint8_t, void*))(g_il2_base + 0x1888040ULL);
-        for (int j = 0; j < HOUSE_H; j++)
+        for (int j = 0; j < HOUSE_H; j++)              // don co cay
             for (int i = 0; i < HOUSE_W; i++)
-                if (g_house_placed[j][i] & 1) killTile(g_placed_x + i, g_placed_y + j, 0, 0, 1, nullptr);
+                if (CellWanted(i, j) && IsSmallPlant(TileTypeAt(g_placed_x + i, g_placed_y + j)))
+                    killTile(g_placed_x + i, g_placed_y + j, 0, 0, 1, nullptr);
+    } else if (cmd == 3 && g_build_can_undo && !building) {   // go do vat truoc, roi khoi, roi tuong
+        for (int want : {4, 1})
+            for (int j = 0; j < HOUSE_H; j++)
+                for (int i = 0; i < HOUSE_W; i++)
+                    if (g_house_placed[j][i] & want) killTile(g_placed_x + i, g_placed_y + j, 0, 0, 1, nullptr);
         for (int j = 0; j < HOUSE_H; j++)
             for (int i = 0; i < HOUSE_W; i++)
                 if (g_house_placed[j][i] & 2) killWall(g_placed_x + i, g_placed_y + j, 0, nullptr);
@@ -5533,51 +5491,64 @@ static void BuildTick() {
     }
 
     if (g_build_preview && --mask_wait <= 0) {         // danh dau o bi vuong
-        mask_wait = 6;
+        mask_wait = 8;
+        int count = 0;
         for (int j = 0; j < HOUSE_H; j++)
             for (int i = 0; i < HOUSE_W; i++) {
                 int x = g_build_x + i, y = g_build_y + j;
                 uint8_t b = 0;
-                if (x < 10 || y < 10 || x >= mx - 10 || y >= my - 10) b = 1;
-                else if (kHouseTiles[j][i] != '.') b = TileTypeAt(x, y) >= 0;
-                else if (kHouseWalls[j][i] != '.') b = WallAt(x, y) != 0;
+                bool wanted = CellWanted(i, j), wall = kHouseWalls[j][i] != '.';
+                if (x < 10 || y < 10 || x >= mx - 10 || y >= my - 10) b = wanted || wall;
+                else {
+                    int ty = TileTypeAt(x, y);
+                    if (wanted && ty >= 0 && !IsSmallPlant(ty)) b = 1;
+                    if (wall && WallAt(x, y) != 0) b = 1;
+                }
                 g_house_blocked[j][i] = b;
+                count += b;
             }
+        g_build_blocked = count;
     }
     if (!building) return;
 
-    // xay dan moi tick: tuong -> gach (duoi len) -> cot -> san va bac thang
+    // moi vong: 0 tuong, 1 khoi dac, 2 san go, 3 do vat. Lam 3 vong de bu cho nao con thieu
     auto placeTile = (uint8_t (*)(int32_t, int32_t, int32_t, uint8_t, uint8_t, int32_t, int32_t, void*))(g_il2_base + 0x1718364ULL);
     auto placeWall = (void (*)(int32_t, int32_t, int32_t, uint8_t, void*))(g_il2_base + 0x18D5E58ULL);
-    auto slope = (uint8_t (*)(int32_t, int32_t, int32_t, uint8_t, uint8_t, void*))(g_il2_base + 0x17447E8ULL);
-    int budget = 40;
-    while (budget > 0 && pass < 4) {
-        int i = column, j = HOUSE_H - 1 - row;
-        char c = kHouseTiles[j][i], wc = kHouseWalls[j][i];
-        int x = g_placed_x + i, y = g_placed_y + j;
-        bool inside = x >= 10 && y >= 10 && x < mx - 10 && y < my - 10;
-        if (inside && pass == 0 && wc != '.' && WallAt(x, y) == 0) {
-            placeWall(x, y, HouseWallId(wc), 1, nullptr);
-            if (WallAt(x, y) != 0) g_house_placed[j][i] |= 2;
-            budget--;
-        }
-        bool turn = (pass == 1 && (c == 'G' || c == 'T' || c == 'D' || c == 'a' || c == 'b' || c == 'h' || c == 'i' || c == 'Q')) || (pass == 2 && c == 'B') ||
-                    (pass == 3 && (c == 'F' || c == '/'));
-        if (inside && turn && TileTypeAt(x, y) < 0) {
-            placeTile(x, y, HouseTileId(c), 1, 0, -1, 0, nullptr);
-            if (TileTypeAt(x, y) >= 0) {
-                g_house_placed[j][i] |= 1;
-                if (c == '/' || c == 'a' || c == 'h') slope(x, y, 2, 1, 1, nullptr);
-                if (c == 'b' || c == 'i') slope(x, y, 1, 1, 1, nullptr);
+    if (stage < 3) {
+        for (int budget = 45; budget > 0 && cursor < HOUSE_W * HOUSE_H; cursor++) {
+            int i = cursor % HOUSE_W, j = HOUSE_H - 1 - cursor / HOUSE_W;   // tu duoi len
+            char c = kHouseTiles[j][i], wc = kHouseWalls[j][i];
+            int x = g_placed_x + i, y = g_placed_y + j;
+            if (stage == 0 && wc != '.' && WallAt(x, y) != HouseWallId(wc)) {
+                placeWall(x, y, HouseWallId(wc), 1, nullptr);
+                if (WallAt(x, y) == HouseWallId(wc)) g_house_placed[j][i] |= 2;
+                else if (round_no == 2) missing++;
+                budget--;
             }
-            budget--;
+            bool turn = (stage == 1 && c != '.' && c != 'F') || (stage == 2 && c == 'F');
+            if (turn && TileTypeAt(x, y) != HouseTileId(c)) {
+                if (TileTypeAt(x, y) < 0) placeTile(x, y, HouseTileId(c), 1, 0, -1, 0, nullptr);
+                if (TileTypeAt(x, y) == HouseTileId(c)) g_house_placed[j][i] |= 1;
+                else if (round_no == 2) missing++;
+                budget--;
+            }
         }
-        if (++column >= HOUSE_W) { column = 0; if (++row >= HOUSE_H) { row = 0; pass++; } }
+        if (cursor >= HOUSE_W * HOUSE_H) { cursor = 0; stage++; }
+    } else if (cursor < HOUSE_ITEMS) {                 // moi tick 1 mon
+        const HouseItem& it = kHouseItems[cursor++];
+        if (PlaceHouseItem(it)) {
+            for (int j = 0; j < it.h; j++)
+                for (int i = 0; i < it.w; i++) g_house_placed[it.y + j][it.x + i] |= 4;
+        } else if (round_no == 2) missing++;
+    } else {
+        cursor = 0; stage = 0;
+        if (++round_no >= 3) {
+            building = false;
+            g_build_missing = missing;
+            g_build_can_undo = true;
+        }
     }
-    const int items = (int)(sizeof(kHouseItems) / sizeof(kHouseItems[0]));
-    if (pass >= 4 && item_next < items) PlaceHouseItem(kHouseItems[item_next++]);   // moi tick 1 mon
-    g_build_left = (4 - pass) * HOUSE_W * HOUSE_H + (items - item_next);
-    if (pass >= 4 && item_next >= items) { building = false; g_build_left = 0; g_build_can_undo = true; }
+    g_build_left = building ? 1 : 0;
 }
 
 // ===== DOC GACH =====
@@ -7127,8 +7098,7 @@ static void DrawBuildUI() {
     if (g_build_preview) {
         V2 cam = GetCam(), z = GetZoom();
         float zx = z.x > 0.01f ? z.x : 1.0f, zy = z.y > 0.01f ? z.y : 1.0f;
-        // keo ban xem truoc: bat dau cham trong khung nha
-        static bool drag = false;
+        static bool drag = false;                       // keo ngoi nha
         static float ax = 0.0f, ay = 0.0f;
         static int sx = 0, sy = 0;
         float x0 = (g_build_x * 16.0f - cam.x) * zx, y0 = (g_build_y * 16.0f - cam.y) * zy;
@@ -7149,28 +7119,36 @@ static void DrawBuildUI() {
         for (int j = 0; j < HOUSE_H; j++)
             for (int i = 0; i < HOUSE_W; i++) {
                 char c = kHouseTiles[j][i], wc = kHouseWalls[j][i];
-                if (c == '.' && wc == '.') continue;
                 ImVec2 a(x0 + i * cw, y0 + j * ch), b(a.x + cw, a.y + ch);
-                bool bad = g_house_blocked[j][i] != 0;
-                if (wc != '.') dl->AddRectFilled(a, b, bad && c == '.' ? IM_COL32(255, 70, 70, 80) : IM_COL32(60, 140, 255, 70));
+                if (g_house_blocked[j][i]) { dl->AddRectFilled(a, b, IM_COL32(255, 60, 60, 170)); continue; }
+                if (wc != '.') dl->AddRectFilled(a, b, wc == 'N' ? IM_COL32(150, 230, 255, 100) : IM_COL32(60, 140, 255, 65));
                 if (c == '.') continue;
-                ImU32 col = bad ? IM_COL32(255, 60, 60, 170) : IM_COL32(70, 170, 255, 170);
-                if (c == 'B') { a.x += cw * 0.28f; b.x -= cw * 0.28f; }
-                if (c == 'F' || c == '/') b.y = a.y + ch * 0.35f;
-                dl->AddRectFilled(a, b, col);
-                dl->AddRect(a, b, IM_COL32(190, 230, 255, 150));
+                if (c == 'F') b.y = a.y + ch * 0.35f;
+                dl->AddRectFilled(a, b, IM_COL32(70, 170, 255, 175));
+                dl->AddRect(a, b, IM_COL32(190, 230, 255, 140));
             }
         for (const HouseItem& it : kHouseItems) {
-            int top = it.mode == 'h' ? it.y : it.y - it.h + 1;
-            ImVec2 a(x0 + it.x * cw, y0 + top * ch), b(a.x + it.w * cw, a.y + it.h * ch);
-            dl->AddRectFilled(a, b, IM_COL32(255, 205, 70, 60), 3.0f);
+            ImVec2 a(x0 + it.x * cw, y0 + it.y * ch), b(a.x + it.w * cw, a.y + it.h * ch);
+            dl->AddRectFilled(a, b, IM_COL32(255, 205, 70, 65), 3.0f);
             dl->AddRect(a, b, IM_COL32(255, 215, 90, 220), 3.0f, 0, 1.5f);
         }
-        dl->AddRect(ImVec2(x0, y0), ImVec2(x0 + cw * HOUSE_W, y0 + ch * HOUSE_H), IM_COL32(120, 200, 255, 200), 0.0f, 0, 2.0f);
     }
 
-    // bang rieng o mep phai, kinh mo cung tong voi menu
-    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 14.0f, io.DisplaySize.y * 0.45f), ImGuiCond_Once, ImVec2(1.0f, 0.5f));
+    // bang rieng: vi tri do mod giu, dat truoc Begin nen keo khong bi tre khung hinh
+    static ImVec2 where(-1.0f, -1.0f), grab(0.0f, 0.0f), last_size(204.0f, 300.0f);
+    static bool moving = false;
+    if (where.x < 0.0f) where = ImVec2(io.DisplaySize.x - 218.0f, io.DisplaySize.y * 0.22f);
+    if (ImGui::IsMouseClicked(0) && io.MousePos.x >= where.x && io.MousePos.x <= where.x + last_size.x &&
+        io.MousePos.y >= where.y && io.MousePos.y <= where.y + 48.0f) {
+        moving = true;
+        grab = ImVec2(io.MousePos.x - where.x, io.MousePos.y - where.y);
+    }
+    if (!ImGui::IsMouseDown(0)) moving = false;
+    if (moving) {
+        where.x = fminf(io.DisplaySize.x - last_size.x, fmaxf(0.0f, io.MousePos.x - grab.x));
+        where.y = fminf(io.DisplaySize.y - last_size.y, fmaxf(0.0f, io.MousePos.y - grab.y));
+    }
+    ImGui::SetNextWindowPos(where, ImGuiCond_Always);
     ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(0, 0, 0, 0));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14.0f, 12.0f));
@@ -7179,25 +7157,20 @@ static void DrawBuildUI() {
                                      ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
     ImDrawList* wd = ImGui::GetWindowDrawList();
     ImVec2 pos = ImGui::GetWindowPos(), size = ImGui::GetWindowSize(), end(pos.x + size.x, pos.y + size.y);
+    last_size = size;
     wd->AddRectFilled(pos, end, IM_COL32(14, 18, 32, 222), 22.0f);
-    wd->AddRectFilled(ImVec2(pos.x + 2, pos.y + 2), ImVec2(end.x - 2, pos.y + 44), IM_COL32(255, 255, 255, 16), 20.0f, ImDrawFlags_RoundCornersTop);
-    wd->AddRect(pos, end, IM_COL32(255, 255, 255, 80), 22.0f, 0, 1.4f);
+    wd->AddRectFilled(ImVec2(pos.x + 2, pos.y + 2), ImVec2(end.x - 2, pos.y + 46),
+                      IM_COL32(255, 255, 255, moving ? 45 : 16), 20.0f, ImDrawFlags_RoundCornersTop);
+    wd->AddRect(pos, end, IM_COL32(255, 255, 255, moving ? 180 : 80), 22.0f, 0, 1.4f);
     ImFont* bf = g_font_bold ? g_font_bold : ImGui::GetFont();
     const float full = 176.0f;
-    ImVec2 ts = bf->CalcTextSizeA(22.0f, 100000.0f, 0.0f, "BUILD");
     ImVec2 at = ImGui::GetCursorScreenPos();
-    wd->AddText(bf, 22.0f, ImVec2(at.x + (full - ts.x) * 0.5f, at.y), IM_COL32(150, 205, 255, 255), "BUILD");
-    for (int k = -1; k <= 1; k++)        // ba cham: cho nam de keo
-        wd->AddCircleFilled(ImVec2(at.x + full - 14.0f + k * 9.0f, at.y + 11.0f), 2.5f, IM_COL32(255, 255, 255, 150), 8);
-    // keo thanh tieu de de di chuyen bang
-    ImGui::InvisibleButton("##drag_build", ImVec2(full, 30.0f));
-    if (ImGui::IsItemActive()) {
-        float nx = fminf(io.DisplaySize.x - size.x, fmaxf(0.0f, pos.x + io.MouseDelta.x));
-        float ny = fminf(io.DisplaySize.y - size.y, fmaxf(0.0f, pos.y + io.MouseDelta.y));
-        ImGui::SetWindowPos(ImVec2(nx, ny));
-    }
+    wd->AddText(bf, 22.0f, ImVec2(at.x + 6.0f, at.y + 4.0f), IM_COL32(150, 205, 255, 255), "BUILD");
+    for (int k = -1; k <= 1; k++)
+        wd->AddCircleFilled(ImVec2(at.x + full - 16.0f + k * 9.0f, at.y + 15.0f), 2.5f, IM_COL32(255, 255, 255, 160), 8);
+    ImGui::Dummy(ImVec2(full, 34.0f));
 
-    // nut kinh; mui ten ve bang tam giac, dir: 0 len, 1 xuong, 2 trai, 3 phai
+    // nut kinh; dir: 0 len, 1 xuong, 2 trai, 3 phai
     auto glass = [&](const char* id, const char* text, ImVec2 sz, int dir, ImU32 fill) {
         ImVec2 a = ImGui::GetCursorScreenPos(), b(a.x + sz.x, a.y + sz.y);
         bool hit = ImGui::InvisibleButton(id, sz) && !UiTapBlocked();
@@ -7228,16 +7201,23 @@ static void DrawBuildUI() {
         ImGui::SameLine();
         if (glass("##right", nullptr, key, 3, plain)) g_build_x = g_build_x + 1;
         ImGui::Dummy(ImVec2(full, 2.0f));
-        if (glass("##go", "Build", ImVec2(full, 48.0f), -1, blue)) g_build_cmd = 2;
+        bool clear = g_build_blocked == 0;
+        if (glass("##go", clear ? "Build" : "Blocked", ImVec2(full, 48.0f), -1, clear ? blue : IM_COL32(220, 60, 60, 170)) && clear)
+            g_build_cmd = 2;
         if (glass("##no", "Cancel", ImVec2(full, 44.0f), -1, plain)) g_build_preview = false;
     } else if (g_build_left > 0) {
         glass("##wait", "Building...", ImVec2(full, 46.0f), -1, plain);
     } else {
+        char done[32];
+        snprintf(done, sizeof(done), g_build_missing ? "Missing %d" : "Complete", (int)g_build_missing);
+        ImVec2 s = bf->CalcTextSizeA(19.0f, 100000.0f, 0.0f, done), here = ImGui::GetCursorScreenPos();
+        wd->AddText(bf, 19.0f, ImVec2(here.x + (full - s.x) * 0.5f, here.y), 
+                    g_build_missing ? IM_COL32(255, 190, 90, 255) : IM_COL32(110, 255, 150, 255), done);
+        ImGui::Dummy(ImVec2(full, 22.0f));
         if (glass("##undo", "Undo", ImVec2(full, 48.0f), -1, blue)) g_build_cmd = 3;
         if (glass("##close", "Close", ImVec2(full, 44.0f), -1, plain)) g_build_can_undo = false;
     }
-    ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
-    g_build_panel[0] = wp.x; g_build_panel[1] = wp.y; g_build_panel[2] = wp.x + ws.x; g_build_panel[3] = wp.y + ws.y;
+    g_build_panel[0] = pos.x; g_build_panel[1] = pos.y; g_build_panel[2] = end.x; g_build_panel[3] = end.y;
     ImGui::End();
     ImGui::PopStyleVar(2);
     ImGui::PopStyleColor(2);
@@ -7248,6 +7228,10 @@ static void DrawMenu() {
     ImGui::SetNextWindowPos(ImVec2(60, 110), ImGuiCond_FirstUseEver);
     // v3.35: NoMove — menu CO DINH tuyet doi; chi di chuyen khi keo thanh tieu de
     // (truoc day keo vuot vao vung trong cung lam ImGui tu di chuyen menu)
+    static bool s_title_moving = false;
+    if (s_title_moving && ImGui::IsMouseDown(0))
+        ImGui::SetNextWindowPos(ImVec2(ImGui::GetIO().MousePos.x - g_title_drag_offset.x,
+                                       ImGui::GetIO().MousePos.y - g_title_drag_offset.y));
     ImGui::Begin("##MainMenu", &menu_open, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoMove);
     {
         ImVec2 mp = ImGui::GetWindowPos(), ms = ImGui::GetWindowSize();
@@ -7283,7 +7267,7 @@ static void DrawMenu() {
     const float HDR_H = 58.0f;
     ImGui::SetCursorPos(ImVec2(0, 0)); ImGui::InvisibleButton("##title_drag", ImVec2(sz.x - 120.0f, HDR_H));
     if (ImGui::IsItemActivated()) g_title_drag_offset = ImVec2(ImGui::GetIO().MousePos.x - p.x, ImGui::GetIO().MousePos.y - p.y);
-    if (ImGui::IsItemActive()) ImGui::SetWindowPos(ImVec2(ImGui::GetIO().MousePos.x - g_title_drag_offset.x, ImGui::GetIO().MousePos.y - g_title_drag_offset.y));
+    s_title_moving = ImGui::IsItemActive();
     {
         // v3.33 UI: chu logo FONT DAM THAT (Roboto-Bold) — bo het cham tron xam canh chu
         ImFont* bfont = g_font_bold ? g_font_bold : font;
