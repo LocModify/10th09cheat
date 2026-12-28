@@ -5273,31 +5273,31 @@ static bool IgnoredAI(void* npc, void* method) {
 // tuong: P trang, S gach xam, W go, R go den
 static const char* const kHouseTiles[] = {
     "..........................TTT..............",
-    ".T...............hDDDDDDDDTTTDDDDDDDb......",
-    ".T...............T.....DDT.TDDD.....T......",
-    ".T...............T....aDT.B.TDDb....T......",
-    ".TDDDDDDDDDDDDDDDD...aDT..B..TTDb...T......",
-    ".TDDDDDDDDDDDDDDDD..aDT...B....TDb..T......",
-    ".TDDDDDDDDDDDDDDDD.aDT....B.....TDb.T......",
-    ".T...............TDDT.....B......TDDT......",
+    ".T...............hDDDDDDDDDDDDDDDDDDb......",
+    ".T...............TDDDDDDDTBTDDDDDDDDD......",
+    ".T...............TDDDDDDT.B.TDDDDDDDD......",
+    ".TDDDDDDDDDDDDDDDDDDDDDT..B..TDDDDDDD......",
+    ".TDDDDDDDDDDDDDDDDDDDDT...B....TDDDDD......",
+    ".TDDDDDDDDDDDDDDDDDDDT....B.....TDDDD......",
+    ".T...............TDDDDDDDDDDDbFFFFFFD......",
     "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT....",
     "....B...B...B.....B..B...B...B..B...B......",
-    "....B...B...B.....B..B...B...B..B...B......",
+    "....B...B...B.....B..B...B...BFFFFFFB......",
     "....B...B...B.....B..B...B...B..B...B......",
     "....B...B...B.....B..B...B...B..B...B......",
     "....B...B...B.....B..B...B...B..B...B......",
     "....B...B...B.....B..B...B...B..B...B......",
     "....B..FFFFFFFFFFFB..B...B...B..B...B......",
-    ".GGGGGGGGGGGGGGGGGGGGFFFFFF./GGGGGGGGG.....",
+    ".QQQQQQQQQQQQQQQQQQQQFFFFFFQ/QQQQQQQQQ.....",
     ".GGGGGGGG...B......GGGGG.../.....BGGGG.....",
-    "....B...B...B......GGG..../B.....B.GGFFFF..",
+    "....B...B...B............./B.TTTTB.GGFTTTT.",
     "....B...B...B......GGG.../.B.....B.GGG.....",
     "....B...B...B......GG.../..B.....B.GGG.....",
     "....B...B...B...FFFG.../...B.....B.GGG.....",
     "....B...B...B.......B./....B.....B.........",
     "....B...B...B.......B/.....B.....B.........",
     "....B...B...B......./......B.....B.........",
-    "GGGGGGGGGGGGGGGGGGGGGGGFFFFFFFF/GGGGGGGGGG.",
+    "QQQQQQQQQQQQQQQQQQQQQQQFFFFFFFF/QQQQQQQQQQ.",
     "GGGGGGGGGGGGGGGGGGGGGGGFFFFFFF/GGGGGGGGGGG.",
     "GGGGGGGG....B.......B......../.B..GGGGGGGG.",
     "..GGGG......B.......B......./..B....GG.....",
@@ -5314,37 +5314,37 @@ static const char* const kHouseTiles[] = {
 };
 static const char* const kHouseWalls[] = {
     "...........................................",
-    "...LLLLLLLL...............R................",
-    "...LLLLLLLL..............RPR...............",
-    "...LLLLLLLL............RRPPPRR.............",
-    ".RRLLLLLLLLLRRRRRR....RRPPPPPRR............",
-    ".RRRRRRRLLLLRRRRRR...RRPPPPPPPPRR..........",
-    ".RRRRRRRLLLLRRRRRR..RRPPPPPPPPPPRR.........",
-    ".RRRRRRRLLLLRRRRRRRRRPPPPPPPPPPPPRRR.......",
+    ".....L.LL.L.......RRRRRRRRRRRRRRRRRRR......",
+    "....LL..LL........RRRRRRRRPRRRRRRRRRR......",
+    "....LLLLLLL.......RRRRRRRPPPRRRRRRRRR......",
+    ".RRL.L....L.RRRRRRRRRRRRPPPPPRRRRRRRR......",
+    ".RRRRRRRLLLLRRRRRRRRRRRPPPPPPPPRRRRRR......",
+    ".RRRRRRRLLL.RRRRRRRRRRPPPPPPPPPPRRRRR......",
+    ".RRRRRRR..LLRRRRRRRRRPPPPPPPPPPPPRRRR......",
     ".RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR......",
     ".................WWWPPPPPPPPPPPPPPPP.......",
     ".................WWWPPPPPPPPPPPPPPPP.......",
     ".................WWWPPPPPPPPPPNNNNNN.......",
     ".................WWWPPPPPPPPPPNNNNNN.......",
     ".................WWWPPPPPPPPPPNNNNNN.......",
-    "LLLL.............WWWPPPPPPPPPPNNNNNN.......",
+    ".LL..............WWWPPPPPPPPPPNNNNNN.......",
     "LLLL.............WWWPPPPPPPPPPPPPPPP.......",
-    "LLLL.............WWWPPPPPPPPPPPPPPPP.......",
-    "LLLL........SSSSSSSSSWWWWPPPPPPPPPPP.......",
-    "L...........SSSSSSSSSWWWWPPPPPPPPPPP.......",
-    "L...........SSSSSSSSSWWWWPPPPPPPPPPP.......",
-    "............SSSSSSSSSWWWWPPPPPPPPPPP.......",
-    "............SSSSSSSSSWWWWPPPPPPPPPPP.......",
-    "............SSSSSSSSSWWWWPPPPPPPPPPP.......",
-    "............SSSSSSSSSWWWWPPPPPPPPPPP..EEEE.",
-    "............SSSSSSSSSWWWWPPPPPPPPPPP..EEEE.",
-    "L...........SSSSSSSSSWWWWPPPPPPPPPPP..EEEE.",
+    ".LLL.............WWWPPPPPPPPPPPPPPPP.......",
+    "LGGGGGGGGGGGGSSSSSSSSWWWWPPPPPPPPPPP.......",
+    ".GGGGGGGGGGGGSSSSSSSSWWWWPPPPPPPPPPP.......",
+    "LGGGGGGGGGGGGSSSSSSSSWWWWPPPPPPPPPPP.......",
+    ".GGGGGGGGGGGGSSSSSSSSWWWWPPPPPPPPPPP.......",
+    ".GGGGGGGGGGGGSSSSSSSSWWWWPPPPPPPPPPP.......",
+    ".GGGGGGGGGGGGSSSSSSSSWWWWPPPPPPPPPPP.......",
+    ".GGGGGGGGGGGGSSSSSSSSWWWWPPPPPPPPPPP..EEEE.",
+    ".GGGGGGGGGGGGSSSSSSSSWWWWPPPPPPPPPPP..EEEE.",
+    ".GGGGGGGGGGGGSSSSSSSSWWWWPPPPPPPPPPP..EEEE.",
     "L....PPPPPPPPPPPPPPPPSSSSSSSSSSSSSSSS......",
-    "L....PPPPPPPPPPPPPPPPSSSSSSSSSSSSSSSLLLLLL.",
-    "LLLLLLPPPPPPPPPPPPPPPSSSSSSSSSSSSSSSLLLLLL.",
-    "LLLLLLPPPPPPPPPPPPPPPSSSSSSSSSSSSSSSLLLLLL.",
-    "LLLLLLPPPPPPPPPPPPPPPSSSSSSSSSSSSSSSS......",
-    "LLLLLLPPPPPPPPPPPPPPPSSSSSSSSSSSSSSSS......",
+    "L....PPPPPPPPPPPPPPPPSSSSSSSSSSSSSSS.L.LLL.",
+    "L.LLLLPPPPPPPPPPPPPPPSSSSSSSSSSSSSSSLLLLLL.",
+    "L.LLLLPPPPPPPPPPPPPPPSSSSSSSSSSSSSSSLL.LL..",
+    "L...L.PPPPPPPPPPPPPPPSSSSSSSSSSSSSSSS......",
+    ".LL.LLPPPPPPPPPPPPPPPSSSSSSSSSSSSSSSS......",
     ".....PPPPPPPPPPPPPPPPSSSSSSSSSSSSSSSS......",
     ".....PPPPPPPPPPPPPPPPSSSSSSSSSSSSSSSS......",
     "...........................................",
@@ -5353,22 +5353,21 @@ static const char* const kHouseWalls[] = {
     "...........................................",
     "...........................................",
 };
-struct HouseItem { short item; signed char x, y, w, h; char mode; };   // mode: f dat san (y = day), h treo (y = dinh)
+struct HouseItem { short item; signed char x, y, w, h; char mode; };   // mode: f dat san, h treo, p cay trong chau (item = kieu cay)
 static const HouseItem kHouseItems[] = {
     {1704, 6, 32, 1, 2, 'f'},   // GoldenChair
     {32, 8, 32, 3, 2, 'f'},   // WoodenTable
     {2151, 9, 30, 2, 2, 'f'},   // GoldenCandelabra
     {4430, 13, 32, 2, 3, 'f'},   // PottedForestCedar
-    {32, 15, 32, 3, 2, 'f'},   // WoodenTable
+    {3364, 15, 32, 3, 2, 'f'},   // Fireplace
     {31, 15, 30, 1, 1, 'f'},   // Bottle
-    {356, 17, 30, 1, 1, 'f'},   // Bowl
     {2133, 19, 32, 1, 3, 'f'},   // GoldenLamp
     {2137, 21, 32, 3, 4, 'f'},   // GoldenBookcase
     {3885, 29, 32, 2, 2, 'f'},   // GoldenChest
-    {1360, 32, 28, 3, 3, 'h'},   // EyeofCthulhuTrophy
+    {5221, 32, 28, 3, 3, 'h'},   // MorningHunt
     {2151, 33, 32, 2, 2, 'f'},   // GoldenCandelabra
     {2133, 36, 32, 1, 3, 'f'},   // GoldenLamp
-    {2143, 15, 28, 3, 3, 'h'},   // GoldenChandelier
+    {2143, 15, 27, 3, 3, 'h'},   // GoldenChandelier
     {1716, 3, 24, 3, 2, 'f'},   // GoldenTable
     {5008, 4, 22, 1, 1, 'f'},   // TeaKettle
     {2405, 9, 24, 3, 2, 'f'},   // GoldenSofa
@@ -5380,9 +5379,9 @@ static const HouseItem kHouseItems[] = {
     {2389, 28, 24, 3, 2, 'f'},   // GoldenDresser
     {2151, 28, 22, 2, 2, 'f'},   // GoldenCandelabra
     {1720, 31, 24, 4, 2, 'f'},   // GoldenBed
-    {337, 28, 19, 1, 3, 'h'},   // RedBanner
-    {337, 33, 19, 1, 3, 'h'},   // RedBanner
-    {2143, 9, 18, 3, 3, 'h'},   // GoldenChandelier
+    {337, 29, 19, 1, 3, 'h'},   // RedBanner
+    {337, 32, 19, 1, 3, 'h'},   // RedBanner
+    {2143, 9, 17, 3, 3, 'h'},   // GoldenChandelier
     {3215, 5, 15, 1, 1, 'f'},   // DayBloomPlanterBox
     {3215, 6, 15, 1, 1, 'f'},   // DayBloomPlanterBox
     {3215, 7, 15, 1, 1, 'f'},   // DayBloomPlanterBox
@@ -5404,6 +5403,12 @@ static const HouseItem kHouseItems[] = {
     {2147, 1, 9, 1, 2, 'h'},   // GoldenLantern
     {2147, 15, 9, 1, 2, 'h'},   // GoldenLantern
     {171, 39, 19, 2, 2, 'h'},   // Sign
+    {0, 5, 14, 1, 1, 'p'},
+    {0, 7, 14, 1, 1, 'p'},
+    {1, 9, 14, 1, 1, 'p'},
+    {1, 11, 14, 1, 1, 'p'},
+    {6, 13, 14, 1, 1, 'p'},
+    {6, 15, 14, 1, 1, 'p'},
 };
 static const int HOUSE_W = 43, HOUSE_H = 39;
 static uint8_t g_house_blocked[HOUSE_H][HOUSE_W];    // 1: cho do da co gach / tuong
@@ -5411,12 +5416,12 @@ static uint8_t g_house_placed[HOUSE_H][HOUSE_W];     // bit1 gach, bit2 tuong do
 static int g_placed_x = 0, g_placed_y = 0;
 
 static int HouseTileId(char c) {
-    switch (c) { case 'G': return 38; case 'T': case 'h': case 'i': return 30; case 'D': case 'a': case 'b': return 157; case 'B': return 124;
+    switch (c) { case 'G': return 38; case 'T': case 'h': case 'i': return 30; case 'D': case 'a': case 'b': return 313; case 'Q': return 39; case 'B': return 124;
                  case 'F': case '/': return 19; default: return -1; }
 }
 static int HouseWallId(char c) {
     switch (c) { case 'P': return 142; case 'S': return 5; case 'W': return 4; case 'R': return 41;
-                 case 'N': return 21; case 'E': return 106; case 'L': return 60; default: return 0; }
+                 case 'N': return 21; case 'G': return 88; case 'E': return 106; case 'L': return 60; default: return 0; }
 }
 static int WallAt(int32_t x, int32_t y) {
     if (!g_il2_base || x < 5 || y < 5) return 0;
@@ -5455,6 +5460,14 @@ static bool ItemPlaceInfo(int32_t id, int32_t* tile, int32_t* style) {
 // dat 1 do vat: thu cac diem neo trong khung cua no cho toi khi game nhan
 static void PlaceHouseItem(const HouseItem& it) {
     int32_t tile = -1, style = 0;
+    if (it.mode == 'p') {                       // cay hoa trong chau: khong qua vat pham
+        int x = g_placed_x + it.x, y = g_placed_y + it.y;
+        if (TileTypeAt(x, y) >= 0) return;
+        ((uint8_t (*)(int32_t, int32_t, int32_t, uint8_t, uint8_t, int32_t, int32_t, void*))(g_il2_base + 0x1718364ULL))
+            (x, y, 83, 1, 0, -1, it.item, nullptr);
+        if (TileTypeAt(x, y) == 83) g_house_placed[it.y][it.x] |= 1;
+        return;
+    }
     if (!ItemPlaceInfo(it.item, &tile, &style)) return;
     int x = g_placed_x + it.x, y = g_placed_y + it.y;
     int top = it.mode == 'f' ? y - it.h + 1 : y;
@@ -5548,7 +5561,7 @@ static void BuildTick() {
             if (WallAt(x, y) != 0) g_house_placed[j][i] |= 2;
             budget--;
         }
-        bool turn = (pass == 1 && (c == 'G' || c == 'T' || c == 'D' || c == 'a' || c == 'b' || c == 'h' || c == 'i')) || (pass == 2 && c == 'B') ||
+        bool turn = (pass == 1 && (c == 'G' || c == 'T' || c == 'D' || c == 'a' || c == 'b' || c == 'h' || c == 'i' || c == 'Q')) || (pass == 2 && c == 'B') ||
                     (pass == 3 && (c == 'F' || c == '/'));
         if (inside && turn && TileTypeAt(x, y) < 0) {
             placeTile(x, y, HouseTileId(c), 1, 0, -1, 0, nullptr);
@@ -7148,7 +7161,7 @@ static void DrawBuildUI() {
                 dl->AddRect(a, b, IM_COL32(190, 230, 255, 150));
             }
         for (const HouseItem& it : kHouseItems) {
-            int top = it.mode == 'f' ? it.y - it.h + 1 : it.y;
+            int top = it.mode == 'h' ? it.y : it.y - it.h + 1;
             ImVec2 a(x0 + it.x * cw, y0 + top * ch), b(a.x + it.w * cw, a.y + it.h * ch);
             dl->AddRectFilled(a, b, IM_COL32(255, 205, 70, 60), 3.0f);
             dl->AddRect(a, b, IM_COL32(255, 215, 90, 220), 3.0f, 0, 1.5f);
@@ -7157,7 +7170,7 @@ static void DrawBuildUI() {
     }
 
     // bang rieng o mep phai, kinh mo cung tong voi menu
-    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 14.0f, io.DisplaySize.y * 0.45f), ImGuiCond_Always, ImVec2(1.0f, 0.5f));
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 14.0f, io.DisplaySize.y * 0.45f), ImGuiCond_Once, ImVec2(1.0f, 0.5f));
     ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(0, 0, 0, 0));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14.0f, 12.0f));
@@ -7174,7 +7187,15 @@ static void DrawBuildUI() {
     ImVec2 ts = bf->CalcTextSizeA(22.0f, 100000.0f, 0.0f, "BUILD");
     ImVec2 at = ImGui::GetCursorScreenPos();
     wd->AddText(bf, 22.0f, ImVec2(at.x + (full - ts.x) * 0.5f, at.y), IM_COL32(150, 205, 255, 255), "BUILD");
-    ImGui::Dummy(ImVec2(full, 28.0f));
+    for (int k = -1; k <= 1; k++)        // ba cham: cho nam de keo
+        wd->AddCircleFilled(ImVec2(at.x + full - 14.0f + k * 9.0f, at.y + 11.0f), 2.5f, IM_COL32(255, 255, 255, 150), 8);
+    // keo thanh tieu de de di chuyen bang
+    ImGui::InvisibleButton("##drag_build", ImVec2(full, 30.0f));
+    if (ImGui::IsItemActive()) {
+        float nx = fminf(io.DisplaySize.x - size.x, fmaxf(0.0f, pos.x + io.MouseDelta.x));
+        float ny = fminf(io.DisplaySize.y - size.y, fmaxf(0.0f, pos.y + io.MouseDelta.y));
+        ImGui::SetWindowPos(ImVec2(nx, ny));
+    }
 
     // nut kinh; mui ten ve bang tam giac, dir: 0 len, 1 xuong, 2 trai, 3 phai
     auto glass = [&](const char* id, const char* text, ImVec2 sz, int dir, ImU32 fill) {
