@@ -5269,17 +5269,20 @@ static bool IgnoredAI(void* npc, void* method) {
     return true;
 }
 
-// ===== BUILD: day nha NPC 29 x 16, 8 phong (den, ban, ghe, cua) =====
+// ===== BUILD: day nha NPC 29 x 20, 8 phong, 4 mai nhon =====
 static const char* const kHouseTiles[] = {
-    "<RRRRRRRRRRRRRRRRRRRRRRRRRRR>",
-    "TTTTTTTTTTTTTTTTTTTTTTTTTTTTT",
+    "...<>.....<>.....<>.....<>...",
+    "..<RR>...<RR>...<RR>...<RR>..",
+    ".<R..R>.<R..R>.<R..R>.<R..R>.",
+    "<R....RRR....RRR....RRR....R>",
+    "YEEEEEEYEEEEEEYEEEEEEYEEEEEEY",
     "T......T......T......T......T",
     "T......T......T......T......T",
     "T......T......T......T......T",
     ".............................",
     ".............................",
     ".............................",
-    "TTTTFFTTTTTFFTTTTTFFTTTTTFFTT",
+    "YEEEFFEYEEEFFEYEEEFFEYEEEFFEY",
     "T......T......T......T......T",
     "T......T......T......T......T",
     "T......T......T......T......T",
@@ -5287,63 +5290,84 @@ static const char* const kHouseTiles[] = {
     ".............................",
     ".............................",
     "GGGGGGGGGGGGGGGGGGGGGGGGGGGGG",
+    ".GGGGGGGGGGGGGGGGGGGGGGGGGGG.",
 };
 static const char* const kHouseWalls[] = {
     ".............................",
     ".............................",
+    "...NN.....NN.....NN.....NN...",
+    "..ONNO...ONNO...ONNO...ONNO..",
+    ".............................",
+    "OYYYYYYOYYYYYYOYYYYYYOYYYYYYO",
     "OKKKKKKOKKKKKKOKKKKKKOKKKKKKO",
     "OKKKNNKOKKKNNKOKKKNNKOKKKNNKO",
     "OKKKNNKOKKKNNKOKKKNNKOKKKNNKO",
+    "OOOOOOOOOOOOOOOOOOOOOOOOOOOOO",
+    "OOOOOOOOOOOOOOOOOOOOOOOOOOOOO",
+    "....OO.....OO.....OO.....OO..",
+    "OYYYYYYOYYYYYYOYYYYYYOYYYYYYO",
     "OKKKKKKOKKKKKKOKKKKKKOKKKKKKO",
+    "OKKKNNKOKKKNNKOKKKNNKOKKKNNKO",
+    "OKKKNNKOKKKNNKOKKKNNKOKKKNNKO",
     "OOOOOOOOOOOOOOOOOOOOOOOOOOOOO",
     "OOOOOOOOOOOOOOOOOOOOOOOOOOOOO",
     ".............................",
-    "OKKKKKKOKKKKKKOKKKKKKOKKKKKKO",
-    "OKKKNNKOKKKNNKOKKKNNKOKKKNNKO",
-    "OKKKNNKOKKKNNKOKKKNNKOKKKNNKO",
-    "OKKKKKKOKKKKKKOKKKKKKOKKKKKKO",
-    "OOOOOOOOOOOOOOOOOOOOOOOOOOOOO",
-    "OOOOOOOOOOOOOOOOOOOOOOOOOOOOO",
     ".............................",
 };
 struct HouseItem { short item; signed char x, y, w, h, dir; };   // x, y = goc tren trai cua khung do vat
 static const HouseItem kHouseItems[] = {
-    {25, 0, 5, 1, 3, -1},   // WoodenDoor
-    {25, 7, 5, 1, 3, -1},   // WoodenDoor
-    {25, 14, 5, 1, 3, -1},   // WoodenDoor
-    {25, 21, 5, 1, 3, -1},   // WoodenDoor
-    {25, 28, 5, 1, 3, -1},   // WoodenDoor
-    {136, 3, 2, 1, 2, -1},   // ChainLantern
-    {34, 2, 6, 1, 2, 1},   // WoodenChair
-    {36, 3, 7, 2, 1, -1},   // WorkBench
-    {136, 10, 2, 1, 2, -1},   // ChainLantern
-    {34, 9, 6, 1, 2, 1},   // WoodenChair
-    {36, 10, 7, 2, 1, -1},   // WorkBench
-    {136, 17, 2, 1, 2, -1},   // ChainLantern
-    {34, 16, 6, 1, 2, 1},   // WoodenChair
-    {36, 17, 7, 2, 1, -1},   // WorkBench
-    {136, 24, 2, 1, 2, -1},   // ChainLantern
-    {34, 23, 6, 1, 2, 1},   // WoodenChair
-    {36, 24, 7, 2, 1, -1},   // WorkBench
-    {25, 0, 12, 1, 3, -1},   // WoodenDoor
-    {25, 7, 12, 1, 3, -1},   // WoodenDoor
-    {25, 14, 12, 1, 3, -1},   // WoodenDoor
-    {25, 21, 12, 1, 3, -1},   // WoodenDoor
-    {25, 28, 12, 1, 3, -1},   // WoodenDoor
-    {136, 3, 9, 1, 2, -1},   // ChainLantern
-    {34, 2, 13, 1, 2, 1},   // WoodenChair
-    {36, 3, 14, 2, 1, -1},   // WorkBench
-    {136, 10, 9, 1, 2, -1},   // ChainLantern
-    {34, 9, 13, 1, 2, 1},   // WoodenChair
-    {36, 10, 14, 2, 1, -1},   // WorkBench
-    {136, 17, 9, 1, 2, -1},   // ChainLantern
-    {34, 16, 13, 1, 2, 1},   // WoodenChair
-    {36, 17, 14, 2, 1, -1},   // WorkBench
-    {136, 24, 9, 1, 2, -1},   // ChainLantern
-    {34, 23, 13, 1, 2, 1},   // WoodenChair
-    {36, 24, 14, 2, 1, -1},   // WorkBench
+    {1710, 0, 8, 1, 3, -1},   // GoldenDoor
+    {1710, 7, 8, 1, 3, -1},   // GoldenDoor
+    {1710, 14, 8, 1, 3, -1},   // GoldenDoor
+    {1710, 21, 8, 1, 3, -1},   // GoldenDoor
+    {1710, 28, 8, 1, 3, -1},   // GoldenDoor
+    {2147, 3, 5, 1, 2, -1},   // GoldenLantern
+    {337, 1, 5, 1, 3, -1},   // RedBanner
+    {337, 6, 5, 1, 3, -1},   // RedBanner
+    {1704, 2, 9, 1, 2, 1},   // GoldenChair
+    {3910, 3, 10, 2, 1, -1},   // GoldenWorkbench
+    {2147, 10, 5, 1, 2, -1},   // GoldenLantern
+    {337, 8, 5, 1, 3, -1},   // RedBanner
+    {337, 13, 5, 1, 3, -1},   // RedBanner
+    {1704, 9, 9, 1, 2, 1},   // GoldenChair
+    {3910, 10, 10, 2, 1, -1},   // GoldenWorkbench
+    {2147, 17, 5, 1, 2, -1},   // GoldenLantern
+    {337, 15, 5, 1, 3, -1},   // RedBanner
+    {337, 20, 5, 1, 3, -1},   // RedBanner
+    {1704, 16, 9, 1, 2, 1},   // GoldenChair
+    {3910, 17, 10, 2, 1, -1},   // GoldenWorkbench
+    {2147, 24, 5, 1, 2, -1},   // GoldenLantern
+    {337, 22, 5, 1, 3, -1},   // RedBanner
+    {337, 27, 5, 1, 3, -1},   // RedBanner
+    {1704, 23, 9, 1, 2, 1},   // GoldenChair
+    {3910, 24, 10, 2, 1, -1},   // GoldenWorkbench
+    {1710, 0, 15, 1, 3, -1},   // GoldenDoor
+    {1710, 7, 15, 1, 3, -1},   // GoldenDoor
+    {1710, 14, 15, 1, 3, -1},   // GoldenDoor
+    {1710, 21, 15, 1, 3, -1},   // GoldenDoor
+    {1710, 28, 15, 1, 3, -1},   // GoldenDoor
+    {2147, 3, 12, 1, 2, -1},   // GoldenLantern
+    {337, 1, 12, 1, 3, -1},   // RedBanner
+    {337, 6, 12, 1, 3, -1},   // RedBanner
+    {1704, 2, 16, 1, 2, 1},   // GoldenChair
+    {3910, 3, 17, 2, 1, -1},   // GoldenWorkbench
+    {2147, 10, 12, 1, 2, -1},   // GoldenLantern
+    {337, 8, 12, 1, 3, -1},   // RedBanner
+    {337, 13, 12, 1, 3, -1},   // RedBanner
+    {1704, 9, 16, 1, 2, 1},   // GoldenChair
+    {3910, 10, 17, 2, 1, -1},   // GoldenWorkbench
+    {2147, 17, 12, 1, 2, -1},   // GoldenLantern
+    {337, 15, 12, 1, 3, -1},   // RedBanner
+    {337, 20, 12, 1, 3, -1},   // RedBanner
+    {1704, 16, 16, 1, 2, 1},   // GoldenChair
+    {3910, 17, 17, 2, 1, -1},   // GoldenWorkbench
+    {2147, 24, 12, 1, 2, -1},   // GoldenLantern
+    {337, 22, 12, 1, 3, -1},   // RedBanner
+    {337, 27, 12, 1, 3, -1},   // RedBanner
+    {1704, 23, 16, 1, 2, 1},   // GoldenChair
+    {3910, 24, 17, 2, 1, -1},   // GoldenWorkbench
 };
-static const int HOUSE_W = 29, HOUSE_H = 16;
+static const int HOUSE_W = 29, HOUSE_H = 20;
 static const int HOUSE_ITEMS = (int)(sizeof(kHouseItems) / sizeof(kHouseItems[0]));
 static uint8_t g_house_blocked[HOUSE_H][HOUSE_W];    // 1: cho do dang bi vuong
 static uint8_t g_house_placed[HOUSE_H][HOUSE_W];     // 1 khoi, 2 tuong, 4 do vat
