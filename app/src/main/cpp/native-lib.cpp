@@ -5269,141 +5269,81 @@ static bool IgnoredAI(void* npc, void* method) {
     return true;
 }
 
-// ===== BUILD: nha player 41 x 31: mai do, gac mai, ban cong, 34 ruong vang =====
+// ===== BUILD: day nha NPC 29 x 16, 8 phong (den, ban, ghe, cua) =====
 static const char* const kHouseTiles[] = {
-    "...................YYY...................",
-    "................<RRRRRRR>................",
-    ".............<RRRT.....TRRR>.............",
-    "..........<RRRT...........TRRR>..........",
-    "........<RRT.................TRR>........",
-    ".......<RT.....................TR>.......",
-    "......<RT.......................TR>......",
-    ".....<RT.........................TR>.....",
-    "....<RT...........................TR>....",
-    "...<RT....FFFFFF.........FFFFFF....TR>...",
-    "..<RT...............................TR>..",
-    ".<RT.................................TR>.",
-    "YYYYYYYYYYYYYYYYYYFFFFFYYYYYYYYYYYYYYYYYY",
-    "....M............M.....M............M....",
-    "....M............M.....M............M....",
-    "....M............M.....M............M....",
-    "....M............MFFFFFM............M....",
-    ".........................FFFFFFFFFF......",
-    ".........................................",
-    ".........................................",
-    "YYYYYYYYYYYYYYYYYYFFFFFYYYYYYYYYYYYYYYYYY",
-    "....M............M.....M............M....",
-    "....M............M.....M............M....",
-    "....M............M.....M............M....",
-    "....M............MFFFFFM............M....",
-    ".........................FFFFFFFFFF......",
-    ".........................................",
-    ".........................................",
-    "....EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE....",
-    "...YGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGY...",
-    "...YGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGY...",
+    "<RRRRRRRRRRRRRRRRRRRRRRRRRRR>",
+    "TTTTTTTTTTTTTTTTTTTTTTTTTTTTT",
+    "T......T......T......T......T",
+    "T......T......T......T......T",
+    "T......T......T......T......T",
+    ".............................",
+    ".............................",
+    ".............................",
+    "TTTTFFTTTTTFFTTTTTFFTTTTTFFTT",
+    "T......T......T......T......T",
+    "T......T......T......T......T",
+    "T......T......T......T......T",
+    ".....F......F......F......F..",
+    ".............................",
+    ".............................",
+    "GGGGGGGGGGGGGGGGGGGGGGGGGGGGG",
 };
 static const char* const kHouseWalls[] = {
-    ".........................................",
-    ".........................................",
-    "..................OOOOO..................",
-    "...............OOOOOOOOOOO...............",
-    "............OOOOOOOOOOOOOOOOO............",
-    "..........OOOOOOOONNNNNOOOOOOOO..........",
-    ".........OOOOOOOOONNNNNOOOOOOOOO.........",
-    "........OOOOOOOOOONNNNNOOOOOOOOOO........",
-    ".......OOOOOOOOOOONNNNNOOOOOOOOOOO.......",
-    "......OOOOOOOOOOOOOOOOOOOOOOOOOOOOO......",
-    ".....OOOOOOOOOOOOOOOOOOOOOOOOOOOOOOO.....",
-    "....OOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOO....",
-    "..................OOOOO..................",
-    "....KKKKKKKKKKKKKKOOOOOKKKKKKKKKKKKKK....",
-    "....KKKKKKKKKKKKKKOOOOOKKKKKKKKKKKKKK....",
-    "....KKKKKKKKKKKKKKOOOOOKKKKKKKKKKKKKK....",
-    "....KKKKKKKKKKKKKKOOOOOKKKKKKKKKKKKKK....",
-    "....YYYYYYYYYYYYYYOOOOOYYYYYYYYYYYYYY....",
-    "EEEEOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOEEEE",
-    "EEEEOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOEEEE",
-    "..................OOOOO..................",
-    "....KKKKKKKKKKKKKKOOOOOKKKKKKKKKKKKKK....",
-    "....KKKKKKKKKKKKKKOOOOOKKKKKKKKKKKKKK....",
-    "....KKKKKKKKKKKKKKOOOOOKKKKKKKKKKKKKK....",
-    "....KKKKKKKKKKKKKKOOOOOKKKKKKKKKKKKKK....",
-    "....YYYYYYYYYYYYYYOOOOOYYYYYYYYYYYYYY....",
-    "....OOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOO....",
-    "....OOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOO....",
-    ".........................................",
-    ".........................................",
-    ".........................................",
+    ".............................",
+    ".............................",
+    "OKKKKKKOKKKKKKOKKKKKKOKKKKKKO",
+    "OKKKNNKOKKKNNKOKKKNNKOKKKNNKO",
+    "OKKKNNKOKKKNNKOKKKNNKOKKKNNKO",
+    "OKKKKKKOKKKKKKOKKKKKKOKKKKKKO",
+    "OOOOOOOOOOOOOOOOOOOOOOOOOOOOO",
+    "OOOOOOOOOOOOOOOOOOOOOOOOOOOOO",
+    ".............................",
+    "OKKKKKKOKKKKKKOKKKKKKOKKKKKKO",
+    "OKKKNNKOKKKNNKOKKKNNKOKKKNNKO",
+    "OKKKNNKOKKKNNKOKKKNNKOKKKNNKO",
+    "OKKKKKKOKKKKKKOKKKKKKOKKKKKKO",
+    "OOOOOOOOOOOOOOOOOOOOOOOOOOOOO",
+    "OOOOOOOOOOOOOOOOOOOOOOOOOOOOO",
+    ".............................",
 };
 struct HouseItem { short item; signed char x, y, w, h, dir; };   // x, y = goc tren trai cua khung do vat
 static const HouseItem kHouseItems[] = {
-    {1710, 4, 17, 1, 3, -1},   // GoldenDoor
-    {1710, 4, 25, 1, 3, -1},   // GoldenDoor
-    {1710, 17, 17, 1, 3, -1},   // GoldenDoor
-    {1710, 17, 25, 1, 3, -1},   // GoldenDoor
-    {1710, 23, 17, 1, 3, -1},   // GoldenDoor
-    {1710, 23, 25, 1, 3, -1},   // GoldenDoor
-    {1710, 36, 17, 1, 3, -1},   // GoldenDoor
-    {1710, 36, 25, 1, 3, -1},   // GoldenDoor
-    {2405, 6, 26, 3, 2, -1},   // GoldenSofa
-    {3364, 9, 26, 3, 2, -1},   // Fireplace
-    {2444, 9, 22, 3, 3, -1},   // CompassRose
-    {2379, 12, 26, 3, 2, -1},   // GoldenPiano
-    {1704, 15, 26, 1, 2, -1},   // GoldenChair
-    {2143, 6, 21, 3, 3, -1},   // GoldenChandelier
-    {2143, 13, 21, 3, 3, -1},   // GoldenChandelier
-    {1720, 6, 18, 4, 2, 1},   // GoldenBed
-    {337, 10, 13, 1, 3, -1},   // RedBanner
-    {2389, 11, 18, 3, 2, -1},   // GoldenDresser
-    {2446, 11, 14, 3, 3, -1},   // GoldfishTrophy
-    {2143, 6, 13, 3, 3, -1},   // GoldenChandelier
-    {2133, 15, 17, 1, 3, -1},   // GoldenLamp
-    {3885, 25, 26, 2, 2, -1},   // GoldenChest
-    {3885, 27, 26, 2, 2, -1},   // GoldenChest
-    {3885, 29, 26, 2, 2, -1},   // GoldenChest
-    {3885, 31, 26, 2, 2, -1},   // GoldenChest
-    {3885, 33, 26, 2, 2, -1},   // GoldenChest
-    {3885, 25, 23, 2, 2, -1},   // GoldenChest
-    {3885, 27, 23, 2, 2, -1},   // GoldenChest
-    {3885, 29, 23, 2, 2, -1},   // GoldenChest
-    {3885, 31, 23, 2, 2, -1},   // GoldenChest
-    {3885, 33, 23, 2, 2, -1},   // GoldenChest
-    {3885, 25, 18, 2, 2, -1},   // GoldenChest
-    {3885, 27, 18, 2, 2, -1},   // GoldenChest
-    {3885, 29, 18, 2, 2, -1},   // GoldenChest
-    {3885, 31, 18, 2, 2, -1},   // GoldenChest
-    {3885, 33, 18, 2, 2, -1},   // GoldenChest
-    {3885, 25, 15, 2, 2, -1},   // GoldenChest
-    {3885, 27, 15, 2, 2, -1},   // GoldenChest
-    {3885, 29, 15, 2, 2, -1},   // GoldenChest
-    {3885, 31, 15, 2, 2, -1},   // GoldenChest
-    {3885, 33, 15, 2, 2, -1},   // GoldenChest
-    {2147, 27, 21, 1, 2, -1},   // GoldenLantern
-    {2147, 32, 21, 1, 2, -1},   // GoldenLantern
-    {2147, 27, 13, 1, 2, -1},   // GoldenLantern
-    {2147, 32, 13, 1, 2, -1},   // GoldenLantern
-    {3885, 8, 10, 2, 2, -1},   // GoldenChest
-    {3885, 10, 10, 2, 2, -1},   // GoldenChest
-    {3885, 12, 10, 2, 2, -1},   // GoldenChest
-    {3885, 14, 10, 2, 2, -1},   // GoldenChest
-    {3885, 25, 10, 2, 2, -1},   // GoldenChest
-    {3885, 27, 10, 2, 2, -1},   // GoldenChest
-    {3885, 29, 10, 2, 2, -1},   // GoldenChest
-    {3885, 31, 10, 2, 2, -1},   // GoldenChest
-    {3885, 10, 7, 2, 2, -1},   // GoldenChest
-    {3885, 12, 7, 2, 2, -1},   // GoldenChest
-    {3885, 14, 7, 2, 2, -1},   // GoldenChest
-    {3885, 25, 7, 2, 2, -1},   // GoldenChest
-    {3885, 27, 7, 2, 2, -1},   // GoldenChest
-    {3885, 29, 7, 2, 2, -1},   // GoldenChest
-    {2143, 19, 2, 3, 3, -1},   // GoldenChandelier
-    {2147, 1, 13, 1, 2, -1},   // GoldenLantern
-    {2147, 39, 13, 1, 2, -1},   // GoldenLantern
-    {2147, 2, 21, 1, 2, -1},   // GoldenLantern
-    {2147, 38, 21, 1, 2, -1},   // GoldenLantern
+    {25, 0, 5, 1, 3, -1},   // WoodenDoor
+    {25, 7, 5, 1, 3, -1},   // WoodenDoor
+    {25, 14, 5, 1, 3, -1},   // WoodenDoor
+    {25, 21, 5, 1, 3, -1},   // WoodenDoor
+    {25, 28, 5, 1, 3, -1},   // WoodenDoor
+    {136, 3, 2, 1, 2, -1},   // ChainLantern
+    {34, 2, 6, 1, 2, 1},   // WoodenChair
+    {36, 3, 7, 2, 1, -1},   // WorkBench
+    {136, 10, 2, 1, 2, -1},   // ChainLantern
+    {34, 9, 6, 1, 2, 1},   // WoodenChair
+    {36, 10, 7, 2, 1, -1},   // WorkBench
+    {136, 17, 2, 1, 2, -1},   // ChainLantern
+    {34, 16, 6, 1, 2, 1},   // WoodenChair
+    {36, 17, 7, 2, 1, -1},   // WorkBench
+    {136, 24, 2, 1, 2, -1},   // ChainLantern
+    {34, 23, 6, 1, 2, 1},   // WoodenChair
+    {36, 24, 7, 2, 1, -1},   // WorkBench
+    {25, 0, 12, 1, 3, -1},   // WoodenDoor
+    {25, 7, 12, 1, 3, -1},   // WoodenDoor
+    {25, 14, 12, 1, 3, -1},   // WoodenDoor
+    {25, 21, 12, 1, 3, -1},   // WoodenDoor
+    {25, 28, 12, 1, 3, -1},   // WoodenDoor
+    {136, 3, 9, 1, 2, -1},   // ChainLantern
+    {34, 2, 13, 1, 2, 1},   // WoodenChair
+    {36, 3, 14, 2, 1, -1},   // WorkBench
+    {136, 10, 9, 1, 2, -1},   // ChainLantern
+    {34, 9, 13, 1, 2, 1},   // WoodenChair
+    {36, 10, 14, 2, 1, -1},   // WorkBench
+    {136, 17, 9, 1, 2, -1},   // ChainLantern
+    {34, 16, 13, 1, 2, 1},   // WoodenChair
+    {36, 17, 14, 2, 1, -1},   // WorkBench
+    {136, 24, 9, 1, 2, -1},   // ChainLantern
+    {34, 23, 13, 1, 2, 1},   // WoodenChair
+    {36, 24, 14, 2, 1, -1},   // WorkBench
 };
-static const int HOUSE_W = 41, HOUSE_H = 31;
+static const int HOUSE_W = 29, HOUSE_H = 16;
 static const int HOUSE_ITEMS = (int)(sizeof(kHouseItems) / sizeof(kHouseItems[0]));
 static uint8_t g_house_blocked[HOUSE_H][HOUSE_W];    // 1: cho do dang bi vuong
 static uint8_t g_house_placed[HOUSE_H][HOUSE_W];     // 1 khoi, 2 tuong, 4 do vat
@@ -7664,7 +7604,7 @@ if (!down) {
         }
         else if (current_tab == 13) {
             BeginPanel("BUILD", IM_COL32(90, 170, 255, 255));
-            if (GridButton("Preview: House", 0, 1)) { g_build_cmd = 1; menu_open = false; }
+            if (GridButton("Preview: NPC House", 0, 1)) { g_build_cmd = 1; menu_open = false; }
             EndPanel();
         }
         else if (current_tab == 12) {
