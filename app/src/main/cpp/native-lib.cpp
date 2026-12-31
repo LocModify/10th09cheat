@@ -5287,112 +5287,114 @@ static bool IgnoredAI(void* npc, void* method) {
     return true;
 }
 
-// ===== BUILD: day nha NPC 29 x 20, 8 phong, 4 mai nhon =====
+// ===== BUILD: nha NPC 33 x 24, 8 phong, 1 mai lon =====
 static const char* const kHouseTiles[] = {
-    "...<>.....<>.....<>.....<>...",
-    "..<RR>...<RR>...<RR>...<RR>..",
-    ".<R..R>.<R..R>.<R..R>.<R..R>.",
-    "<R....RRR....RRR....RRR....R>",
-    "YEEEEEEYEEEEEEYEEEEEEYEEEEEEY",
-    "T......T......T......T......T",
-    "T......T......T......T......T",
-    "T......T......T......T......T",
-    ".............................",
-    ".............................",
-    ".............................",
-    "YEEEFFEYEEEFFEYEEEFFEYEEEFFEY",
-    "T......T......T......T......T",
-    "T......T......T......T......T",
-    "T......T......T......T......T",
-    ".....F......F......F......F..",
-    ".............................",
-    ".............................",
-    "GGGGGGGGGGGGGGGGGGGGGGGGGGGGG",
-    ".GGGGGGGGGGGGGGGGGGGGGGGGGGG.",
+    "..............HRRRH..............",
+    "............HRRE.ERRH............",
+    "..........HRRE.....ERRH..........",
+    "........HRRE.........ERRH........",
+    "......HRRE.............ERRH......",
+    "....HRRE.................ERRH....",
+    "..HRRE.....................ERRH..",
+    "HRRE.........................ERRH",
+    "EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE",
+    "..T......T......T......T......T..",
+    "..T......T......T......T......T..",
+    "..T......T......T......T......T..",
+    ".................................",
+    ".................................",
+    ".................................",
+    "..EEEEFFEEEEEFFEEEEEFFEEEEEFFEE..",
+    "..T......T......T......T......T..",
+    "..T......T......T......T......T..",
+    "..T......T......T......T......T..",
+    ".......F......F......F......F....",
+    ".................................",
+    ".................................",
+    "..GGGGGGGGGGGGGGGGGGGGGGGGGGGGG..",
+    ".GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG.",
 };
 static const char* const kHouseWalls[] = {
-    ".............................",
-    ".............................",
-    "...NN.....NN.....NN.....NN...",
-    "..ONNO...ONNO...ONNO...ONNO..",
-    ".............................",
-    "OYYYYYYOYYYYYYOYYYYYYOYYYYYYO",
-    "OKKKKKKOKKKKKKOKKKKKKOKKKKKKO",
-    "OKKKNNKOKKKNNKOKKKNNKOKKKNNKO",
-    "OKKKNNKOKKKNNKOKKKNNKOKKKNNKO",
-    "OOOOOOOOOOOOOOOOOOOOOOOOOOOOO",
-    "OOOOOOOOOOOOOOOOOOOOOOOOOOOOO",
-    "....OO.....OO.....OO.....OO..",
-    "OYYYYYYOYYYYYYOYYYYYYOYYYYYYO",
-    "OKKKKKKOKKKKKKOKKKKKKOKKKKKKO",
-    "OKKKNNKOKKKNNKOKKKNNKOKKKNNKO",
-    "OKKKNNKOKKKNNKOKKKNNKOKKKNNKO",
-    "OOOOOOOOOOOOOOOOOOOOOOOOOOOOO",
-    "OOOOOOOOOOOOOOOOOOOOOOOOOOOOO",
-    ".............................",
-    ".............................",
+    ".................................",
+    "................O................",
+    "..............OOOOO..............",
+    "............OOSSSSSOO............",
+    "..........OOOOSNNNSOOOO..........",
+    "........OOOOOOSNNNSOOOOOO........",
+    "......OOOOOOOOSSSSSOOOOOOOO......",
+    "....OOOOOOOOOOOOOOOOOOOOOOOOO....",
+    ".................................",
+    "..SOOOOOOSOOOOOOSOOOOOOSOOOOOOS..",
+    "..SOOONNOSOOONNOSOOONNOSOOONNOS..",
+    "..SOOONNOSOOONNOSOOONNOSOOONNOS..",
+    "..SOOOOOOSOOOOOOSOOOOOOSOOOOOOS..",
+    "..SSSSSSSSSSSSSSSSSSSSSSSSSSSSS..",
+    "..SSSSSSSSSSSSSSSSSSSSSSSSSSSSS..",
+    "......OO.....OO.....OO.....OO....",
+    "..SOOOOOOSOOOOOOSOOOOOOSOOOOOOS..",
+    "..SOOONNOSOOONNOSOOONNOSOOONNOS..",
+    "..SOOONNOSOOONNOSOOONNOSOOONNOS..",
+    "..SOOOOOOSOOOOOOSOOOOOOSOOOOOOS..",
+    "..SSSSSSSSSSSSSSSSSSSSSSSSSSSSS..",
+    "..SSSSSSSSSSSSSSSSSSSSSSSSSSSSS..",
+    ".................................",
+    ".................................",
 };
 struct HouseItem { short item; signed char x, y, w, h, dir; };   // x, y = goc tren trai cua khung do vat
 static const HouseItem kHouseItems[] = {
-    {1710, 0, 8, 1, 3, -1},   // GoldenDoor
-    {1710, 7, 8, 1, 3, -1},   // GoldenDoor
-    {1710, 14, 8, 1, 3, -1},   // GoldenDoor
-    {1710, 21, 8, 1, 3, -1},   // GoldenDoor
-    {1710, 28, 8, 1, 3, -1},   // GoldenDoor
-    {2147, 3, 5, 1, 2, -1},   // GoldenLantern
-    {337, 1, 5, 1, 3, -1},   // RedBanner
-    {337, 6, 5, 1, 3, -1},   // RedBanner
-    {1704, 2, 9, 1, 2, 1},   // GoldenChair
-    {3910, 3, 10, 2, 1, -1},   // GoldenWorkbench
-    {2147, 10, 5, 1, 2, -1},   // GoldenLantern
-    {337, 8, 5, 1, 3, -1},   // RedBanner
-    {337, 13, 5, 1, 3, -1},   // RedBanner
-    {1704, 9, 9, 1, 2, 1},   // GoldenChair
-    {3910, 10, 10, 2, 1, -1},   // GoldenWorkbench
-    {2147, 17, 5, 1, 2, -1},   // GoldenLantern
-    {337, 15, 5, 1, 3, -1},   // RedBanner
-    {337, 20, 5, 1, 3, -1},   // RedBanner
-    {1704, 16, 9, 1, 2, 1},   // GoldenChair
-    {3910, 17, 10, 2, 1, -1},   // GoldenWorkbench
-    {2147, 24, 5, 1, 2, -1},   // GoldenLantern
-    {337, 22, 5, 1, 3, -1},   // RedBanner
-    {337, 27, 5, 1, 3, -1},   // RedBanner
-    {1704, 23, 9, 1, 2, 1},   // GoldenChair
-    {3910, 24, 10, 2, 1, -1},   // GoldenWorkbench
-    {1710, 0, 15, 1, 3, -1},   // GoldenDoor
-    {1710, 7, 15, 1, 3, -1},   // GoldenDoor
-    {1710, 14, 15, 1, 3, -1},   // GoldenDoor
-    {1710, 21, 15, 1, 3, -1},   // GoldenDoor
-    {1710, 28, 15, 1, 3, -1},   // GoldenDoor
-    {2147, 3, 12, 1, 2, -1},   // GoldenLantern
-    {337, 1, 12, 1, 3, -1},   // RedBanner
-    {337, 6, 12, 1, 3, -1},   // RedBanner
-    {1704, 2, 16, 1, 2, 1},   // GoldenChair
-    {3910, 3, 17, 2, 1, -1},   // GoldenWorkbench
-    {2147, 10, 12, 1, 2, -1},   // GoldenLantern
-    {337, 8, 12, 1, 3, -1},   // RedBanner
-    {337, 13, 12, 1, 3, -1},   // RedBanner
-    {1704, 9, 16, 1, 2, 1},   // GoldenChair
-    {3910, 10, 17, 2, 1, -1},   // GoldenWorkbench
-    {2147, 17, 12, 1, 2, -1},   // GoldenLantern
-    {337, 15, 12, 1, 3, -1},   // RedBanner
-    {337, 20, 12, 1, 3, -1},   // RedBanner
-    {1704, 16, 16, 1, 2, 1},   // GoldenChair
-    {3910, 17, 17, 2, 1, -1},   // GoldenWorkbench
-    {2147, 24, 12, 1, 2, -1},   // GoldenLantern
-    {337, 22, 12, 1, 3, -1},   // RedBanner
-    {337, 27, 12, 1, 3, -1},   // RedBanner
-    {1704, 23, 16, 1, 2, 1},   // GoldenChair
-    {3910, 24, 17, 2, 1, -1},   // GoldenWorkbench
+    {25, 2, 12, 1, 3, -1},   // WoodenDoor
+    {25, 9, 12, 1, 3, -1},   // WoodenDoor
+    {25, 16, 12, 1, 3, -1},   // WoodenDoor
+    {25, 23, 12, 1, 3, -1},   // WoodenDoor
+    {25, 30, 12, 1, 3, -1},   // WoodenDoor
+    {136, 5, 9, 1, 2, -1},   // ChainLantern
+    {337, 3, 9, 1, 3, -1},   // RedBanner
+    {34, 4, 13, 1, 2, 1},   // WoodenChair
+    {36, 5, 14, 2, 1, -1},   // WorkBench
+    {136, 12, 9, 1, 2, -1},   // ChainLantern
+    {337, 10, 9, 1, 3, -1},   // RedBanner
+    {34, 11, 13, 1, 2, 1},   // WoodenChair
+    {36, 12, 14, 2, 1, -1},   // WorkBench
+    {136, 19, 9, 1, 2, -1},   // ChainLantern
+    {337, 17, 9, 1, 3, -1},   // RedBanner
+    {34, 18, 13, 1, 2, 1},   // WoodenChair
+    {36, 19, 14, 2, 1, -1},   // WorkBench
+    {136, 26, 9, 1, 2, -1},   // ChainLantern
+    {337, 24, 9, 1, 3, -1},   // RedBanner
+    {34, 25, 13, 1, 2, 1},   // WoodenChair
+    {36, 26, 14, 2, 1, -1},   // WorkBench
+    {25, 2, 19, 1, 3, -1},   // WoodenDoor
+    {25, 9, 19, 1, 3, -1},   // WoodenDoor
+    {25, 16, 19, 1, 3, -1},   // WoodenDoor
+    {25, 23, 19, 1, 3, -1},   // WoodenDoor
+    {25, 30, 19, 1, 3, -1},   // WoodenDoor
+    {136, 5, 16, 1, 2, -1},   // ChainLantern
+    {337, 3, 16, 1, 3, -1},   // RedBanner
+    {34, 4, 20, 1, 2, 1},   // WoodenChair
+    {36, 5, 21, 2, 1, -1},   // WorkBench
+    {136, 12, 16, 1, 2, -1},   // ChainLantern
+    {337, 10, 16, 1, 3, -1},   // RedBanner
+    {34, 11, 20, 1, 2, 1},   // WoodenChair
+    {36, 12, 21, 2, 1, -1},   // WorkBench
+    {136, 19, 16, 1, 2, -1},   // ChainLantern
+    {337, 17, 16, 1, 3, -1},   // RedBanner
+    {34, 18, 20, 1, 2, 1},   // WoodenChair
+    {36, 19, 21, 2, 1, -1},   // WorkBench
+    {136, 26, 16, 1, 2, -1},   // ChainLantern
+    {337, 24, 16, 1, 3, -1},   // RedBanner
+    {34, 25, 20, 1, 2, 1},   // WoodenChair
+    {36, 26, 21, 2, 1, -1},   // WorkBench
+    {136, 0, 9, 1, 2, -1},   // ChainLantern
+    {136, 32, 9, 1, 2, -1},   // ChainLantern
 };
-static const int HOUSE_W = 29, HOUSE_H = 20;
+static const int HOUSE_W = 33, HOUSE_H = 24;
 static const int HOUSE_ITEMS = (int)(sizeof(kHouseItems) / sizeof(kHouseItems[0]));
 static uint8_t g_house_blocked[HOUSE_H][HOUSE_W];    // 1: cho do dang bi vuong
 static uint8_t g_house_placed[HOUSE_H][HOUSE_W];     // 1 khoi, 2 tuong, 4 do vat
 static int g_placed_x = 0, g_placed_y = 0;
 
 static int HouseTileId(char c) {
-    switch (c) {
+    switch (c) { case 'H': return 312;                           // nua khoi mep mai
     case 'G': return 38;  case 'T': return 30;  case 'Y': return 45;    // gach xam, go, gach vang
     case 'M': return 357; case 'E': return 311;                          // cam thach, go Dynasty
     case 'R': case '<': case '>': return 312;                            // ngoi do ('<' '>' vat)
@@ -5400,7 +5402,7 @@ static int HouseTileId(char c) {
     }
 }
 static int HouseWallId(char c) {
-    switch (c) { case 'K': return 179; case 'Y': return 10; case 'O': return 27;
+    switch (c) { case 'S': return 5; case 'K': return 179; case 'Y': return 10; case 'O': return 27;
                  case 'N': return 21;  case 'E': return 106; default: return 0; }
 }
 static int TileTypeAt(int32_t x, int32_t y);
@@ -5471,7 +5473,8 @@ static bool PlaceHouseItem(const HouseItem& it) {
             if (TileTypeAt(x + i, top + j) >= 0) return false;
     auto object = (uint8_t (*)(int32_t, int32_t, int32_t, uint8_t, int32_t, int32_t, int32_t, int32_t, void*))(g_il2_base + 0x184517CULL);
     auto single = (uint8_t (*)(int32_t, int32_t, int32_t, uint8_t, uint8_t, int32_t, int32_t, void*))(g_il2_base + 0x1718364ULL);
-    if (tile == 10) single(x, top + 1, tile, 1, 0, -1, style, nullptr);                  // cua: o giua
+    if (tile == 10)                                                                       // cua: WorldGen.PlaceDoor, o giua
+        ((uint8_t (*)(int32_t, int32_t, uint16_t, int32_t, void*))(g_il2_base + 0x17C7244ULL))(x, top + 1, 10, style, nullptr);
     else if (tile == 15) object(x, top + it.h - 1, tile, 1, style, 0, -1, it.dir, nullptr);   // ghe: o duoi
     else object(x, top, tile, 1, style, 0, -1, it.dir, nullptr);          // den, rem, ban che tao: o tren trai
     return ItemExact(it, tile);
@@ -5564,6 +5567,7 @@ static void BuildTickRun() {
                 if (TileTypeAt(x, y) < 0) placeTile(x, y, HouseTileId(c), 1, 0, -1, 0, nullptr);
                 if (TileTypeAt(x, y) == HouseTileId(c)) {
                     g_house_placed[j][i] |= 1;
+                    if (c == 'H') ((uint8_t (*)(int32_t, int32_t, void*))(g_il2_base + 0x18FAC98ULL))(x, y, nullptr);   // PoundTile
                     if (c == '<' || c == '>')                        // vat mep mai
                         ((uint8_t (*)(int32_t, int32_t, int32_t, uint8_t, uint8_t, void*))(g_il2_base + 0x17447E8ULL))
                             (x, y, c == '<' ? 2 : 1, 1, 1, nullptr);
@@ -7163,6 +7167,7 @@ static void DrawBuildUI() {
                 if (wc != '.') dl->AddRectFilled(a, b, wc == 'N' ? IM_COL32(150, 230, 255, 100) : IM_COL32(60, 140, 255, 65));
                 if (c == '.') continue;
                 if (c == 'F') b.y = a.y + ch * 0.35f;
+                if (c == 'H') a.y += ch * 0.5f;
                 dl->AddRectFilled(a, b, IM_COL32(70, 170, 255, 175));
                 dl->AddRect(a, b, IM_COL32(190, 230, 255, 140));
             }
