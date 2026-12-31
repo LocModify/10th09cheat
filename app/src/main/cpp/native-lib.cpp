@@ -137,6 +137,7 @@ static volatile int g_build_cmd = 0;                  // 1 bat xem truoc, 2 xay,
 static volatile int g_build_left = 0;                 // so o con dang xay
 static volatile bool g_build_can_undo = false;
 static volatile int g_build_blocked = 0, g_build_missing = 0;
+static bool g_no_drops = false;
 static float g_build_panel[4] = {0, 0, 0, 0};         // khung bang Build
 static float g_build_box[4] = {0, 0, 0, 0};           // khung nha tren man hinh (de keo)
 static volatile float g_fx_x = 0.0f, g_fx_y = 0.0f;   // tam nhan vat (toa do the gioi)
@@ -2140,6 +2141,20 @@ static void WorldHooksInstall(uintptr_t base) {
 #undef WORLD_INSTALL
 }
 
+// Item.NewItem (3 ban): tra ve o "rong" 400 khi mod dang xay. 16 tham so de chuyen nguyen ven ca stack
+typedef intptr_t (*ManyFn)(intptr_t, intptr_t, intptr_t, intptr_t, intptr_t, intptr_t, intptr_t, intptr_t,
+                           intptr_t, intptr_t, intptr_t, intptr_t, intptr_t, intptr_t, intptr_t, intptr_t);
+#define DROP_BLOCK(n) \
+    static ManyFn g_orig_newitem##n = nullptr; \
+    static intptr_t hook_NewItem##n(intptr_t a, intptr_t b, intptr_t c, intptr_t d, intptr_t e, intptr_t f, intptr_t g, intptr_t h, \
+                                    intptr_t i, intptr_t j, intptr_t k, intptr_t l, intptr_t m, intptr_t o, intptr_t p, intptr_t q) { \
+        if (g_no_drops) return 400; \
+        return g_orig_newitem##n(a, b, c, d, e, f, g, h, i, j, k, l, m, o, p, q); \
+    }
+DROP_BLOCK(1)
+DROP_BLOCK(2)
+DROP_BLOCK(3)
+
 // thanh icon buff: hien 3.5 giay sau khi bat Full Buff roi an (buff van con)
 static bool BuffIconsHidden() {
     static double since = 0.0;
@@ -2648,6 +2663,9 @@ static void AimEnsureHooks(void) {
         !AimHookOne((void*)(base + 0x1031F70ULL), (void*)hook_UpdateTimeRate, (void**)&g_orig_timerate, "UpdateTimeRate"))
         LOGE("World: hook UpdateTimeRate that bai");
     WorldHooksInstall(base);
+    if (!g_orig_newitem1) AimHookOne((void*)(base + 0xF5A388ULL), (void*)hook_NewItem1, (void**)&g_orig_newitem1, "NewItem1");
+    if (!g_orig_newitem2) AimHookOne((void*)(base + 0xF5432CULL), (void*)hook_NewItem2, (void**)&g_orig_newitem2, "NewItem2");
+    if (!g_orig_newitem3) AimHookOne((void*)(base + 0xF5A5CCULL), (void*)hook_NewItem3, (void**)&g_orig_newitem3, "NewItem3");
     if (!*EquipsOrigSlot() &&
         !AimHookOne((void*)(base + 0x133DC9CULL), (void*)hook_UpdateEquips, EquipsOrigSlot(), "UpdateEquips"))
         LOGE("Vanity: hook UpdateEquips that bai");
@@ -5442,37 +5460,30 @@ static bool ItemExact(const HouseItem& it, int tile) {
 }
 
 // thu tung diem neo; dat lech thi go ra va thu diem khac
+// dat DUNG 1 LAN tai diem neo cua tung loai; khong dat thu roi pha (do vat bi pha se rot ra)
 static bool PlaceHouseItem(const HouseItem& it) {
     int32_t tile = -1, style = 0;
     if (!ItemPlaceInfo(it.item, &tile, &style)) return false;
     if (ItemExact(it, tile)) return true;
-    auto object = (uint8_t (*)(int32_t, int32_t, int32_t, uint8_t, int32_t, int32_t, int32_t, int32_t, void*))(g_il2_base + 0x184517CULL);
-    auto chest = (int32_t (*)(int32_t, int32_t, uint16_t, uint8_t, int32_t, void*))(g_il2_base + 0x17F5614ULL);
-    auto single = (uint8_t (*)(int32_t, int32_t, int32_t, uint8_t, uint8_t, int32_t, int32_t, void*))(g_il2_base + 0x1718364ULL);
-    auto kill = (void (*)(int32_t, int32_t, uint8_t, uint8_t, uint8_t, void*))(g_il2_base + 0x1733398ULL);
     int x = g_placed_x + it.x, top = g_placed_y + it.y;
-    bool hanging = it.y > 0 && kHouseTiles[it.y - 1][it.x + it.w / 2] != '.';
-    for (int a = 0; a < it.h; a++)
-        for (int b = 0; b < it.w; b++) {
-            int dx = (it.w / 2 + b) % it.w;                        // giua truoc
-            int dy = hanging ? a : it.h - 1 - a;                   // treo: tren truoc; dat san: day truoc
-            bool empty[8][8] = {};
-            for (int p = 0; p < 6; p++)
-                for (int q = 0; q < 6; q++) empty[p][q] = TileTypeAt(x - 1 + p, top - 1 + q) < 0;
-            if (tile == 21) chest(x + dx, top + dy, (uint16_t)tile, 0, style, nullptr);
-            else if (tile == 10) single(x + dx, top + dy, tile, 1, 0, -1, style, nullptr);
-            else object(x + dx, top + dy, tile, 1, style, 0, -1, it.dir, nullptr);
-            if (ItemExact(it, tile)) return true;
-            for (int p = 0; p < 6; p++)
-                for (int q = 0; q < 6; q++)
-                    if (empty[p][q] && TileTypeAt(x - 1 + p, top - 1 + q) == tile)
-                        kill(x - 1 + p, top - 1 + q, 0, 0, 1, nullptr);
-        }
-    return false;
+    for (int j = 0; j < it.h; j++)                         // khung da co gi do => khong dat them
+        for (int i = 0; i < it.w; i++)
+            if (TileTypeAt(x + i, top + j) >= 0) return false;
+    auto object = (uint8_t (*)(int32_t, int32_t, int32_t, uint8_t, int32_t, int32_t, int32_t, int32_t, void*))(g_il2_base + 0x184517CULL);
+    auto single = (uint8_t (*)(int32_t, int32_t, int32_t, uint8_t, uint8_t, int32_t, int32_t, void*))(g_il2_base + 0x1718364ULL);
+    if (tile == 10) single(x, top + 1, tile, 1, 0, -1, style, nullptr);                  // cua: o giua
+    else if (tile == 15) object(x, top + it.h - 1, tile, 1, style, 0, -1, it.dir, nullptr);   // ghe: o duoi
+    else object(x, top, tile, 1, style, 0, -1, it.dir, nullptr);          // den, rem, ban che tao: o tren trai
+    return ItemExact(it, tile);
 }
 
 // goi moi tick game
+static void BuildTickRun();
 static void BuildTick() {
+    BuildTickRun();
+    g_no_drops = false;
+}
+static void BuildTickRun() {
     static int stage = 0, cursor = 0, round_no = 0, mask_wait = 0, missing = 0;
     static bool building = false;
     void* me = GetLocalPlayer();
@@ -5482,6 +5493,7 @@ static void BuildTick() {
     auto killWall = (void (*)(int32_t, int32_t, uint8_t, void*))(g_il2_base + 0x1888040ULL);
     int cmd = g_build_cmd;
     g_build_cmd = 0;
+    g_no_drops = building || cmd == 2 || cmd == 3;   // xay va go khong sinh do roi
     if (cmd == 1 && !building) {                       // day nha nam ngay TREN mat dat, ben phai nhan vat
         V2 pos = {0.0f, 0.0f};
         if (g_player_pos_field && ReadF2(me, g_player_pos_field, &pos)) {
