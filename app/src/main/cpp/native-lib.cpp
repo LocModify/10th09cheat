@@ -138,6 +138,8 @@ static volatile int g_build_left = 0;                 // so o con dang xay
 static volatile bool g_build_can_undo = false;
 static volatile int g_build_blocked = 0, g_build_missing = 0;
 static bool g_no_drops = false;
+static int g_build_mode = 0;          // 0 nha NPC, 1 dau truong
+static int g_arena_len = 150, g_arena_kind = 1;
 static float g_build_panel[4] = {0, 0, 0, 0};         // khung bang Build
 static float g_build_box[4] = {0, 0, 0, 0};           // khung nha tren man hinh (de keo)
 static volatile float g_fx_x = 0.0f, g_fx_y = 0.0f;   // tam nhan vat (toa do the gioi)
@@ -5486,6 +5488,54 @@ static void BuildTick() {
     BuildTickRun();
     g_no_drops = false;
 }
+// ===== DAU TRUONG: 3 tang san gach dai =====
+static const int ARENA_GAP = 10, ARENA_H = 2 * ARENA_GAP + 1, ARENA_MAX = 300;
+static void ArenaTick(void* me, int cmd) {
+    static uint8_t placed[3][ARENA_MAX];
+    static int cursor = 0, len = 0, ax = 0, ay = 0, missing = 0;
+    static bool building = false;
+    int mx = ReadStaticI32Field(g_main_maxtilesx_field, 8400), my = ReadStaticI32Field(g_main_maxtilesy_field, 2400);
+    auto inside = [&](int x, int y) { return x >= 10 && y >= 10 && x < mx - 10 && y < my - 10; };
+    if (cmd == 1 && !building) {
+        V2 pos = {0.0f, 0.0f};
+        if (g_player_pos_field && ReadF2(me, g_player_pos_field, &pos)) {
+            g_build_x = (int)(pos.x / 16.0f) - g_arena_len / 2;
+            g_build_y = (int)((pos.y + 42.0f) / 16.0f) - ARENA_H - 2;    // tang duoi cach dat 3 o
+            g_build_preview = true;
+            g_build_can_undo = false;
+        }
+    } else if (cmd == 2 && g_build_preview && !building) {
+        building = true; cursor = missing = 0;
+        len = g_arena_len < 50 ? 50 : (g_arena_len > ARENA_MAX ? ARENA_MAX : g_arena_len);
+        ax = g_build_x; ay = g_build_y;
+        memset(placed, 0, sizeof(placed));
+        g_build_preview = false;
+        g_build_can_undo = false;
+    } else if (cmd == 3 && g_build_can_undo && !building) {
+        auto kill = (void (*)(int32_t, int32_t, uint8_t, uint8_t, uint8_t, void*))(g_il2_base + 0x1733398ULL);
+        for (int r = 0; r < 3; r++)
+            for (int i = 0; i < ARENA_MAX; i++)
+                if (placed[r][i]) kill(ax + i, ay + r * ARENA_GAP, 0, 0, 1, nullptr);
+        g_build_can_undo = false;
+    }
+    g_build_blocked = 0;                                // o da co gach thi bo qua, khong chan viec xay
+    if (building) {
+        static const int items[4] = {4416, 1384, 1385, 1386};  // StonePlatform, Blue / Pink / Green BrickPlatform
+        int32_t tile = 19, style = 0;
+        if (!ItemPlaceInfo(items[g_arena_kind & 3], &tile, &style)) { tile = 19; style = 0; }
+        auto place = (uint8_t (*)(int32_t, int32_t, int32_t, uint8_t, uint8_t, int32_t, int32_t, void*))(g_il2_base + 0x1718364ULL);
+        for (int budget = 30; budget > 0 && cursor < 3 * len; budget--, cursor++) {
+            int r = cursor / len, i = cursor % len, x = ax + i, y = ay + r * ARENA_GAP;
+            if (!inside(x, y) || TileTypeAt(x, y) >= 0) { missing++; continue; }
+            place(x, y, tile, 1, 0, -1, style, nullptr);
+            if (TileTypeAt(x, y) == tile) placed[r][i] = 1;
+            else missing++;
+        }
+        if (cursor >= 3 * len) { building = false; g_build_missing = missing; g_build_can_undo = true; }
+    }
+    g_build_left = building ? 1 : 0;
+}
+
 static void BuildTickRun() {
     static int stage = 0, cursor = 0, round_no = 0, mask_wait = 0, missing = 0;
     static bool building = false;
@@ -5497,6 +5547,11 @@ static void BuildTickRun() {
     int cmd = g_build_cmd;
     g_build_cmd = 0;
     g_no_drops = building || cmd == 2 || cmd == 3;   // xay va go khong sinh do roi
+    if (g_build_mode == 1) {
+        if (cmd == 2 || cmd == 3 || g_build_left) g_no_drops = true;
+        ArenaTick(me, cmd);
+        return;
+    }
     if (cmd == 1 && !building) {                       // day nha nam ngay TREN mat dat, ben phai nhan vat
         V2 pos = {0.0f, 0.0f};
         if (g_player_pos_field && ReadF2(me, g_player_pos_field, &pos)) {
@@ -7147,8 +7202,10 @@ static void DrawBuildUI() {
         float x0 = (g_build_x * 16.0f - cam.x) * zx, y0 = (g_build_y * 16.0f - cam.y) * zy;
         float cw = 16.0f * zx, ch = 16.0f * zy;
         ImVec2 mp = io.MousePos;
+        const bool arena = g_build_mode == 1;
+        const int bw = arena ? g_arena_len : HOUSE_W, bh = arena ? ARENA_H : HOUSE_H;
         if (ImGui::IsMouseClicked(0) && !io.WantCaptureMouse && mp.x >= x0 && mp.y >= y0 &&
-            mp.x <= x0 + cw * HOUSE_W && mp.y <= y0 + ch * HOUSE_H) {
+            mp.x <= x0 + cw * bw && mp.y <= y0 + ch * bh) {
             drag = true; ax = mp.x; ay = mp.y; sx = g_build_x; sy = g_build_y;
         }
         if (!ImGui::IsMouseDown(0)) drag = false;
@@ -7157,9 +7214,15 @@ static void DrawBuildUI() {
             g_build_y = sy + (int)floorf((mp.y - ay) / ch + 0.5f);
             x0 = (g_build_x * 16.0f - cam.x) * zx; y0 = (g_build_y * 16.0f - cam.y) * zy;
         }
-        g_build_box[0] = x0; g_build_box[1] = y0; g_build_box[2] = x0 + cw * HOUSE_W; g_build_box[3] = y0 + ch * HOUSE_H;
+        g_build_box[0] = x0; g_build_box[1] = y0; g_build_box[2] = x0 + cw * bw; g_build_box[3] = y0 + ch * bh;
         ImDrawList* dl = ImGui::GetBackgroundDrawList();
-        for (int j = 0; j < HOUSE_H; j++)
+        if (arena)
+            for (int r = 0; r < 3; r++) {
+                ImVec2 a(x0, y0 + r * ARENA_GAP * ch), b(x0 + bw * cw, a.y + ch * 0.45f);
+                dl->AddRectFilled(a, b, IM_COL32(70, 170, 255, 190));
+                dl->AddRect(a, b, IM_COL32(190, 230, 255, 220), 0.0f, 0, 1.5f);
+            }
+        for (int j = 0; !arena && j < HOUSE_H; j++)
             for (int i = 0; i < HOUSE_W; i++) {
                 char c = kHouseTiles[j][i], wc = kHouseWalls[j][i];
                 ImVec2 a(x0 + i * cw, y0 + j * ch), b(a.x + cw, a.y + ch);
@@ -7172,6 +7235,7 @@ static void DrawBuildUI() {
                 dl->AddRect(a, b, IM_COL32(190, 230, 255, 140));
             }
         for (const HouseItem& it : kHouseItems) {
+            if (arena) break;
             ImVec2 a(x0 + it.x * cw, y0 + it.y * ch), b(a.x + it.w * cw, a.y + it.h * ch);
             dl->AddRectFilled(a, b, IM_COL32(255, 205, 70, 65), 3.0f);
             dl->AddRect(a, b, IM_COL32(255, 215, 90, 220), 3.0f, 0, 1.5f);
@@ -7253,7 +7317,7 @@ static void DrawBuildUI() {
         glass("##wait", "Building...", ImVec2(full, 46.0f), -1, plain);
     } else {
         char done[32];
-        snprintf(done, sizeof(done), g_build_missing ? "Missing %d" : "Complete", (int)g_build_missing);
+        snprintf(done, sizeof(done), g_build_missing ? (g_build_mode ? "Skipped %d" : "Missing %d") : "Complete", (int)g_build_missing);
         ImVec2 s = bf->CalcTextSizeA(19.0f, 100000.0f, 0.0f, done), here = ImGui::GetCursorScreenPos();
         wd->AddText(bf, 19.0f, ImVec2(here.x + (full - s.x) * 0.5f, here.y), 
                     g_build_missing ? IM_COL32(255, 190, 90, 255) : IM_COL32(110, 255, 150, 255), done);
@@ -7645,7 +7709,17 @@ if (!down) {
         }
         else if (current_tab == 13) {
             BeginPanel("BUILD", IM_COL32(90, 170, 255, 255));
-            if (GridButton("Preview: NPC House", 0, 1)) { g_build_cmd = 1; menu_open = false; }
+            if (GridButton("Preview: NPC House", 0, 1)) { g_build_mode = 0; g_build_cmd = 1; menu_open = false; }
+            EndPanel();
+            BeginPanel("ARENA", IM_COL32(255, 140, 110, 255));
+            ImGui::SliderInt("##alen", &g_arena_len, 50, 300, "Length %d");
+            static const char* kinds[] = {"Stone", "Blue brick", "Pink brick", "Green brick"};
+            for (int k = 0; k < 4; k++) {
+                char lab[24];
+                snprintf(lab, sizeof(lab), g_arena_kind == k ? "[%s]" : "%s", kinds[k]);
+                if (GridButton(lab, k % 2, 2)) g_arena_kind = k;
+            }
+            if (GridButton("Preview: Arena (3 floors)", 0, 1)) { g_build_mode = 1; g_build_cmd = 1; menu_open = false; }
             EndPanel();
         }
         else if (current_tab == 12) {
