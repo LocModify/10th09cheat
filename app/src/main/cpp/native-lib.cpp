@@ -69,7 +69,6 @@ static bool esp_boss = false;
 static bool esp_settings[8] = {false, false, false, false, false, false, false, false};
 
 // ==================== AIMBOT ====================
-// struct 2 float = HFA tren arm64 (tra ve qua s0/s1) — trung ABI Vector2 cua game.
 struct AimVec2 { float x; float y; };
 typedef AimVec2 (*AimMwFn)();
 
@@ -124,7 +123,7 @@ static volatile bool g_build_can_undo = false;
 static volatile int g_build_blocked = 0, g_build_missing = 0;
 static bool g_no_drops = false;
 static int g_build_mode = 0;
-static int g_arena_len = 150, g_arena_gap = 10, g_arena_kind = 1;
+static int g_arena_len = 150, g_arena_gap = 10, g_arena_kind = 1, g_arena_floors = 3;
 static float g_build_panel[4] = {0, 0, 0, 0};
 static float g_build_box[4] = {0, 0, 0, 0};
 static volatile float g_fx_x = 0.0f, g_fx_y = 0.0f;
@@ -1522,21 +1521,21 @@ static void ScanESPInner(float sw, float sh) {
         }
 
         bool nameHit = false;
-if (npcFilterOn) {
-    for (int k = 0; k < npc_count; k++) {
-        if (npc_toggles[k] && netID == npc_toggle_ids[k]) { nameHit = true; break; }
-    }
-    if (!nameHit && got_name && NameMatchesToggled(nm)) nameHit = true;
-}
-if (town) {
-    if (!nameHit) continue;
-} else if (nameHit) {
-} else {
-    if (isCritter || isProjNpc) continue;
-    if (esp_enemies && !isBoss) { }
-    else if (esp_boss && isBoss) { }
-    else continue;
-}
+        if (npcFilterOn) {
+            for (int k = 0; k < npc_count; k++) {
+                if (npc_toggles[k] && netID == npc_toggle_ids[k]) { nameHit = true; break; }
+            }
+            if (!nameHit && got_name && NameMatchesToggled(nm)) nameHit = true;
+        }
+        if (town) {
+            if (!nameHit) continue;
+        } else if (nameHit) {
+        } else {
+            if (isCritter || isProjNpc) continue;
+            if (esp_enemies && !isBoss) { }
+            else if (esp_boss && isBoss) { }
+            else continue;
+        }
 
         V2 pos = {0.0f, 0.0f};
         if (!ReadF2(npc, g_f_pos, &pos)) continue;
@@ -1612,7 +1611,6 @@ static void* AimGameState(void) {
     return gs;
 }
 
-// MouseInfo is MouseState: _x@0x0, _y@0x4
 static void AimWriteMouseXY(int32_t vx, int32_t vy) {
     if (g_main_mousex_field && il2::f_field_static_set)
         il2::f_field_static_set(g_main_mousex_field, &vx);
@@ -1714,11 +1712,8 @@ static void AimGameTickWriteMouse(void) {
     AimWriteMouseXY((int32_t)mx, (int32_t)my);
 }
 
-// Player.ItemCheck() — RVA 0x1381E98
 static void AutoFish(void* self);
-
 static void AutoAttack(void* self);
-
 static void FellTree(void* self);
 typedef void (*EquipFwd)(void*, int32_t, void*);
 static void hook_UpdateEquips(void* self, int32_t i, void* method);
@@ -1749,7 +1744,6 @@ static void hook_ItemCheck(void* self) {
 }
 
 static void SurvivalTick(void* self);
-
 static void SurvivalPost(void* self);
 
 typedef double (*HurtFn)(void*, void*, intptr_t, intptr_t, intptr_t, intptr_t, intptr_t, intptr_t, intptr_t, intptr_t);
@@ -1760,7 +1754,6 @@ static double hook_Hurt(void* self, void* src, intptr_t dmg, intptr_t dir, intpt
     return g_orig_hurt ? g_orig_hurt(self, src, dmg, dir, pvp, quiet, crit, cd, dodge, method) : 0.0;
 }
 
-// ===== POWER: field + hook =====
 static void *g_pw_maxminion, *g_pw_maxturret;
 static bool PowerPrePos(void* self, float* x, float* y);
 static void PowerPost(void* self, bool havePre, float ox, float oy);
@@ -1827,7 +1820,6 @@ static double hook_PickAmmo(void* self, void* item, intptr_t a, intptr_t b, intp
     return g_orig_ammo ? g_orig_ammo(self, item, a, b, c, dmg, kb, used, dontConsume, method) : 0.0;
 }
 
-// ===== FREE CRAFT: moi cong thuc deu du dieu kien, khong tru nguyen lieu =====
 typedef intptr_t (*GenFn)(intptr_t, intptr_t, intptr_t, intptr_t, intptr_t);
 #define CRAFT_HOOK(name, value) \
     static GenFn g_o_##name = nullptr; \
@@ -1877,7 +1869,6 @@ static bool FreezeNpc(void* npc);
 static int VeinOreAt(int32_t x, int32_t y);
 static void VeinMine(int32_t x, int32_t y, int ore);
 static void AutoFish(void* self);
-
 static bool IgnoredAI(void* npc, void* method);
 
 typedef void (*SelfFn)(void*, void*);
@@ -1916,7 +1907,6 @@ static void hook_UpdateTimeRate(void* method) {
     il2::f_field_static_set(f_rate, &rate);
 }
 
-// ----- tab World -----
 static void SetMainStatic(const char* name, void* value) {
     if (!g_main_class || !il2::f_field_static_set) return;
     void* f = Field(g_main_class, name);
@@ -2067,8 +2057,6 @@ static void hook_KillWall(int32_t x, int32_t y, uint8_t fail, void* method) {
             if ((dx || dy) && x + dx > 5 && y + dy > 5) g_orig_wall(x + dx, y + dy, 0, method);
 }
 
-static int TileTypeAt(int32_t x, int32_t y);
-
 static bool ProjIsNormal(int idx);
 
 typedef int32_t (*NewProjFn)(void*, float, float, float, float, int32_t, int32_t, float, int32_t,
@@ -2102,7 +2090,7 @@ static void hook_PickTile(void* self, int32_t x, int32_t y, int32_t power, int32
 
 static GenFn g_o_CraftLocal = nullptr;
 static intptr_t hk_CraftLocal(intptr_t a, intptr_t b, intptr_t c, intptr_t d, intptr_t e) {
-    if (g_craft_enabled && d) *(int32_t*)(d + 0x18) = 0;  // List<T>._size
+    if (g_craft_enabled && d) *(int32_t*)(d + 0x18) = 0;
     return g_o_CraftLocal ? g_o_CraftLocal(a, b, c, d, e) : 0;
 }
 
@@ -2327,9 +2315,6 @@ static void AimScan(void) {
     }
 }
 
-static void* AimHookOne(void* fn, void* repl, void** orig, const char* tag);
-static void WorldHooksInstall(uintptr_t base);
-
 static void AimEnsureHooks(void) {
     if (g_aim_hook_done) return;
     if (!EspInitRuntime() || !g_main_class || !il2::f_method_from_name) return;
@@ -2363,7 +2348,7 @@ static void AimEnsureHooks(void) {
         void* p = *(void**)m1;
         if (p && dladdr(p, &d1) && d1.dli_fbase == di.dli_fbase) fn1 = p;
     }
-    if (!fn1) fn1 = (void*)(base + 0x10164E8ULL);  // RVA get_MouseWorld (dump.cs)
+    if (!fn1) fn1 = (void*)(base + 0x10164E8ULL);
 
     void* fn2 = nullptr;
     void* m2 = il2::f_method_from_name(g_main_class, "get_MouseWorld2", 0);
@@ -2372,7 +2357,7 @@ static void AimEnsureHooks(void) {
         void* p2 = *(void**)m2;
         if (p2 && dladdr(p2, &d2) && d2.dli_fbase == di.dli_fbase) fn2 = p2;
     }
-    if (!fn2) fn2 = (void*)(base + 0x1016610ULL);  // RVA get_MouseWorld2 (dump.cs)
+    if (!fn2) fn2 = (void*)(base + 0x1016610ULL);
 
     void* fn3 = nullptr;
     if (g_player_class) {
@@ -2383,8 +2368,8 @@ static void AimEnsureHooks(void) {
             if (p3 && dladdr(p3, &d3) && d3.dli_fbase == di.dli_fbase) fn3 = p3;
         }
     }
-    if (!fn3) fn3 = (void*)(base + 0x12F5B70ULL);  // RVA Player.Update(int i) (dump.cs)
-    // Player.ItemCheck() — RVA 0x1381E98
+    if (!fn3) fn3 = (void*)(base + 0x12F5B70ULL);
+
     void* fn5 = nullptr;
     if (g_player_class) {
         void* m5 = il2::f_method_from_name(g_player_class, "ItemCheck", 0);
@@ -2394,7 +2379,7 @@ static void AimEnsureHooks(void) {
             if (p5 && dladdr(p5, &d5) && d5.dli_fbase == di.dli_fbase) fn5 = p5;
         }
     }
-    if (!fn5) fn5 = (void*)(base + 0x1381E98ULL);  // RVA Player.ItemCheck (dump.cs)
+    if (!fn5) fn5 = (void*)(base + 0x1381E98ULL);
 
     void* r1 = AimHookOne(fn1, (void*)hook_MouseWorld,   (void**)&g_aim_orig_mw,  "MouseWorld");
     void* r2 = AimHookOne(fn2, (void*)hook_MouseWorld2,  (void**)&g_aim_orig_mw2, "MouseWorld2");
@@ -2403,7 +2388,7 @@ static void AimEnsureHooks(void) {
     void* r5 = AimHookOne(fn5, (void*)hook_ItemCheck, (void**)&g_aim_orig_ichk, "ItemCheck");
     g_aim_ichk_hooked = (r5 != nullptr);
     if (!g_orig_hurt &&
-        !AimHookOne((void*)(base + 0x1337F9CULL), (void*)hook_Hurt, (void**)&g_orig_hurt, "Hurt"))  // RVA Player.Hurt (dump.cs)
+        !AimHookOne((void*)(base + 0x1337F9CULL), (void*)hook_Hurt, (void**)&g_orig_hurt, "Hurt"))
         LOGE("God: hook Player.Hurt that bai");
     if (!g_orig_reset &&
         !AimHookOne((void*)(base + 0x1328F68ULL), (void*)hook_ResetEffects, (void**)&g_orig_reset, "ResetEffects"))
@@ -2468,7 +2453,7 @@ static void AimEnsureHooks(void) {
              g_gs_mouseinfo_field ? "OK" : "THIEU");
     } else {
         static bool s_logged_fail = false;
-        if (!s_logged_fail) { s_logged_fail = true; LOGE("Aim: hook chua OK (r1=%p r2=%p r3=%p) — se thu lai", r1, r2, r3); }
+        if (!s_logged_fail) { s_logged_fail = true; LOGE("Aim: hook chua OK (r1=%p r2=%p r3=%p) - se thu lai", r1, r2, r3); }
     }
 }
 
@@ -2583,29 +2568,29 @@ static void DedupeEspTargets(float zoom) {
     int grp[256];
     uint8_t done[256];
     memset(done, 0, sizeof(done));
-for (int i = 0; i < n; i++) {
-    int32_t id = g_esp_targets[i].net_id;
-    int g = (id > 0) ? EspGroupHead(id) : -1;
-    static const int16_t kWorm[][2] = {{7,9},{10,12},{13,15},{39,41},{87,92},{95,97},{98,100},
-        {117,119},{134,136},{402,404},{412,414},{454,459},{510,512},{513,515},{621,623}};
-    for (const auto& r : kWorm)
-        if (id >= r[0] && id <= r[1]) { g = r[0]; break; }
-    if (g < 0) g = WormNameGroup(g_esp_targets[i].name);
-    grp[i] = g;
-}
-
-static double s_last_log = -100.0;
-double now_l = ImGui::GetTime();
-if (now_l - s_last_log > 5.0) {
-    s_last_log = now_l;
-    int wf_cnt = 0, wf_grp = -1;
     for (int i = 0; i < n; i++) {
-        if (g_esp_targets[i].net_id >= 10 && g_esp_targets[i].net_id <= 12) {
-            wf_cnt++; wf_grp = grp[i];
-        }
+        int32_t id = g_esp_targets[i].net_id;
+        int g = (id > 0) ? EspGroupHead(id) : -1;
+        static const int16_t kWorm[][2] = {{7,9},{10,12},{13,15},{39,41},{87,92},{95,97},{98,100},
+            {117,119},{134,136},{402,404},{412,414},{454,459},{510,512},{513,515},{621,623}};
+        for (const auto& r : kWorm)
+            if (id >= r[0] && id <= r[1]) { g = r[0]; break; }
+        if (g < 0) g = WormNameGroup(g_esp_targets[i].name);
+        grp[i] = g;
     }
-    if (wf_cnt > 0) LOGI("Dedupe: WorldFeeder count=%d grp=%d", wf_cnt, wf_grp);
-}
+
+    static double s_last_log = -100.0;
+    double now_l = ImGui::GetTime();
+    if (now_l - s_last_log > 5.0) {
+        s_last_log = now_l;
+        int wf_cnt = 0, wf_grp = -1;
+        for (int i = 0; i < n; i++) {
+            if (g_esp_targets[i].net_id >= 10 && g_esp_targets[i].net_id <= 12) {
+                wf_cnt++; wf_grp = grp[i];
+            }
+        }
+        if (wf_cnt > 0) LOGI("Dedupe: WorldFeeder count=%d grp=%d", wf_cnt, wf_grp);
+    }
 
     float m = 300.0f * (zoom > 0.01f ? zoom : 1.0f);
     for (int i = 0; i < n; i++) {
@@ -3563,8 +3548,8 @@ static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
     int32_t mty = ReadStaticI32Field(g_main_maxtilesy_field, 2400);
 
     int hw = is_town ? 1 : 2;
-int hu = is_town ? 3 : (is_boss ? 5 : 4);
-if (is_boss) BossSpawnBox(type, &hw, &hu);
+    int hu = is_town ? 3 : (is_boss ? 5 : 4);
+    if (is_boss) BossSpawnBox(type, &hw, &hu);
 
     int32_t cand[12][2];
     int32_t stag = (int32_t)(s_spawn_stagger % 5);
@@ -3607,17 +3592,17 @@ if (is_boss) BossSpawnBox(type, &hw, &hu);
         int32_t fy = (int32_t)(feetY + cand[c][1]);
         if (SpawnBoxFree(cx, fy, hw, hu, mtx, mty)) { X = cx; Y = fy; used = c; break; }
     }
-if (used < 0) {
-    int32_t tcx = (int32_t)(pcx / 16);
-    int32_t tfy = (int32_t)(feetY / 16);
-    if (tcx < 2) tcx = 2;
-    if (tcx > mtx - 3) tcx = mtx - 3;
-    if (tfy < 3) tfy = 3;
-    if (tfy > mty - 3) tfy = mty - 3;
-    X = tcx * 16;
-    Y = tfy * 16;
-    LOGI("Summon: no space, fallback to player feet (%d,%d)", X, Y);
-}
+    if (used < 0) {
+        int32_t tcx = (int32_t)(pcx / 16);
+        int32_t tfy = (int32_t)(feetY / 16);
+        if (tcx < 2) tcx = 2;
+        if (tcx > mtx - 3) tcx = mtx - 3;
+        if (tfy < 3) tfy = 3;
+        if (tfy > mty - 3) tfy = mty - 3;
+        X = tcx * 16;
+        Y = tfy * 16;
+        LOGI("Summon: no space, fallback to player feet (%d,%d)", X, Y);
+    }
     s_spawn_stagger = (s_spawn_stagger + 1) % 25;
 
     int pc = il2::f_method_get_param_count ? il2::f_method_get_param_count(g_m_npc_newnpc) : 10;
@@ -3626,13 +3611,13 @@ if (used < 0) {
     int32_t startVal = 0;
     float aiVal = 0.0f;
     int32_t targetVal = 255;
-if (is_boss) {
-    int freeSlot = FindOrFreeNpcSlot();
-    if (freeSlot >= 0) {
-        startVal = freeSlot;
-        LOGI("Summon: free slot %d cho boss type=%d", freeSlot, type);
+    if (is_boss) {
+        int freeSlot = FindOrFreeNpcSlot();
+        if (freeSlot >= 0) {
+            startVal = freeSlot;
+            LOGI("Summon: free slot %d cho boss type=%d", freeSlot, type);
+        }
     }
-}
 
     void* src = nullptr;
     void* sexc = nullptr;
@@ -3705,23 +3690,23 @@ if (is_boss) {
         }
     }
     if (!spawned_vanilla) {
-    void* args[16] = {nullptr};
-    args[0] = &src;
-    args[1] = &PX;
-    args[2] = &PY;
-    int32_t npcTypeForNew = is_town ? 1 : type;
-    args[3] = &npcTypeForNew;
-    if (pc >= 5)  args[4] = &startVal;
-    if (pc >= 6)  args[5] = &aiVal;
-    if (pc >= 7)  args[6] = &aiVal;
-    if (pc >= 8)  args[7] = &aiVal;
-    if (pc >= 9)  args[8] = &aiVal;
-    if (pc >= 10) args[9] = &targetVal;
-    for (int i = 10; i < pc; i++) args[i] = &aiVal;
+        void* args[16] = {nullptr};
+        args[0] = &src;
+        args[1] = &PX;
+        args[2] = &PY;
+        int32_t npcTypeForNew = is_town ? 1 : type;
+        args[3] = &npcTypeForNew;
+        if (pc >= 5)  args[4] = &startVal;
+        if (pc >= 6)  args[5] = &aiVal;
+        if (pc >= 7)  args[6] = &aiVal;
+        if (pc >= 8)  args[7] = &aiVal;
+        if (pc >= 9)  args[8] = &aiVal;
+        if (pc >= 10) args[9] = &targetVal;
+        for (int i = 10; i < pc; i++) args[i] = &aiVal;
 
-    LOGI("Summon: calling NewNPC type=%d pos=(%d,%d)px src=%s",
-         npcTypeForNew, PX, PY, src_name);
-    retobj = il2::f_runtime_invoke(g_m_npc_newnpc, nullptr, args, &exc);
+        LOGI("Summon: calling NewNPC type=%d pos=(%d,%d)px src=%s",
+             npcTypeForNew, PX, PY, src_name);
+        retobj = il2::f_runtime_invoke(g_m_npc_newnpc, nullptr, args, &exc);
     }
 
     int32_t idx = -1;
@@ -3890,27 +3875,27 @@ if (is_boss) {
             if (g_npc_hometiley_field)   il2::f_field_set_value(npcObj, g_npc_hometiley_field, &ty);
         }
         g_pin_idx = idx; g_pin_type = (ntype != 0) ? ntype : type;
-    g_pin_until = ImGui::GetTime() + 2.0;
-    g_pin_active = 1;
-    LOGI("Summon: town #%d pos=(%.0f,%.0f) home=(%d,%d)", idx, px, py, tx, ty);
-} else if (is_boss) {
-    g_pin_idx = idx; g_pin_type = (ntype != 0) ? ntype : type;
-    g_pin_until = ImGui::GetTime() + 2.0;
-    g_pin_active = 1;
-    if (!g_f_npc_target) g_f_npc_target = Field(g_npc_class, "target");
-    if (g_f_npc_target && il2::f_field_set_value) {
-        int32_t myIdx = ReadStaticI32Field(g_main_myplayer_field, 0);
-        il2::f_field_set_value(npcObj, g_f_npc_target, &myIdx);
+        g_pin_until = ImGui::GetTime() + 2.0;
+        g_pin_active = 1;
+        LOGI("Summon: town #%d pos=(%.0f,%.0f) home=(%d,%d)", idx, px, py, tx, ty);
+    } else if (is_boss) {
+        g_pin_idx = idx; g_pin_type = (ntype != 0) ? ntype : type;
+        g_pin_until = ImGui::GetTime() + 2.0;
+        g_pin_active = 1;
+        if (!g_f_npc_target) g_f_npc_target = Field(g_npc_class, "target");
+        if (g_f_npc_target && il2::f_field_set_value) {
+            int32_t myIdx = ReadStaticI32Field(g_main_myplayer_field, 0);
+            il2::f_field_set_value(npcObj, g_f_npc_target, &myIdx);
+        }
+        if (g_f_npc_timeleft && il2::f_field_set_value) {
+            int32_t tl = 72000;
+            il2::f_field_set_value(npcObj, g_f_npc_timeleft, &tl);
+            LOGI("Summon: timeLeft -> 72000 (chong despawn boss-only)");
+        }
+        LOGI("Summon: boss #%d pinned 2s target-only (no yank)", idx);
+    } else {
+        g_pin_active = 0; g_pin_idx = -1;
     }
-    if (g_f_npc_timeleft && il2::f_field_set_value) {
-        int32_t tl = 72000;
-        il2::f_field_set_value(npcObj, g_f_npc_timeleft, &tl);
-        LOGI("Summon: timeLeft -> 72000 (chong despawn boss-only)");
-    }
-    LOGI("Summon: boss #%d pinned 2s target-only (no yank)", idx);
-} else {
-    g_pin_active = 0; g_pin_idx = -1;
-}
     g_skip_esp_frames = 10;
     g_in_esp_scan = 0;
     return true;
@@ -3935,19 +3920,19 @@ static void SummonTick(void) {
         if (g_f_npc_type) { ReadI32(npcObj, g_f_npc_type, &ty); if (ty != 0 && ty != g_pin_type) break; }
         V2 pv; pv.x = 0.0f; pv.y = 0.0f;
         if (g_f_pos && il2::f_field_get_value) il2::f_field_get_value(npcObj, g_f_pos, &pv);
-double now = ImGui::GetTime();
-(void)pv;
-if (now < g_pin_until) {
-    if (!g_f_npc_target) g_f_npc_target = Field(g_npc_class, "target");
-    if (g_f_npc_target && il2::f_field_set_value) {
-        int32_t myIdx = ReadStaticI32Field(g_main_myplayer_field, 0);
-        int32_t curT = -1;
-        if (ReadI32(npcObj, g_f_npc_target, &curT) && curT != myIdx)
-            il2::f_field_set_value(npcObj, g_f_npc_target, &myIdx);
-    }
-} else {
-    g_pin_active = 0;
-}
+        double now = ImGui::GetTime();
+        (void)pv;
+        if (now < g_pin_until) {
+            if (!g_f_npc_target) g_f_npc_target = Field(g_npc_class, "target");
+            if (g_f_npc_target && il2::f_field_set_value) {
+                int32_t myIdx = ReadStaticI32Field(g_main_myplayer_field, 0);
+                int32_t curT = -1;
+                if (ReadI32(npcObj, g_f_npc_target, &curT) && curT != myIdx)
+                    il2::f_field_set_value(npcObj, g_f_npc_target, &myIdx);
+            }
+        } else {
+            g_pin_active = 0;
+        }
     } while (0);
     g_in_esp_scan = 0;
 }
@@ -4137,7 +4122,7 @@ static void DrawSummonTab(int which) {
     }
 }
 
-// ===== AUTO DODGE + FAST HEAL (chay trong tick game) =====
+// ===== AUTO DODGE + FAST HEAL =====
 static void *g_sv_projs = nullptr, *g_sv_proj_cls = nullptr, *g_sv_proj_arr = nullptr;
 static void *g_sv_p_active, *g_sv_p_pos, *g_sv_p_vel, *g_sv_p_w, *g_sv_p_h, *g_sv_p_host, *g_sv_p_fri, *g_sv_p_dmg;
 static void *g_sv_n_vel, *g_sv_n_dmg;
@@ -4365,7 +4350,6 @@ static void SurvivalPost(void* self) {
     }
 }
 
-// ===== POWER: chay trong tick game =====
 static void *g_pw_wing, *g_pw_wingmax, *g_pw_rocket, *g_pw_rocketmax, *g_pw_left, *g_pw_right, *g_pw_up,
     *g_pw_down, *g_pw_jump, *g_pw_fall, *g_pw_vel, *g_pw_pos, *g_pw_potion, *g_pw_btype, *g_pw_btime,
     *g_pw_dead, *g_pw_debuff,
@@ -4424,7 +4408,6 @@ static bool PowerPrePos(void* self, float* x, float* y) {
     return true;
 }
 
-// ===== ESP ITEM =====
 struct TileMark { float x, y, w, h; int kind; };
 static TileMark g_marks[200];
 static volatile int g_mark_count = 0;
@@ -4474,7 +4457,6 @@ static void ItemEspScan(void* self) {
     g_mark_count = n;
 }
 
-// ===== HAO QUANG BAY (ve o luong ve): dai lua cong mem + khoi tim =====
 static float FxRand(int n) {
     float v = sinf((float)n * 12.9898f) * 43758.5453f;
     return v - floorf(v);
@@ -4567,7 +4549,6 @@ static void DrawFlyAura() {
         return ImVec2(c.x + (back.x * along + side.x * off) * k, c.y + (back.y * along + side.y * off) * k);
     };
 
-// ===== vet gia toc: bam theo duong da bay, thuon nho va mo dan =====
     {
         const int H = 90;
         static ImVec2 hp[H];
@@ -4681,7 +4662,6 @@ static void DrawFlyAura() {
             dl->AddPolyline(ov, 25, IM_COL32(215, 190, 255, (int)(200 * a)), 0, 3.0f * a * k);
         }
     }
-// ===== lop lua om quanh nguoi =====
     const int N = 10;
     ImVec2 p[24];
     float fx = back.x * power, fy = back.y * power - (1.0f - power) * 1.0f;
@@ -4693,7 +4673,6 @@ static void DrawFlyAura() {
         float u = cosf(th) * (ra + grow), v = sinf(th) * (rb + grow);
         return ImVec2(c.x + (dirx * u + side.x * v) * k, c.y + (diry * u + side.y * v) * k);
     };
-// ===== vo lua kieu Super Saiyan: ngon lua nhon chay doc than ve phia dinh =====
     ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
     ImVec2 up(fx, fy), lat(-fy, fx);
     float pulse = 1.0f + 0.05f * sinf(tm * 17.0f);
@@ -4814,7 +4793,6 @@ static void ItemEspAndMapInput() {
     }
 }
 
-// dong ban do trong tick game (trang thai ban do la ThreadStatic)
 static void MapTeleport(void* self) {
     (void)self;
     if (!g_tp_pending || !g_il2_base) return;
@@ -4848,7 +4826,6 @@ static void TeleportToTile(float tx, float ty) {
     if (g_pw_fall) il2::f_field_set_value(self, g_pw_fall, &fall);
 }
 
-// ===== DONG BANG QUAI =====
 static bool FreezeNpc(void* npc) {
     static void *f_who = nullptr, *f_type = nullptr, *f_vel = nullptr;
     static V2 held[201];
@@ -4878,7 +4855,6 @@ static bool FreezeNpc(void* npc) {
     return true;
 }
 
-// ===== QUAI KHONG DE Y =====
 static bool IgnoredAI(void* npc, void* method) {
     if (!g_pw_ready || !g_pw_dead || !g_pw_n_friend || !g_pw_n_boss || !g_orig_npcai) return false;
     uint8_t fri = 0, boss = 0, dead = 0, on = 1;
@@ -4892,7 +4868,7 @@ static bool IgnoredAI(void* npc, void* method) {
     return true;
 }
 
-// ===== BUILD: nha NPC 33 x 24, 8 phong, 1 mai lon =====
+// ===== BUILD: nha NPC 33 x 24 =====
 static const char* const kHouseTiles[] = {
     "..............HRRRH..............",
     "............HRRE.ERRH............",
@@ -5085,14 +5061,14 @@ static void BuildTick() {
     BuildTickRun();
     g_no_drops = false;
 }
-// ===== DAU TRUONG: 3 tang san gach dai =====
+// ===== DAU TRUONG: 1-5 tang san gach dai =====
 static const int ARENA_GAP_MIN = 6, ARENA_GAP_MAX = 18, ARENA_MAX = 300;
 static int ArenaGap() {
     return g_arena_gap < ARENA_GAP_MIN ? ARENA_GAP_MIN : (g_arena_gap > ARENA_GAP_MAX ? ARENA_GAP_MAX : g_arena_gap);
 }
-static int ArenaH(int gap) { return 2 * gap + 1; }
+static int ArenaH(int gap) { return (g_arena_floors - 1) * gap + 1; }
 static void ArenaTick(void* me, int cmd) {
-    static uint8_t placed[3][ARENA_MAX];
+    static uint8_t placed[5][ARENA_MAX];
     static int cursor = 0, len = 0, gap = 10, ax = 0, ay = 0, missing = 0;
     static bool building = false;
     int mx = ReadStaticI32Field(g_main_maxtilesx_field, 8400), my = ReadStaticI32Field(g_main_maxtilesy_field, 2400);
@@ -5116,25 +5092,25 @@ static void ArenaTick(void* me, int cmd) {
         g_build_can_undo = false;
     } else if (cmd == 3 && g_build_can_undo && !building) {
         auto kill = (void (*)(int32_t, int32_t, uint8_t, uint8_t, uint8_t, void*))(g_il2_base + 0x1733398ULL);
-        for (int r = 0; r < 3; r++)
+        for (int r = 0; r < g_arena_floors; r++)
             for (int i = 0; i < ARENA_MAX; i++)
                 if (placed[r][i]) kill(ax + i, ay + r * gap, 0, 0, 1, nullptr);
         g_build_can_undo = false;
     }
     g_build_blocked = 0;
     if (building) {
-        static const int items[4] = {4416, 1384, 1385, 1386};  // StonePlatform, Blue / Pink / Green BrickPlatform
+        static const int items[4] = {4416, 1384, 1385, 1386};
         int32_t tile = 19, style = 0;
         if (!ItemPlaceInfo(items[g_arena_kind & 3], &tile, &style)) { tile = 19; style = 0; }
         auto place = (uint8_t (*)(int32_t, int32_t, int32_t, uint8_t, uint8_t, int32_t, int32_t, void*))(g_il2_base + 0x1718364ULL);
-        for (int budget = 30; budget > 0 && cursor < 3 * len; budget--, cursor++) {
+        for (int budget = 30; budget > 0 && cursor < g_arena_floors * len; budget--, cursor++) {
             int r = cursor / len, i = cursor % len, x = ax + i, y = ay + r * gap;
             if (!inside(x, y) || TileTypeAt(x, y) >= 0) { missing++; continue; }
             place(x, y, tile, 1, 0, -1, style, nullptr);
             if (TileTypeAt(x, y) == tile) placed[r][i] = 1;
             else missing++;
         }
-        if (cursor >= 3 * len) { building = false; g_build_missing = missing; g_build_can_undo = true; }
+        if (cursor >= g_arena_floors * len) { building = false; g_build_missing = missing; g_build_can_undo = true; }
     }
     g_build_left = building ? 1 : 0;
 }
@@ -5251,7 +5227,6 @@ static void BuildTickRun() {
     g_build_left = building ? 1 : 0;
 }
 
-// ===== DOC GACH =====
 static int TileTypeAt(int32_t x, int32_t y) {
     if (!g_il2_base) return -1;
     if (x < 5 || y < 5 || x >= ReadStaticI32Field(g_main_maxtilesx_field, 8400) - 5 ||
@@ -5288,7 +5263,6 @@ static void VeinMine(int32_t x, int32_t y, int ore) {
     }
 }
 
-// ===== TU CAU CA =====
 static void AutoFish(void* self) {
     static void *f_pole, *f_rel, *f_use, *f_bob, *f_owner, *f_ai, *f_who, *f_pactive;
     static int wait = 0, recast = 0;
@@ -5337,7 +5311,6 @@ static void AutoFish(void* self) {
     }
 }
 
-// ===== TU DANH =====
 static void AutoAttack(void* self) {
     static void *f_dmg, *f_pick, *f_axe, *f_ham, *f_pole, *f_use, *f_rel;
     if (!g_il2_base || !g_item_class || !g_player_class || self != GetLocalPlayer()) return;
@@ -5367,7 +5340,6 @@ static void AutoAttack(void* self) {
     il2::f_field_set_value(self, f_rel, &on);
 }
 
-// ===== DAO DIEN RONG =====
 static void AreaMine(void* self, int32_t x, int32_t y, int32_t power, int32_t dmg, void* method) {
     if (!g_orig_pick) return;
     int n = g_area_size < 2 ? 2 : (g_area_size > 10 ? 10 : g_area_size);
@@ -5428,7 +5400,7 @@ static void BuildWeaponNames() {
         int32_t id = *(int32_t*)(e + 8);
         void* item = *(void**)(e + 16);
         if (!item || id <= 0) continue;
-        uint8_t* s = name(id, nullptr);  // il2cpp string: dai o 0x10, UTF-16 o 0x14
+        uint8_t* s = name(id, nullptr);
         if (!s) continue;
         int32_t len = *(int32_t*)(s + 0x10);
         const uint16_t* c = (const uint16_t*)(s + 0x14);
@@ -5626,7 +5598,6 @@ static void ItemAfterUse(void* item, int32_t stack) {
     if (f_stack) il2::f_field_set_value(item, f_stack, &stack);
 }
 
-// ===== DANH SIEU NHANH: rut ngan thoi gian vung / ban =====
 static void FastAttack(void* self) {
     static void *f_anim, *f_time, *f_dmg, *f_pick, *f_axe, *f_ham;
     static float acc = 0.0f;
@@ -5680,7 +5651,6 @@ static bool ProjIsNormal(int idx) {
     return !minion && !sentry && !SpecialAi(ai);
 }
 
-// ===== NHAY / LUOT VO HAN, BAN XUYEN TUONG, HUT MAU =====
 static void ExtraTick(void* self) {
     static void *f_jump, *f_left, *f_right, *f_vel, *f_life, *f_max, *f_who;
     static void *f_pact, *f_pfri, *f_pown, *f_collide, *f_nlife, *f_last, *f_ntype;
@@ -5761,7 +5731,6 @@ static void ExtraTick(void* self) {
     }
 }
 
-// ===== DAN TU DUOI =====
 static void HomingTick(void* self) {
     static void *f_act, *f_pos, *f_vel, *f_fri, *f_own, *f_ai, *f_dmg, *f_minion, *f_sentry, *f_bob, *f_w, *f_h, *f_who;
     if (!g_homing_enabled || !g_sv_projs || !g_sv_proj_arr || !g_pw_n_friend || !g_pw_n_dmg) return;
@@ -5836,7 +5805,6 @@ static void HomingTick(void* self) {
     }
 }
 
-// ===== CHAT CA CAY: tim goc roi pha, game tu do phan tren =====
 static void FellTree(void* self) {
     static void *f_axe = nullptr, *f_use = nullptr;
     if (!g_il2_base || !g_item_class || !g_player_class) return;
@@ -5863,7 +5831,6 @@ static void FellTree(void* self) {
     ((void (*)(int32_t, int32_t, uint8_t, uint8_t, uint8_t, void*))(g_il2_base + 0x1733398ULL))(x, y, 0, 0, 0, nullptr);
 }
 
-// ===== SOI SANG + MO BAN DO =====
 static void LightAndMap(void* self) {
     if (!g_il2_base || !g_pw_pos) return;
     int mx = ReadStaticI32Field(g_main_maxtilesx_field, 8400), my = ReadStaticI32Field(g_main_maxtilesy_field, 2400);
@@ -5902,8 +5869,7 @@ static void LightAndMap(void* self) {
         ((void (*)(uint8_t, void*))(g_il2_base + 0x100AE9CULL))(1, nullptr);
 }
 
-// ===== DANG BAY kieu sieu nhan: tay vuon ve truoc, than nam theo van toc =====
-static void SetFrame(void* self, void* f, int index) {  // Rectangle {x, y, w, h}
+static void SetFrame(void* self, void* f, int index) {
     int32_t rect[4] = {0, 0, 0, 0};
     if (!f) return;
     il2::f_field_get_value(self, f, rect);
@@ -6158,18 +6124,18 @@ static void RunESP() {
         bool offscr = (e.cx + e.w * 0.5f < 0.0f || e.cx - e.w * 0.5f > sw ||
                e.cy + e.h * 0.5f < 0.0f || e.cy - e.h * 0.5f > sh);
 
-ImU32 line_col = e.is_boss ? COL_LINE_BOSS : (e.is_npc ? COL_LINE_NPC : COL_LINE);
-bool want_arrow = e.is_boss;
+        ImU32 line_col = e.is_boss ? COL_LINE_BOSS : (e.is_npc ? COL_LINE_NPC : COL_LINE);
+        bool want_arrow = e.is_boss;
 
-if (offscr) {
-    ImVec2 anchor = DrawOffscreenArrow(dl, sw, sh, origin.x, origin.y, e.cx, e.cy, e.color, want_arrow);
-    if (esp_settings[0]) dl->AddLine(origin, anchor, line_col, 1.3f);
-    continue;
-}
+        if (offscr) {
+            ImVec2 anchor = DrawOffscreenArrow(dl, sw, sh, origin.x, origin.y, e.cx, e.cy, e.color, want_arrow);
+            if (esp_settings[0]) dl->AddLine(origin, anchor, line_col, 1.3f);
+            continue;
+        }
 
-float bx = e.cx - e.w * 0.5f; float by = e.cy - e.h * 0.5f;
+        float bx = e.cx - e.w * 0.5f; float by = e.cy - e.h * 0.5f;
 
-if (esp_settings[0]) dl->AddLine(origin, ImVec2(e.cx, by), line_col, 1.3f);
+        if (esp_settings[0]) dl->AddLine(origin, ImVec2(e.cx, by), line_col, 1.3f);
         if (esp_settings[1]) EspDrawCornerBox(dl, bx, by, e.w, e.h, e.color);
         if (esp_settings[3]) EspDrawHPBar(dl, bx + e.w + 3.0f, by, e.h, e.hp, e.maxhp);
         float below_y = by + e.h + 4.0f;
@@ -6346,7 +6312,6 @@ static void init_imgui() {
     g_backend_ready = true; imgui_ready = true;
 }
 
-// ===== GHI CHU CHO CHUC NANG (bam dau cham than) =====
 static const char* FindHelp(const char* label) {
     static const char* const kHelp[][2] = {
         {"Aimbot", "Turns your attacks toward the nearest enemy you can see."},
@@ -6734,7 +6699,7 @@ static void DrawItemTab() {
     EndPanel();
 }
 
-// ===== BUILD: xem truoc mau xanh + bang dieu khien rieng =====
+// ===== BUILD UI =====
 static void DrawBuildUI() {
     g_build_box[2] = 0.0f;
     g_build_panel[2] = 0.0f;
@@ -6765,7 +6730,7 @@ static void DrawBuildUI() {
         g_build_box[0] = x0; g_build_box[1] = y0; g_build_box[2] = x0 + cw * bw; g_build_box[3] = y0 + ch * bh;
         ImDrawList* dl = ImGui::GetBackgroundDrawList();
         if (arena)
-            for (int r = 0; r < 3; r++) {
+            for (int r = 0; r < g_arena_floors; r++) {
                 ImVec2 a(x0, y0 + r * gap * ch), b(x0 + bw * cw, a.y + ch * 0.45f);
                 dl->AddRectFilled(a, b, IM_COL32(70, 170, 255, 190));
                 dl->AddRect(a, b, IM_COL32(190, 230, 255, 220), 0.0f, 0, 1.5f);
@@ -6821,8 +6786,6 @@ static void DrawBuildUI() {
     const float full = 176.0f;
     ImVec2 at = ImGui::GetCursorScreenPos();
     wd->AddText(bf, 22.0f, ImVec2(at.x + 6.0f, at.y + 4.0f), IM_COL32(150, 205, 255, 255), "BUILD");
-    for (int k = -1; k <= 1; k++)
-        wd->AddCircleFilled(ImVec2(at.x + full - 16.0f + k * 9.0f, at.y + 15.0f), 2.5f, IM_COL32(255, 255, 255, 160), 8);
     ImGui::Dummy(ImVec2(full, 34.0f));
 
     auto glass = [&](const char* id, const char* text, ImVec2 sz, int dir, ImU32 fill) {
@@ -6855,6 +6818,21 @@ static void DrawBuildUI() {
         ImGui::SameLine();
         if (glass("##right", nullptr, key, 3, plain)) g_build_x = g_build_x + 1;
         ImGui::Dummy(ImVec2(full, 2.0f));
+        const bool arena = g_build_mode == 1;
+        if (arena) {
+            int prev_gap = ArenaGap();
+            int prev_floors = g_arena_floors;
+            ImGui::PushItemWidth(full);
+            ImGui::SliderInt("##alen", &g_arena_len, 50, 300, "Length %d");
+            ImGui::SliderInt("##agap", &g_arena_gap, ARENA_GAP_MIN, ARENA_GAP_MAX, "Width %d");
+            ImGui::SliderInt("##afloors", &g_arena_floors, 1, 5, "Floors %d");
+            ImGui::PopItemWidth();
+            if (g_arena_floors != prev_floors || ArenaGap() != prev_gap) {
+                int old_bottom = g_build_y + (prev_floors - 1) * prev_gap;
+                g_build_y = old_bottom - (g_arena_floors - 1) * ArenaGap();
+            }
+            ImGui::Dummy(ImVec2(full, 2.0f));
+        }
         bool clear = g_build_blocked == 0;
         if (glass("##go", clear ? "Build" : "Blocked", ImVec2(full, 48.0f), -1, clear ? blue : IM_COL32(220, 60, 60, 170)) && clear)
             g_build_cmd = 2;
@@ -6894,7 +6872,6 @@ static void DrawMenu() {
     if (!font) { ImGui::End(); return; }
     UiTrackTap();
 
-    // ---- glass panel ----
     const float RND = 24.0f;
     dl->AddRectFilled(ImVec2(p.x - 8, p.y - 8), ImVec2(p.x + sz.x + 8, p.y), IM_COL32(0, 0, 0, 42), 10.0f);
     dl->AddRectFilled(ImVec2(p.x - 8, p.y + sz.y), ImVec2(p.x + sz.x + 8, p.y + sz.y + 8), IM_COL32(0, 0, 0, 42), 10.0f);
@@ -6911,7 +6888,6 @@ static void DrawMenu() {
                       IM_COL32(14, 17, 28, 46), RND - 1.5f, ImDrawFlags_RoundCornersTop);
     dl->AddRect(p, ImVec2(p.x + sz.x, p.y + sz.y), UI_BORDER, RND, 0, 1.2f);
 
-    // ---- top bar ----
     const float HDR_H = 58.0f;
     ImGui::SetCursorPos(ImVec2(0, 0)); ImGui::InvisibleButton("##title_drag", ImVec2(sz.x - 120.0f, HDR_H));
     if (ImGui::IsItemActivated()) g_title_drag_offset = ImVec2(ImGui::GetIO().MousePos.x - p.x, ImGui::GetIO().MousePos.y - p.y);
@@ -6952,7 +6928,6 @@ static void DrawMenu() {
         dl->AddLine(ImVec2(mc.x - 7.0f, mc.y), ImVec2(mc.x + 7.0f, mc.y), UI_TEXT, 2.8f);
     }
 
-    // ---- sidebar ----
     const float pad = 10.0f;
     const float body_top = HDR_H + 4.0f;
     const float sidebar_w = 168.0f;
@@ -7049,7 +7024,6 @@ static void DrawMenu() {
         }
     }
 
-    // ---- content ----
     const float content_x = pad + sidebar_w + 10.0f;
     ImGui::SetCursorPos(ImVec2(content_x, body_top)); ImGui::BeginChild("RightContent", ImVec2(sz.x - content_x - pad, sz.y - body_top - pad), false);
     {
@@ -7075,48 +7049,48 @@ static void DrawMenu() {
             ImVec2 csz = ImGui::GetWindowSize();
             bool in_child = io_s.MousePos.x >= cmin.x && io_s.MousePos.x < cmin.x + csz.x &&
                 io_s.MousePos.y >= cmin.y && io_s.MousePos.y < cmin.y + csz.y;
-bool modal_open = ImGui::GetTopMostPopupModal() != nullptr;
-bool down = ImGui::IsMouseDown(0);
-bool was_down = (s_swipe_was_down != 0.0f);
-float sdt = io_s.DeltaTime;
-if (sdt <= 0.0f || sdt > 0.1f) sdt = 1.0f / 60.0f;
-static bool s_press_in_child = false;
-if (down && !was_down) {
-    s_swipe = false; s_swipe_y0 = io_s.MousePos.y; s_swipe_last = io_s.MousePos.y;
-    s_press_in_child = in_child && io_s.MousePos.x < cmin.x + csz.x - ImGui::GetStyle().ScrollbarSize;
-    s_scroll_target = ImGui::GetScrollY();
-    g_scroll_vel = 0.0f; g_scroll_momentum = false;
-}
-s_swipe_was_down = down ? 1.0f : 0.0f;
-float scroll_max = ImGui::GetScrollMaxY();
-if (down && s_press_in_child && !modal_open) {
-    if (!s_swipe && ImFabs(io_s.MousePos.y - s_swipe_y0) > 8.0f) {
-        s_swipe = true;
-        s_swipe_last = io_s.MousePos.y;
-        s_scroll_target = ImGui::GetScrollY();
-    }
-    if (s_swipe) {
-        float dy = io_s.MousePos.y - s_swipe_last;
-        s_swipe_last = io_s.MousePos.y;
-        s_scroll_target = ImClamp(s_scroll_target - dy, 0.0f, scroll_max);
-        ImGui::SetScrollY(s_scroll_target);
-        g_scroll_vel = (dy / (sdt * 60.0f)) * 0.5f + g_scroll_vel * 0.5f;
-    }
-}
-if (!down) {
-    if (was_down && s_swipe && ImFabs(g_scroll_vel) > 2.0f) g_scroll_momentum = true;
-    s_swipe = false;
-    if (g_scroll_momentum) {
-        s_scroll_target -= g_scroll_vel * (sdt * 60.0f);
-        g_scroll_vel *= expf(-sdt * 4.0f);
-        if (s_scroll_target <= 0.0f || s_scroll_target >= scroll_max || ImFabs(g_scroll_vel) < 0.3f) {
-            g_scroll_momentum = false;
-            g_scroll_vel = 0.0f;
-        }
-        s_scroll_target = ImClamp(s_scroll_target, 0.0f, scroll_max);
-        ImGui::SetScrollY(s_scroll_target);
-    }
-}
+            bool modal_open = ImGui::GetTopMostPopupModal() != nullptr;
+            bool down = ImGui::IsMouseDown(0);
+            bool was_down = (s_swipe_was_down != 0.0f);
+            float sdt = io_s.DeltaTime;
+            if (sdt <= 0.0f || sdt > 0.1f) sdt = 1.0f / 60.0f;
+            static bool s_press_in_child = false;
+            if (down && !was_down) {
+                s_swipe = false; s_swipe_y0 = io_s.MousePos.y; s_swipe_last = io_s.MousePos.y;
+                s_press_in_child = in_child && io_s.MousePos.x < cmin.x + csz.x - ImGui::GetStyle().ScrollbarSize;
+                s_scroll_target = ImGui::GetScrollY();
+                g_scroll_vel = 0.0f; g_scroll_momentum = false;
+            }
+            s_swipe_was_down = down ? 1.0f : 0.0f;
+            float scroll_max = ImGui::GetScrollMaxY();
+            if (down && s_press_in_child && !modal_open) {
+                if (!s_swipe && ImFabs(io_s.MousePos.y - s_swipe_y0) > 8.0f) {
+                    s_swipe = true;
+                    s_swipe_last = io_s.MousePos.y;
+                    s_scroll_target = ImGui::GetScrollY();
+                }
+                if (s_swipe) {
+                    float dy = io_s.MousePos.y - s_swipe_last;
+                    s_swipe_last = io_s.MousePos.y;
+                    s_scroll_target = ImClamp(s_scroll_target - dy, 0.0f, scroll_max);
+                    ImGui::SetScrollY(s_scroll_target);
+                    g_scroll_vel = (dy / (sdt * 60.0f)) * 0.5f + g_scroll_vel * 0.5f;
+                }
+            }
+            if (!down) {
+                if (was_down && s_swipe && ImFabs(g_scroll_vel) > 2.0f) g_scroll_momentum = true;
+                s_swipe = false;
+                if (g_scroll_momentum) {
+                    s_scroll_target -= g_scroll_vel * (sdt * 60.0f);
+                    g_scroll_vel *= expf(-sdt * 4.0f);
+                    if (s_scroll_target <= 0.0f || s_scroll_target >= scroll_max || ImFabs(g_scroll_vel) < 0.3f) {
+                        g_scroll_momentum = false;
+                        g_scroll_vel = 0.0f;
+                    }
+                    s_scroll_target = ImClamp(s_scroll_target, 0.0f, scroll_max);
+                    ImGui::SetScrollY(s_scroll_target);
+                }
+            }
             if (g_dbg_swipe_dump) {
                 ImGuiWindow* dw = ImGui::GetCurrentWindow();
                 fprintf(stderr, "[swipe] in_child=%d modal=%d down=%d pos=%.0f y0=%.0f last=%.0f scroll=%.1f max=%.1f swipe=%d\n",
@@ -7242,9 +7216,14 @@ if (!down) {
             BeginPanel("ARENA", IM_COL32(255, 140, 110, 255));
             ImGui::SliderInt("##alen", &g_arena_len, 50, 300, "Length %d");
             int prev_gap = ArenaGap();
+            int prev_floors = g_arena_floors;
             if (ImGui::SliderInt("##agap", &g_arena_gap, ARENA_GAP_MIN, ARENA_GAP_MAX, "Floor gap %d") &&
                 g_build_mode == 1 && g_build_preview) {
-                g_build_y = g_build_y - 2 * (ArenaGap() - prev_gap);
+                g_build_y = g_build_y - (g_arena_floors - 1) * (ArenaGap() - prev_gap);
+            }
+            ImGui::SliderInt("##afloors", &g_arena_floors, 1, 5, "Floors %d");
+            if (g_arena_floors != prev_floors && g_build_mode == 1 && g_build_preview) {
+                g_build_y = g_build_y - (ArenaGap() * (g_arena_floors - prev_floors));
             }
             static const char* kinds[] = {"Stone", "Blue brick", "Pink brick", "Green brick"};
             for (int k = 0; k < 4; k++) {
@@ -7342,7 +7321,6 @@ if (!down) {
     }
 }
 
-// ===== LUU CAI DAT (an, tu dong) =====
 #define CFG_DIR "/sdcard/Android/data/com.and.games505.TerrariaPaid/files/"
 static const char* kCfgFile = CFG_DIR "modmenu.cfg";
 static const char* kCfgGuard = CFG_DIR "modmenu.loading";
@@ -7419,6 +7397,9 @@ static CfgNum kCfgNums[] = {
     {"grow_rate", &g_grow_rate, nullptr},
     {"atk_speed", nullptr, &g_atk_speed},
     {"split_count", &g_split_count, nullptr},
+    {"arena_len", &g_arena_len, nullptr},
+    {"arena_gap", &g_arena_gap, nullptr},
+    {"arena_floors", &g_arena_floors, nullptr},
 };
 
 static int ConfigSerialize(char* out, int cap) {
@@ -7446,8 +7427,12 @@ static void ConfigLoad() {
             if (!strcmp(key, c.key) && idx >= 0 && idx < c.n) c.v[idx] = val > 0.5f;
         if (!strcmp(key, "sleep_rate")) g_sleep_rate = (int)fminf(200.0f, fmaxf(5.0f, val));
         if (!strcmp(key, "fly_speed")) g_fly_speed = fminf(30.0f, fmaxf(4.0f, val));
+        if (!strcmp(key, "arena_len"))    g_arena_len    = (int)fminf(300.0f, fmaxf(50.0f, val));
+        if (!strcmp(key, "arena_gap"))    g_arena_gap    = (int)fminf(18.0f,  fmaxf(6.0f,  val));
+        if (!strcmp(key, "arena_floors")) g_arena_floors = (int)fminf(5.0f,   fmaxf(1.0f,  val));
         for (auto& c : kCfgNums) {
-            if (!strcmp(c.key, "fly_speed") || !strcmp(c.key, "sleep_rate")) continue;
+            if (!strcmp(c.key, "fly_speed") || !strcmp(c.key, "sleep_rate") ||
+                !strcmp(c.key, "arena_len") || !strcmp(c.key, "arena_gap") || !strcmp(c.key, "arena_floors")) continue;
             if (strcmp(key, c.key)) continue;
             if (c.i) *c.i = (int)fminf(60.0f, fmaxf(2.0f, val));
             else *c.f = fminf(4.0f, fmaxf(1.2f, val));
