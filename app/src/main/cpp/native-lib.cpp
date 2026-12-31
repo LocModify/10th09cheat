@@ -53,14 +53,13 @@ static GLuint g_icon_texture = 0;
 
 static bool menu_disabled = false;
 static bool menu_open = true;
-static float g_menu_rect[4] = {0, 0, 0, 0};   // x0 y0 x1 y1
+static float g_menu_rect[4] = {0, 0, 0, 0};
 static bool show_ball = true;
 static bool show_exit_confirm = false;
 
 static bool imgui_ready = false;
 static bool g_backend_ready = false;
 static int current_tab = 0;
-static bool is_hooked = false;
 static auto last_frame_time = std::chrono::high_resolution_clock::now();
 
 static bool esp_enabled = false;
@@ -69,115 +68,101 @@ static bool esp_enemy_count = false;
 static bool esp_boss = false;
 static bool esp_settings[8] = {false, false, false, false, false, false, false, false};
 
-// ==================== AIMBOT v3.45 ====================
-// Ngun ly: hook Main.get_MouseWorld + get_MouseWorld2 — moi vu khi trong game
-// (cung/sung/phi tieu/boomerang/giao/roi/kiem...) doc MouseWorld de xac dinh
-// huong ngam. Khi Aimbot bat va co dich trong tam 120 tiles, ham hook tra ve
-// toa do world cua dich gan nhat => moi vu khi ngam chinh xac vao dich.
+// ==================== AIMBOT ====================
 // struct 2 float = HFA tren arm64 (tra ve qua s0/s1) — trung ABI Vector2 cua game.
 struct AimVec2 { float x; float y; };
 typedef AimVec2 (*AimMwFn)();
 
-static volatile uint64_t g_aim_pos_atomic = 0;    // toa do world target (2 float) — render ghi, game doc
-static volatile int32_t  g_aim_valid_atomic = 0;  // 1 = co target hop le
-// v3.56: du doan huong di chuyen tu dong — GOP CHUNG VAO Aimbot (khong UI).
-// Ban kinh ngam la hang so noi bo. Thong so ten de tinh lead:
-static float g_aim_range_px = 2800.0f;            // ban kinh ngam (px, 1920 = 32 tiles)
-static float g_aim_pred_scr_x = 0.0f, g_aim_pred_scr_y = 0.0f;  // reticle: diem du doan cua dich
-static float g_aim_mouse_scr_x = 0.0f, g_aim_mouse_scr_y = 0.0f;  // v3.59: diem ngam ballistic cho chuot
-static void* g_f_vel = nullptr;                   // NPC.velocity (Vector2)
-static void* g_f_helditem = nullptr;              // v3.59: Player.HeldItem
-static void* g_f_shootspd = nullptr;              // v3.59: Item.shootSpeed
-static const float AIM_PROJ_SPEED_PXS = 390.0f;   // ten bay ~6.5 px/tick (~390px/s)
-static const float AIM_PROJ_GRAV     = 0.05f;     // v3.59: trong luc ten aiStyle 1 (apex ~s^2/2g ~ 27 tiles)
+static volatile uint64_t g_aim_pos_atomic = 0;
+static volatile int32_t  g_aim_valid_atomic = 0;
+static float g_aim_range_px = 2800.0f;
+static float g_aim_pred_scr_x = 0.0f, g_aim_pred_scr_y = 0.0f;
+static float g_aim_mouse_scr_x = 0.0f, g_aim_mouse_scr_y = 0.0f;
 
-// v3.57: tra vu khi vao inventory — Item.netDefaults(int) (ban mobile KHONG
-// co SetDefaults(int) 1 tham so; netDefaults la ham chuan 1 tham so)
-static void* g_item_class = nullptr;             // Terraria.Item
-static void* g_m_item_netdefaults = nullptr;     // Item.netDefaults(int)
-static void* g_m_item_setdefs2 = nullptr;        // Item.SetDefaults(int, ItemVariant) — du phong
-static void* g_player_inventory_field = nullptr; // Player.inventory
-static void* g_item_stack_field = nullptr;       // Item.stack
-static void* g_item_arr_class = nullptr;         // Item[]
-static AimMwFn g_aim_orig_mw  = nullptr;          // trampoline get_MouseWorld
-static AimMwFn g_aim_orig_mw2 = nullptr;          // trampoline get_MouseWorld2
+static void* g_item_class = nullptr;
+static void* g_m_item_netdefaults = nullptr;
+static void* g_m_item_setdefs2 = nullptr;
+static void* g_player_inventory_field = nullptr;
+static void* g_item_stack_field = nullptr;
+static void* g_item_arr_class = nullptr;
+static AimMwFn g_aim_orig_mw  = nullptr;
+static AimMwFn g_aim_orig_mw2 = nullptr;
 static bool    g_aim_hook_done = false;
 
-// marker (chi render thread dung)
-static bool g_aim_enabled = false;   // Aimbot
-static bool g_attack_enabled = false; // tu danh quai trong pham vi
-static bool g_homing_enabled = false; // dan tu duoi dich
+static bool g_aim_enabled = false;
+static bool g_attack_enabled = false;
+static bool g_homing_enabled = false;
 static bool g_fastatk_enabled = false, g_nokb_enabled = false, g_jump_enabled = false, g_dash_enabled = false;
 static bool g_steal_enabled = false, g_pierce_enabled = false, g_split_enabled = false;
 static float g_atk_speed = 2.0f;
-static bool g_ignore_enabled = false; // quai khong de y
-static bool g_keep_enabled = false;   // do tieu hao khong bi tru
-static volatile int g_item_action = 0, g_item_arg = 0;   // viec cho tick game lam
+static bool g_ignore_enabled = false;
+static bool g_keep_enabled = false;
+static volatile int g_item_action = 0, g_item_arg = 0;
 static int g_give_stack = 1;
-static bool g_crit_enabled = false;   // 100% chi mang
-static char g_wname[7000][48];        // ten moi vat pham (tao 1 lan tu game)
+static bool g_crit_enabled = false;
+static char g_wname[7000][48];
 static int g_wid[7000];
-static int g_fav[12] = {0};           // vat pham yeu thich
-static bool g_fav_delete = false;     // dang o che do xoa yeu thich
+static int g_fav[12] = {0};
+static bool g_fav_delete = false;
 static bool g_nofall_enabled = false, g_freefly_enabled = false;
-static float g_fly_speed = 10.0f;     // px moi tick
-static float g_fly_vx = 0.0f, g_fly_vy = 0.0f;   // van toc bay co quan tinh
-static bool g_aura_enabled = true;    // hao quang khi bay
-static bool g_sleep_enabled = false;  // tua nhanh thoi gian khi ngu
-static int g_sleep_rate = 30;         // goc cua game khi ngu la 5
+static float g_fly_speed = 10.0f;
+static float g_fly_vx = 0.0f, g_fly_vy = 0.0f;
+static bool g_aura_enabled = true;
+static bool g_sleep_enabled = false;
+static int g_sleep_rate = 30;
 static bool g_freeze_time = false, g_nospawn_enabled = false;
 static bool g_stop_corrupt = false, g_stop_crimson = false, g_stop_hallow = false;
 static bool g_grow_enabled = false;
 static int g_grow_rate = 5;
-static volatile int g_world_action = 0;   // nut bam trong tab World, tick game xu ly
+static volatile int g_world_action = 0;
 // ----- Build -----
 static volatile bool g_build_preview = false;
-static volatile int g_build_x = 0, g_build_y = 0;    // o goc tren trai
-static volatile int g_build_cmd = 0;                  // 1 bat xem truoc, 2 xay, 3 hoan tac
-static volatile int g_build_left = 0;                 // so o con dang xay
+static volatile int g_build_x = 0, g_build_y = 0;
+static volatile int g_build_cmd = 0;
+static volatile int g_build_left = 0;
 static volatile bool g_build_can_undo = false;
 static volatile int g_build_blocked = 0, g_build_missing = 0;
 static bool g_no_drops = false;
-static int g_build_mode = 0;          // 0 nha NPC, 1 dau truong
-static int g_arena_len = 150, g_arena_kind = 1;
-static float g_build_panel[4] = {0, 0, 0, 0};         // khung bang Build
-static float g_build_box[4] = {0, 0, 0, 0};           // khung nha tren man hinh (de keo)
-static volatile float g_fx_x = 0.0f, g_fx_y = 0.0f;   // tam nhan vat (toa do the gioi)
-static volatile int g_fx_frames = 0;  // > 0: dang bay, ve hao quang
-static bool g_vanity_enabled = false; // o trang tri cung cho chi so
+static int g_build_mode = 0;
+static int g_arena_len = 150, g_arena_gap = 10, g_arena_kind = 1;
+static float g_build_panel[4] = {0, 0, 0, 0};
+static float g_build_box[4] = {0, 0, 0, 0};
+static volatile float g_fx_x = 0.0f, g_fx_y = 0.0f;
+static volatile int g_fx_frames = 0;
+static bool g_vanity_enabled = false;
 static volatile bool g_sell_req = false;
 static volatile int g_wcount = 0;
 static volatile bool g_want_names = false;
-static char g_query[48] = "";         // o tim vu khi
-static int g_query_id = 0;            // != 0: da chon 1 mon trong de xuat
+static char g_query[48] = "";
+static int g_query_id = 0;
 static volatile bool g_kb_open = false, g_kb_close = false;
 static int g_split_count = 3;
-static bool g_local_using = false;    // dang o trong ItemCheck cua nguoi choi
-static int g_attack_range = 25;       // o gach
+static bool g_local_using = false;
+static int g_attack_range = 25;
 static bool AimOn() { return g_aim_enabled || g_attack_enabled; }
-static bool g_dodge_enabled = false; // tu ne chieu
-static bool g_heal_enabled = false;  // hoi mau nhanh
-static bool g_god_enabled = false;   // bat tu
-static bool g_mana_enabled = false;  // vo han mana
-static bool g_def_enabled = false;   // phong thu toi da
+static bool g_dodge_enabled = false;
+static bool g_heal_enabled = false;
+static bool g_god_enabled = false;
+static bool g_mana_enabled = false;
+static bool g_def_enabled = false;
 static bool g_onehit_enabled = false, g_fly_enabled = false, g_speed_enabled = false, g_noclip_enabled = false;
 static bool g_craft_enabled = false, g_minion_enabled = false, g_nocd_enabled = false, g_mine_enabled = false;
 static float g_speed_mult = 2.0f;
 static bool g_buff_enabled = false, g_invis_enabled = false, g_gravi_enabled = false;
 static bool g_calm_enabled = false, g_battle_enabled = false, g_luck_enabled = false;
 static bool g_range_enabled = false;
-static const bool g_respawn_enabled = true;   // chuc nang an, luon bat
+static const bool g_respawn_enabled = true;
 static bool g_tp_enabled = false;
 static volatile bool g_tp_pending = false;
-static bool g_area_enabled = false;   // dao dien rong
+static bool g_area_enabled = false;
 static int g_area_size = 4;
 static bool g_light_enabled = false, g_reveal_enabled = false, g_freeze_enabled = false;
 static bool g_vein_enabled = false, g_fish_enabled = false;
-static bool g_aim_wall = false;      // ban ca dich sau tuong
-static bool g_aim_draw = false;      // ve khung do + duong ngam
-static float g_aim_scr_x = 0.0f, g_aim_scr_y = 0.0f;     // screen pos target
-static float g_aim_scr_w = 0.0f, g_aim_scr_h = 0.0f;     // kich thuoc box target
-static float g_aim_pscr_x = 0.0f, g_aim_pscr_y = 0.0f;   // screen pos player
+static bool g_aim_wall = false;
+static bool g_aim_draw = false;
+static float g_aim_scr_x = 0.0f, g_aim_scr_y = 0.0f;
+static float g_aim_scr_w = 0.0f, g_aim_scr_h = 0.0f;
+static float g_aim_pscr_x = 0.0f, g_aim_pscr_y = 0.0f;
 static bool g_aim_scr_valid = false;
 
 static inline AimVec2 AimTargetGet() {
@@ -201,14 +186,10 @@ static AimVec2 hook_MouseWorld2() {
     AimVec2 v; v.x = 0.0f; v.y = 0.0f; return v;
 }
 
-// v3.46: ghi mouse qua Player.Update — dich vu khi giua input (ngon tay) va nguoi tieu thu (ItemCheck)
-static void  (*g_aim_orig_pupd)(void*, int32_t) = nullptr;   // Player.Update(int i)
+static void  (*g_aim_orig_pupd)(void*, int32_t) = nullptr;
 static bool   g_aim_pupd_hooked = false;
-static void*  g_main_mousex_field = nullptr;     // Main.mouseX (static int)
-static void*  g_main_mousey_field = nullptr;     // Main.mouseY (static int)
-static void*  g_main_mouseleft_field = nullptr;  // Main.mouseLeft (static bool)
-// He so affine MouseWorld = A + B*mouse — tu calibrate bang 2 mau do, khong can
-// biet cong thuc zoom cua game (PC/Mobile co the khac nhau)
+static void*  g_main_mousex_field = nullptr;
+static void*  g_main_mousey_field = nullptr;
 static volatile int32_t  g_aim_aff_ok = 0;
 static volatile uint64_t g_aim_aff_a = 0;
 static volatile uint64_t g_aim_aff_b = 0;
@@ -225,29 +206,26 @@ static inline AimVec2 AimUnpack(uint64_t p) {
     return v;
 }
 
-// v3.47: mouse coords bac 2 (screen coords tu AimScan — cong thuc ESP dang khop man hinh)
 static volatile uint64_t g_aim_mouse_atomic = 0;
 static volatile int32_t  g_aim_mouse_valid_atomic = 0;
 
-// v3.47: shadowhook API load bang dlsym (func_addr = hook theo dia chi tho, bat
-// buoc cho ham il2cpp khong export; sym_addr chi hook duoc symbol co ten)
 typedef void* (*AimHookApi)(void*, void*, void**);
 static AimHookApi sh_func_addr_api = nullptr;
 static AimHookApi sh_sym_addr_api  = nullptr;
 static int  (*sh_get_errno)(void)  = nullptr;
 static int* sh_errno_var           = nullptr;
 
-// ---- v3.47: PLAN C — hook inline arm64 tu viet (chi khi shadowhook that bai) ----
+// ---- Inline ARM64 hook fallback ----
 static void*  g_aim_trampoline_page = nullptr;
 static size_t g_aim_trampoline_used = 0;
 
 static bool AimInsIsPcRel(uint32_t ins) {
-    if ((ins & 0x7C000000) == 0x14000000) return true;   // B / BL
-    if ((ins & 0x9F000000) == 0x90000000) return true;   // ADRP
-    if ((ins & 0x9F000000) == 0x10000000) return true;   // ADR
-    if ((ins & 0x7E000000) == 0x34000000) return true;   // CBZ / CBNZ
-    if ((ins & 0x7E000000) == 0x36000000) return true;   // TBZ / TBNZ
-    if ((ins & 0x3B000000) == 0x18000000) return true;   // LDR/PRFM literal
+    if ((ins & 0x7C000000) == 0x14000000) return true;
+    if ((ins & 0x9F000000) == 0x90000000) return true;
+    if ((ins & 0x9F000000) == 0x10000000) return true;
+    if ((ins & 0x7E000000) == 0x34000000) return true;
+    if ((ins & 0x7E000000) == 0x36000000) return true;
+    if ((ins & 0x3B000000) == 0x18000000) return true;
     return false;
 }
 
@@ -261,11 +239,11 @@ static void* AimMakeTrampoline(void* target, const uint32_t* src) {
     if (g_aim_trampoline_used + 32 > 4096) return nullptr;
     uint8_t* base = (uint8_t*)g_aim_trampoline_page + g_aim_trampoline_used;
     uint32_t* dst = (uint32_t*)base;
-    for (int k = 0; k < 4; k++) dst[k] = src[k];      // 4 lenh goc (khong PC-relative)
+    for (int k = 0; k < 4; k++) dst[k] = src[k];
     uint32_t* tail = dst + 4;
-    tail[0] = 0x58000051;                             // LDR X17, [PC, #8]
-    tail[1] = 0xD61F0220;                             // BR X17
-    *(void**)(tail + 2) = (void*)((uintptr_t)target + 16);   // quay ve lenh thu 5
+    tail[0] = 0x58000051;
+    tail[1] = 0xD61F0220;
+    *(void**)(tail + 2) = (void*)((uintptr_t)target + 16);
     __builtin___clear_cache((char*)base, (char*)base + 32);
     g_aim_trampoline_used += 32;
     return (void*)base;
@@ -275,17 +253,17 @@ static bool AimManualHook(void* target, void* repl, void** orig_out) {
 #if defined(__aarch64__)
     if (!target || ((uintptr_t)target & 0x3) != 0) return false;
     const uint32_t* src = (const uint32_t*)target;
-    for (int k = 0; k < 4; k++) if (AimInsIsPcRel(src[k])) return false;   // prologue phuc tap — bo
+    for (int k = 0; k < 4; k++) if (AimInsIsPcRel(src[k])) return false;
     void* tramp = AimMakeTrampoline(target, src);
     if (!tramp) return false;
     uintptr_t page = (uintptr_t)target & ~0xFFFULL;
     if (mprotect((void*)page, 0x2000, PROT_READ | PROT_WRITE | PROT_EXEC) != 0 &&
         mprotect((void*)page, 0x1000, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) return false;
     volatile uint32_t* t = (volatile uint32_t*)target;
-    *(volatile void**)(t + 2) = repl;                 // ghi .quad truoc (chua "song")
-    t[0] = 0x58000051;                                // LDR X17, [PC, #8]
+    *(volatile void**)(t + 2) = repl;
+    t[0] = 0x58000051;
     __builtin___clear_cache((char*)target, (char*)target + 16);
-    t[1] = 0xD61F0220;                                // BR X17 -> hook chay
+    t[1] = 0xD61F0220;
     __builtin___clear_cache((char*)target, (char*)target + 16);
     if (orig_out) *orig_out = tramp;
     return true;
@@ -305,19 +283,16 @@ static const int item_count = sizeof(item_names) / sizeof(item_names[0]);
 
 static int esp_line_origin = 0;
 static float g_saved_scroll_y = 0.0f;
-static float s_tab_scroll[16] = {0.0f};   // moi tab 1 o (id lon nhat: World = 12)
-float g_dbg_scroll_y = -1.0f; // v3.34: debug scroll cho harness test
+static float s_tab_scroll[16] = {0.0f};
+float g_dbg_scroll_y = -1.0f;
 float g_dbg_scroll_max = -1.0f;
-int g_dbg_swipe_dump = 0;     // v3.34: bat log chi tiet swipe cho harness
-// v3.34: trang thai vuot-de-cuon (file-scope de harness build gian static van on dinh)
+int g_dbg_swipe_dump = 0;
 static bool s_swipe = false; static float s_swipe_y0 = 0.0f, s_swipe_last = 0.0f, s_swipe_was_down = 0.0f;
-static float s_scroll_target = 0.0f;   // v3.39: vi tri cuon muc tieu (low-pass cho muot)
+static float s_scroll_target = 0.0f;
 static int   s_scroll_tab = 0;
 static bool  s_menu_was_open = false;
 static bool g_need_restore_scroll = false;
 
-// v3.44 FIX: bỏ town Mechanic (netID 124) — chỉ giữ Bound Mechanic (netID 123).
-// Match theo netID bên dưới để không lẫn town/bound.
 static const char* npc_names[] = {
     "Golfer", "Bound Wizard", "Tortured Soul", "Skeleton Merchant",
     "Tavernkeep", "Bound Goblin",
@@ -327,37 +302,27 @@ static const char* npc_names[] = {
 };
 static const int npc_count = sizeof(npc_names) / sizeof(npc_names[0]);
 static bool npc_toggles[14] = {false};
-// netID tương ứng cho từng toggle — dùng match chính xác (Lang.npcName bound có thể
-// là "Bound Mechanic" hoặc "Mechanic" tuỳ ngôn ngữ, netID check loại ambiguity)
 static const int32_t npc_toggle_ids[] = {
-    588, 106, 534, 453,   // Golfer, Bound Wizard, Tortured Soul, Skeleton Merchant
-    550, 105,             // Tavernkeep, Bound Goblin
-    123, 354, 376,        // Bound Mechanic, Webbed Stylist, Sleeping Angler
-    579, 685, 686, 687    // Unconscious Man, Old Shaking Chest, Clumsy Balloon Slime, Mystic Frog
+    588, 106, 534, 453,
+    550, 105,
+    123, 354, 376,
+    579, 685, 686, 687
 };
 
-static const ImU32 COL_TEXT_WHITE = IM_COL32(255, 255, 255, 255);
-// v3.36 UI: TRONG SUOT THAT SU — giam toan bo cac lop chong (bong do 105 +
-// vo 72/92 + panel 150 cong don thanh ~70% do qua toi). Gio: bong 42, vo 44/58,
-// panel kinh toi nhe 88 — game hien ro phia sau giong demo.
 static const ImU32 UI_GLASS_TOP   = IM_COL32(22, 26, 40, 30);
 static const ImU32 UI_GLASS_BOT   = IM_COL32(10, 12, 22, 40);
-static const ImU32 UI_ACCENT      = IM_COL32(154, 163, 184, 255);   // Steel #9aa3b8
-static const ImU32 UI_ACCENT_CYAN = IM_COL32(25, 195, 255, 255);    // #19c3ff (orb demo)
-static const ImU32 UI_ACCENT_PINK = IM_COL32(255, 79, 154, 255);    // #ff4f9a (orb demo)
-static const ImU32 UI_TRACK_ON    = IM_COL32(214, 226, 248, 255);   // switch ON: trang-xanh sang nhu demo
-static const ImU32 UI_TEXT        = IM_COL32(255, 255, 255, 255);  // v3.37: trang TINH — chu sang hon, ro hon
-static const ImU32 UI_TEXT_MUTED  = IM_COL32(255, 255, 255, 240);  // v3.37: 150 -> 205
-static const ImU32 UI_TEXT_DIM    = IM_COL32(255, 255, 255, 215);  // v3.37: 100 -> 150
+static const ImU32 UI_ACCENT      = IM_COL32(154, 163, 184, 255);
+static const ImU32 UI_TRACK_ON    = IM_COL32(214, 226, 248, 255);
+static const ImU32 UI_TEXT        = IM_COL32(255, 255, 255, 255);
+static const ImU32 UI_TEXT_DIM    = IM_COL32(255, 255, 255, 215);
 static const ImU32 UI_BORDER      = IM_COL32(255, 255, 255, 46);
-static const ImU32 UI_PANEL_BG    = IM_COL32(14, 17, 28, 64);    // v3.36: kinh toi rat nhe — game hien ro xuyen qua
+static const ImU32 UI_PANEL_BG    = IM_COL32(14, 17, 28, 64);
 static const ImU32 UI_PANEL_BD    = IM_COL32(255, 255, 255, 32);
-// v3.35: mau kinh long DUY NHAT cho tat ca nut summon (bo 4 mau phan nhom)
 static const ImU32 UI_SUMMON_BTN  = IM_COL32(150, 162, 185, 255);
 
 static const ImU32 COL_LINE        = IM_COL32(255, 255, 255, 110);
-static const ImU32 COL_LINE_NPC    = IM_COL32(80, 220, 255, 170);   // cyan — NPC/bound
-static const ImU32 COL_LINE_BOSS   = IM_COL32(255, 60, 60, 190);    // đỏ — boss
+static const ImU32 COL_LINE_NPC    = IM_COL32(80, 220, 255, 170);
+static const ImU32 COL_LINE_BOSS   = IM_COL32(255, 60, 60, 190);
 static const ImU32 COL_DIST        = IM_COL32(255, 255, 255, 255);
 static const ImU32 COL_HP_TEXT     = IM_COL32(90, 255, 130, 255);
 static const ImU32 COL_ENEMY_COUNT = IM_COL32(255, 25, 25, 255);
@@ -377,11 +342,9 @@ struct EspTarget {
 
 static std::vector<EspTarget> g_esp_targets;
 
-// v3.33 UI: font dam that (Roboto-Bold tren Android / LiberationSans-Bold o may test)
 static ImFont* g_font_bold = nullptr;
 static std::vector<unsigned char> g_font_bold_data;
 
-// v3.37: bong chu mem — chu trang noi ro tren moi nen sang khi menu trong suot
 static void AddTextShadowed(ImDrawList* dl, ImFont* font, float fs, ImVec2 pos, ImU32 col, const char* txt) {
     dl->AddText(font, fs, ImVec2(pos.x + 1.2f, pos.y + 1.2f), IM_COL32(0, 0, 0, 150), txt);
     dl->AddText(font, fs, pos, col, txt);
@@ -400,30 +363,6 @@ static void AddTextCrisp(ImDrawList* dl, ImFont* font, float fs, ImVec2 pos, ImU
     if (extra_bold || !g_font_bold) {
         dl->AddText(font, fs, ImVec2(pos.x + 0.8f, pos.y), col, txt);
     }
-}
-
-static void DrawCenterText(ImDrawList* dl, ImVec2 boxMin, ImVec2 boxSize, float fontSize, const char* text, ImU32 col, ImFont* font_override = nullptr) {
-    ImFont* font = font_override ? font_override : ImGui::GetFont();
-    if (!font || !text || !text[0]) return;
-    ImVec2 ts = font->CalcTextSizeA(fontSize, 100000.0f, 0.0f, text);
-    ImVec2 tp(boxMin.x + (boxSize.x - ts.x) * 0.5f,
-              boxMin.y + (boxSize.y - ts.y) * 0.5f);
-    AddTextShadowed(dl, font, fontSize, tp, col, text);
-}
-
-static void EspText(ImDrawList* dl, ImFont* font, float size, float y, float center_x, ImU32 col, const char* txt) {
-    if (!font) return;
-    ImVec2 ts = font->CalcTextSizeA(size, 100000.0f, 0.0f, txt);
-    ImVec2 p(center_x - ts.x * 0.5f, y);
-    dl->AddText(font, size, ImVec2(p.x + 1.0f, p.y + 1.0f), IM_COL32(0, 0, 0, 200), txt);
-    dl->AddText(font, size, p, col, txt);
-}
-
-static void EspTextPlain(ImDrawList* dl, ImFont* font, float size, float y, float center_x, ImU32 col, const char* txt) {
-    if (!font) return;
-    ImVec2 ts = font->CalcTextSizeA(size, 100000.0f, 0.0f, txt);
-    ImVec2 p(center_x - ts.x * 0.5f, y);
-    dl->AddText(font, size, p, col, txt);
 }
 
 static void EspTextClamped(ImDrawList* dl, ImFont* font, float size, float y, float center_x, ImU32 col, const char* txt, float sw, float sh) {
@@ -506,7 +445,7 @@ static void* (*f_class_from_name)(void*, const char*, const char*);
 static void* (*f_field_from_name)(void*, const char*);
 static void* (*f_method_from_name)(void*, const char*, int);
 static void  (*f_field_static_get)(void*, void*);
-static void  (*f_field_static_set)(void*, void*);   // v3.39: ghi static field (event boss)
+static void  (*f_field_static_set)(void*, void*);
 static void  (*f_field_get_value)(void*, void*, void*);
 static void  (*f_field_set_value)(void*, void*, void*);
 static int32_t (*f_field_get_offset)(void*);
@@ -526,12 +465,11 @@ static void* (*f_class_get_fields)(void*, void**);
 static const char* (*f_field_get_name)(void*);
 static void* (*f_class_get_parent)(void*);
 static void* (*f_runtime_invoke)(void*, void*, void**, void**);
-static void* (*f_object_new)(void*);
 static void* (*f_class_get_methods)(void*, void**);
 static const char* (*f_method_get_name)(void*);
 static int   (*f_method_get_param_count)(void*);
-static const void* (*f_method_get_param)(void*, unsigned int);   // v3.40: doc kieu tham so method
-static void* (*f_class_from_type)(const void*);                   // v3.40: Il2CppType -> class
+static const void* (*f_method_get_param)(void*, unsigned int);
+static void* (*f_class_from_type)(const void*);
 static bool logged_fail = false;
 static void* game_image_cache = nullptr;
 
@@ -570,7 +508,6 @@ static bool init() {
     f_field_get_name      = (const char* (*)(void*))dlsym(h, "il2cpp_field_get_name");
     f_class_get_parent    = (void* (*)(void*))dlsym(h, "il2cpp_class_get_parent");
     f_runtime_invoke      = (void* (*)(void*, void*, void**, void**))dlsym(h, "il2cpp_runtime_invoke");
-    f_object_new          = (void* (*)(void*))dlsym(h, "il2cpp_object_new");
     f_class_get_methods   = (void* (*)(void*, void**))dlsym(h, "il2cpp_class_get_methods");
     f_method_get_name     = (const char* (*)(void*))dlsym(h, "il2cpp_method_get_name");
     f_method_get_param_count = (int (*)(void*))dlsym(h, "il2cpp_method_get_param_count");
@@ -691,7 +628,7 @@ static void* find_field_fuzzy(void* klass, const char* keyword) {
     }
     return nullptr;
 }
-} // namespace il2
+}
 
 struct V2 { float x, y; };
 
@@ -716,7 +653,6 @@ static void* g_main_screenheight_field = nullptr;
 static void* g_main_gamemenu_field = nullptr;
 static void* g_main_maxtilesx_field = nullptr;
 static void* g_main_maxtilesy_field = nullptr;
-// v3.42: da xoa toan bo state su kien (snowMoon / invasion) — menu chi con boss thuan.
 
 static void* g_lang_npcname_field = nullptr;
 static void* g_localizedtext_value_field = nullptr;
@@ -730,7 +666,6 @@ static void* g_lugs_screenwidth_field = nullptr;
 static void* g_lugs_screenheight_field = nullptr;
 static void* g_lugs_myplayer_field = nullptr;
 static void* g_lugs_gamemenu_field = nullptr;
-static volatile float g_zoom_cache = 1.0f;
 static volatile sig_atomic_t g_fault_sig = 0;
 
 static void* GetLugs();
@@ -750,17 +685,16 @@ static void* g_f_name = nullptr;
 static void* g_f_givenname = nullptr;
 static void* g_player_pos_field = nullptr;
 static void* g_player_direction_field = nullptr;
-static void (*g_aim_orig_ichk)(void*) = nullptr;   // v3.52: Player.ItemCheck()
+static void (*g_aim_orig_ichk)(void*) = nullptr;
 static bool g_aim_ichk_hooked = false;
 
-// v3.53: chuoi mouse thuc cua ban mobile — LocalUser.Active -> GameState
-static void* g_lu_active_field = nullptr;      // LocalUser.Active (static)
-static void* g_lu_gamestate_field = nullptr;   // LocalUser.GameState (instance)
-static void* g_gs_mousex_field = nullptr;      // LocalUserGameState.mouseX
-static void* g_gs_mousey_field = nullptr;      // LocalUserGameState.mouseY
-static void* g_gs_mouseX_field = nullptr;      // LocalUserGameState.MouseX
-static void* g_gs_mouseY_field = nullptr;      // LocalUserGameState.MouseY
-static void* g_gs_mouseinfo_field = nullptr;   // LocalUserGameState.MouseInfo
+static void* g_lu_active_field = nullptr;
+static void* g_lu_gamestate_field = nullptr;
+static void* g_gs_mousex_field = nullptr;
+static void* g_gs_mousey_field = nullptr;
+static void* g_gs_mouseX_field = nullptr;
+static void* g_gs_mouseY_field = nullptr;
+static void* g_gs_mouseinfo_field = nullptr;
 static void* g_set_critter = nullptr;
 static void* g_set_bossbest = nullptr;
 static void* g_set_projnpc = nullptr;
@@ -775,10 +709,8 @@ static void* g_player_width_field = nullptr;
 static void* g_player_height_field = nullptr;
 
 static volatile int  g_scan_stage = 0;
-static volatile int  g_npc_len = -1;
-static volatile int  g_npc_alive = -1;
-static volatile int  g_skip_esp_frames = 0;   // v3.38: skip ESP after summon (giảm race với game main thread)
-static volatile float g_scroll_vel = 0.0f;    // v3.38: scroll momentum velocity
+static volatile int  g_skip_esp_frames = 0;
+static volatile float g_scroll_vel = 0.0f;
 static volatile bool  g_scroll_momentum = false;
 
 static bool g_rt_ok = false;
@@ -826,10 +758,6 @@ static bool ReadI32(void* obj, void* f, int32_t* out) {
 static bool ReadF2(void* obj, void* f, V2* out) {
     if (!obj || !f || !il2::f_field_get_value) return false;
     out->x = 0.0f; out->y = 0.0f; il2::f_field_get_value(obj, f, out); return true;
-}
-static bool ReadF1(void* obj, void* f, float* out) {
-    if (!obj || !f || !il2::f_field_get_value) return false;
-    *out = 0.0f; il2::f_field_get_value(obj, f, out); return true;
 }
 static bool ReadRef(void* obj, void* f, void** out) {
     if (!obj || !f || !il2::f_field_get_value) return false;
@@ -1116,11 +1044,8 @@ static bool EspInitRuntime() {
 
     if (!g_main_npc_field)      g_main_npc_field      = Field(g_main_class, "npc");
     if (!g_main_npc_field)      g_main_npc_field      = il2::find_field_fuzzy(g_main_class, "npc");
-    // v3.46: fields mouse de Aimbot ghi toa do ngam
     if (!g_main_mousex_field)    g_main_mousex_field    = Field(g_main_class, "mouseX");
     if (!g_main_mousey_field)    g_main_mousey_field    = Field(g_main_class, "mouseY");
-    if (!g_main_mouseleft_field) g_main_mouseleft_field = Field(g_main_class, "mouseLeft");
-    // v3.57: Item class + netDefaults + Player.inventory (tra vu khi)
     if (!g_item_class) {
         g_item_class = il2::f_class_from_name(img, "Terraria", "Item");
         if (!g_item_class) g_item_class = il2::f_class_from_name(img, "", "Item");
@@ -1138,8 +1063,6 @@ static bool EspInitRuntime() {
         g_player_inventory_field = Field(g_player_class, "inventory");
     if (g_player_class && !g_player_inventory_field)
         g_player_inventory_field = il2::find_field_fuzzy(g_player_class, "inventory");
-    // v3.53: mouse that cua ban mobile — Main.mouseX chi la property, du lieu
-    // nam trong LocalUserGameState (modlog v3.52: mousefield=THIEU-FIELD)
     if (!g_lu_active_field) {
         void* lu = g_localuser_class;
         if (!lu) lu = il2::f_class_from_name(img, "", "LocalUser");
@@ -1199,7 +1122,7 @@ static bool EspInitRuntime() {
         if (!g_player_direction_field) g_player_direction_field = Field(g_player_class, "direction");
         if (!g_player_direction_field) g_player_direction_field = il2::find_field_fuzzy(g_player_class, "direction");
     }
-    
+
     if (!g_localuser_class) {
         g_localuser_class = il2::f_class_from_name(img, "", "LocalUser");
         if (!g_localuser_class) g_localuser_class = il2::find_class_any_image("", "LocalUser");
@@ -1234,8 +1157,6 @@ static bool EspInitRuntime() {
         if (!g_f_friendly)  g_f_friendly  = il2::find_field_fuzzy(g_npc_class, "friendly");
         if (!g_f_pos)       g_f_pos       = Field(g_npc_class, "position");
         if (!g_f_pos)       g_f_pos       = il2::find_field_fuzzy(g_npc_class, "position");
-        if (!g_f_vel)       g_f_vel       = Field(g_npc_class, "velocity");
-        if (!g_f_vel)       g_f_vel       = il2::find_field_fuzzy(g_npc_class, "velocity");
         if (!g_f_width)     g_f_width     = Field(g_npc_class, "width");
         if (!g_f_height)    g_f_height    = Field(g_npc_class, "height");
         if (!g_f_name)      g_f_name      = Field(g_npc_class, "name");
@@ -1486,19 +1407,14 @@ static bool AnyNpcToggled() {
 
 static void ScanESPInner(float sw, float sh);
 static void SummonTick(void);
-static void DedupeEspTargets(float zoom);   // v3.39: gop khung ESP boss nhieu phan than
+static void DedupeEspTargets(float zoom);
 
 static void ScanESP(float sw, float sh) {
-    // v3.38: skip frames sau spawn để game main thread ổn định (giảm crash race)
     if (g_skip_esp_frames > 0) { g_skip_esp_frames--; return; }
-    // v3.39: quét ESP 30Hz thay vì mỗi frame — giảm tải render thread, menu cuộn mượt hơn,
-    // giảm cửa sổ race với game main thread khi spam boss (nguyên nhân crash ESP+spam).
     static unsigned int s_scan_div = 0;
-    if ((++s_scan_div & 1u) != 0u) return;   // giữ target frame trước, chỉ quét cách 1 frame
+    if ((++s_scan_div & 1u) != 0u) return;
     static double s_last_fault_t = -999.0;
     g_esp_targets.clear();
-    g_npc_alive = -1;
-    g_npc_len = -1;
     g_scan_stage = 0;
     if (g_esp_fault_count >= 5) {
         if (ImGui::GetTime() - s_last_fault_t > 5.0) g_esp_fault_count = 0;
@@ -1508,7 +1424,6 @@ static void ScanESP(float sw, float sh) {
         g_in_esp_scan = 0;
         g_esp_fault_count++;
         g_esp_targets.clear();
-        g_npc_alive = -1;
         s_last_fault_t = ImGui::GetTime();
         LOGE("ESP: chan loi doc nho thu %d (stage %d, sig %d)",
              g_esp_fault_count, g_scan_stage, (int)g_fault_sig);
@@ -1531,8 +1446,6 @@ static void ScanESPInner(float sw, float sh) {
 
     void* npcData = nullptr; int npcLen = 0;
     if (!ReadArrayHeader(arr, g_npc_arr_class, &npcData, &npcLen)) return;
-    g_npc_alive = 0;
-    g_npc_len = npcLen;
     g_scan_stage = 2;
 
     float pcx = 0.0f, pcy = 0.0f;
@@ -1548,7 +1461,6 @@ static void ScanESPInner(float sw, float sh) {
     V2 zoomV = GetZoom();
     float zx = zoomV.x > 0.01f ? zoomV.x : 1.0f;
     float zy = zoomV.y > 0.01f ? zoomV.y : 1.0f;
-    g_zoom_cache = zx;
 
     static bool s_dbg_zoom = false;
     static float s_last_zx = -1.0f;
@@ -1581,7 +1493,6 @@ static void ScanESPInner(float sw, float sh) {
         int32_t life = 0;
         if (!ReadI32(npc, g_f_life, &life) || life <= 0) continue;
         g_scan_stage = 4;
-        g_npc_alive++;
 
         if (!esp_enemies && !esp_boss && !npcFilterOn) continue;
 
@@ -1612,17 +1523,14 @@ static void ScanESPInner(float sw, float sh) {
 
         bool nameHit = false;
 if (npcFilterOn) {
-    // match theo netID trước — chính xác, không lẫn town/bound
     for (int k = 0; k < npc_count; k++) {
         if (npc_toggles[k] && netID == npc_toggle_ids[k]) { nameHit = true; break; }
     }
-    // fallback: name match (cho trường hợp netID lạ hoặc ngôn ngữ khác)
     if (!nameHit && got_name && NameMatchesToggled(nm)) nameHit = true;
 }
 if (town) {
     if (!nameHit) continue;
 } else if (nameHit) {
-    // Bound NPC được toggle tên → hiển thị (kể cả Sleeping Angler/Mystic Frog là critter)
 } else {
     if (isCritter || isProjNpc) continue;
     if (esp_enemies && !isBoss) { }
@@ -1668,7 +1576,7 @@ if (town) {
         t.dist_tiles = dist_tiles;
         t.is_boss = isBoss;
         t.is_town = town != 0;
-        t.is_npc = (town != 0) || nameHit;   // town hoặc bound/NPC toggle
+        t.is_npc = (town != 0) || nameHit;
         t.net_id = netID;
         t.color = isBoss ? IM_COL32(190, 90, 255, 255)
                 : town ? IM_COL32(80, 220, 120, 255)
@@ -1676,16 +1584,15 @@ if (town) {
         if (got_name) snprintf(t.name, sizeof(t.name), "%s", nm);
         else snprintf(t.name, sizeof(t.name), "#%d", netID);
         g_esp_targets.push_back(t);
-        if (g_esp_targets.size() >= 120) break;   // v3.39: 200 -> 120 (bớt vẽ, bớt crash)
+        if (g_esp_targets.size() >= 120) break;
     }
 
-    // v3.39: boss nhiều phần thân (wyvern/golem/saucer/Moon Lord/Destroyer...) vẽ 1 khung
     DedupeEspTargets(zx);
 }
 
-// ==================== AIMBOT v3.45: scan dich gan nhat + cau hook ====================
+// ==================== AIMBOT SCAN & HOOKS ====================
 
-static void* volatile g_aim_npc = nullptr;   // NPC dang khoa
+static void* volatile g_aim_npc = nullptr;
 
 static void AimSetTarget(int valid, float wx, float wy) {
     uint32_t lo, hi;
@@ -1694,10 +1601,6 @@ static void AimSetTarget(int valid, float wx, float wy) {
     __atomic_store_n(&g_aim_valid_atomic, valid, __ATOMIC_RELAXED);
 }
 
-// v3.46: do "duong thang" MouseWorld = A + B*mouse bang 2 mau lieu. Chay tren
-// GAME thread (trong hook Player.Update — khong ai ghi mouse giua 2 mau) hoac
-// render thread khi fallback. Dung cho moi cong thuc zoom cua game.
-// v3.53: instance LocalUserGameState dang hoat dong (null neu chua san sang)
 static void* AimGameState(void) {
     if (!g_lu_active_field || !g_lu_gamestate_field ||
         !il2::f_field_static_get || !il2::f_field_get_value) return nullptr;
@@ -1709,7 +1612,7 @@ static void* AimGameState(void) {
     return gs;
 }
 
-// v3.53: ghi X/Y vao MOI nguon mouse (MouseInfo la MouseState: _x@0x0, _y@0x4)
+// MouseInfo is MouseState: _x@0x0, _y@0x4
 static void AimWriteMouseXY(int32_t vx, int32_t vy) {
     if (g_main_mousex_field && il2::f_field_static_set)
         il2::f_field_static_set(g_main_mousex_field, &vx);
@@ -1717,9 +1620,6 @@ static void AimWriteMouseXY(int32_t vx, int32_t vy) {
         il2::f_field_static_set(g_main_mousey_field, &vy);
     void* gs = AimGameState();
     if (!gs || !il2::f_field_get_value || !il2::f_field_set_value) return;
-    // v3.54 FIX CRASH: API instance field la (obj, field, value) — giong cac
-    // set_value ESP dang chay tot. v3.53 truyen nguoc (field, obj) => game coi
-    // FieldInfo la object => segfault ngay khi co dich.
     if (g_gs_mousex_field) il2::f_field_set_value(gs, g_gs_mousex_field, &vx);
     if (g_gs_mousey_field) il2::f_field_set_value(gs, g_gs_mousey_field, &vy);
     if (g_gs_mouseX_field) il2::f_field_set_value(gs, g_gs_mouseX_field, &vx);
@@ -1746,13 +1646,13 @@ static void AimCalibrate(void) {
         static bool s_skip_logged = false;
         if (!s_skip_logged) { s_skip_logged = true;
             LOGE("Aim: calib bo qua (mouse gan 0: %d,%d)", mx0, my0); }
-        return;   // mouse gan (0,0) — khong du phan biet, thu lan sau
+        return;
     }
     AimVec2 w0 = g_aim_orig_mw();
     int32_t mx1 = mx0 + 400, my1 = my0 + 300;
     AimWriteMouseXY(mx1, my1);
     AimVec2 w1 = g_aim_orig_mw();
-    AimWriteMouseXY(mx0, my0);   // restore
+    AimWriteMouseXY(mx0, my0);
     float bx = (w1.x - w0.x) / 400.0f;
     float by = (w1.y - w0.y) / 300.0f;
     if (!(fabsf(bx) > 0.02f && fabsf(bx) < 8.0f && fabsf(by) > 0.02f && fabsf(by) < 8.0f)) {
@@ -1779,8 +1679,6 @@ static void AimCalibrate(void) {
     LOGI("Aim: calib OK B=(%.4f,%.4f) A=(%.0f,%.0f)", bx, by, A.x, A.y);
 }
 
-// v3.47: ghi mouseX/mouseY = dich. 2 bac: he so affine tu calib (chinh xac tuyet
-// doi) hoac screen coords do AimScan tinh san (cong thuc ESP dang khop man hinh).
 static void AimGameTickWriteMouse(void) {
     if (!g_gs_mousex_field || !g_gs_mousey_field ||
         !il2::f_field_get_value || !il2::f_field_set_value) return;
@@ -1799,7 +1697,6 @@ static void AimGameTickWriteMouse(void) {
         AimVec2 t = AimTargetGet();
         mx = (t.x - A.x) / B.x;
         my = (t.y - A.y) / B.y;
-        // A chua vi tri camera luc calib, di chuyen la bi cu => do lai moi lan ghi
         void* gs = AimGameState();
         if (gs && g_aim_orig_mw) {
             int32_t cx = 0, cy = 0;
@@ -1814,21 +1711,15 @@ static void AimGameTickWriteMouse(void) {
         AimVec2 m = AimUnpack(__atomic_load_n(&g_aim_mouse_atomic, __ATOMIC_RELAXED));
         mx = m.x; my = m.y;
     }
-    // v3.52: BO gate mouseLeft. Vu khi kieu "tha de ban" (ban khi NHA tay —
-    // mouseLeft da false tai tick game doc aim) bi gate cu chan mat ngam.
-    // Luon ghi khi Aimbot bat + co dich; mo menu thi AimScan tu vo hieu target.
     AimWriteMouseXY((int32_t)mx, (int32_t)my);
 }
 
-// v3.52: hook Player.ItemCheck() (0 tham so, RVA 0x1381E98) — diem ghi MUON NHAT
-// trong tick, chay ngay truoc toan bo logic ngam cua vu khi (useStyle doc mouse
-// o day). Neu co code gi ghi de mouse giua Player.Update va ItemCheck thi day
-// van thang.
-static void AutoFish(void* self);   // fwd
+// Player.ItemCheck() — RVA 0x1381E98
+static void AutoFish(void* self);
 
-static void AutoAttack(void* self);   // fwd
+static void AutoAttack(void* self);
 
-static void FellTree(void* self);     // fwd
+static void FellTree(void* self);
 typedef void (*EquipFwd)(void*, int32_t, void*);
 static void hook_UpdateEquips(void* self, int32_t i, void* method);
 static void** EquipsOrigSlot();
@@ -1861,7 +1752,6 @@ static void SurvivalTick(void* self);
 
 static void SurvivalPost(void* self);
 
-// Player.Hurt: tham so thu 9, 10 nam tren stack, khai bao intptr_t de chuyen nguyen ven
 typedef double (*HurtFn)(void*, void*, intptr_t, intptr_t, intptr_t, intptr_t, intptr_t, intptr_t, intptr_t, intptr_t);
 static HurtFn g_orig_hurt = nullptr;
 static double hook_Hurt(void* self, void* src, intptr_t dmg, intptr_t dir, intptr_t pvp, intptr_t quiet,
@@ -1871,7 +1761,7 @@ static double hook_Hurt(void* self, void* src, intptr_t dmg, intptr_t dir, intpt
 }
 
 // ===== POWER: field + hook =====
-static void *g_pw_blockrange, *g_pw_maxminion, *g_pw_maxturret, *g_pw_pick, *g_pw_tile, *g_pw_wall;
+static void *g_pw_maxminion, *g_pw_maxturret;
 static bool PowerPrePos(void* self, float* x, float* y);
 static void PowerPost(void* self, bool havePre, float ox, float oy);
 
@@ -1915,16 +1805,14 @@ static void hook_ResetEffects(void* self, void* method) {
         if (f_nokb) il2::f_field_set_value(self, f_nokb, &on);
         void* arr = nullptr;
         if (f_immune && ReadRef(self, f_immune, &arr)) {
-            // slow, confused, cursed, silenced, darkness, chilled, frozen, webbed, stoned, tongued,
-            // obstructed, blackout
             static const int cc[] = {32, 31, 33, 23, 22, 46, 47, 149, 156, 38, 163, 80};
             int32_t len = *(int32_t*)((char*)arr + 0x18);
             for (int id : cc) if (id < len) *((uint8_t*)arr + 0x20 + id) = 1;
         }
     }
     if (g_range_enabled && g_il2_base) {
-        ((void (*)(int32_t, void*))(g_il2_base + 0x1317DACULL))(30, nullptr);   // set_tileRangeX
-        ((void (*)(int32_t, void*))(g_il2_base + 0x1317E58ULL))(30, nullptr);   // set_tileRangeY
+        ((void (*)(int32_t, void*))(g_il2_base + 0x1317DACULL))(30, nullptr);
+        ((void (*)(int32_t, void*))(g_il2_base + 0x1317E58ULL))(30, nullptr);
     }
     if (g_minion_enabled) {
         int32_t m = 100;
@@ -1932,7 +1820,6 @@ static void hook_ResetEffects(void* self, void* method) {
         if (g_pw_maxturret) il2::f_field_set_value(self, g_pw_maxturret, &m);
     }
 }
-// Player.PickAmmo: tham so thu 9 (dontConsume) nam tren stack
 static HurtFn g_orig_ammo = nullptr;
 static double hook_PickAmmo(void* self, void* item, intptr_t a, intptr_t b, intptr_t c, intptr_t dmg,
                             intptr_t kb, intptr_t used, intptr_t dontConsume, intptr_t method) {
@@ -1955,13 +1842,11 @@ CRAFT_HOOK(TimesA, 999)
 CRAFT_HOOK(TileReq, 1)
 CRAFT_HOOK(EnvReq, 1)
 CRAFT_HOOK(CanLocal, 1)
-// Player.AllowsRespawnTimerSkip: chuc nang an cua game "cham de hoi sinh ngay"
 static GenFn g_o_SkipRespawn = nullptr;
 static intptr_t hk_SkipRespawn(intptr_t a, intptr_t b, intptr_t c, intptr_t d, intptr_t e) {
     if (g_respawn_enabled && (void*)a == GetLocalPlayer()) return 1;
     return g_o_SkipRespawn ? g_o_SkipRespawn(a, b, c, d, e) : 0;
 }
-// CommonDrop*.TryDroppingItem: tu so = mau so => chac chan roi
 #define DROP_HOOK(name) \
     static GenFn g_o_##name = nullptr; \
     static intptr_t hk_##name(intptr_t a, intptr_t b, intptr_t c, intptr_t d, intptr_t e) { \
@@ -1978,25 +1863,23 @@ DROP_HOOK(Drop3)
 DROP_HOOK(Drop4)
 static void TeleportToTile(float tx, float ty);
 
-// Main.TriggerPing: game goi khi cham doi len ban do lon, toa do da chinh xac
 typedef void (*PingFn)(V2, void*);
 static PingFn g_orig_ping = nullptr;
 static void hook_TriggerPing(V2 pos, void* method) {
     if (g_orig_ping) g_orig_ping(pos, method);
     if (g_tp_enabled) {
         TeleportToTile(pos.x, pos.y);
-        g_tp_pending = true;   // dong ban do o tick sau
+        g_tp_pending = true;
     }
 }
 
-static bool FreezeNpc(void* npc);             // fwd
-static int VeinOreAt(int32_t x, int32_t y);    // fwd
+static bool FreezeNpc(void* npc);
+static int VeinOreAt(int32_t x, int32_t y);
 static void VeinMine(int32_t x, int32_t y, int ore);
 static void AutoFish(void* self);
 
-static bool IgnoredAI(void* npc, void* method);   // fwd
+static bool IgnoredAI(void* npc, void* method);
 
-// NPC.AI: bo qua AI cua quai dang bi dong bang (va cham, mien thuong van chay)
 typedef void (*SelfFn)(void*, void*);
 static SelfFn g_orig_npcai = nullptr;
 static void hook_NpcAI(void* self, void* method) {
@@ -2005,16 +1888,15 @@ static void hook_NpcAI(void* self, void* method) {
     if (g_orig_npcai) g_orig_npcai(self, method);
 }
 
-// Main.UpdateTimeRate: game dat dayRate (ngu = 5), sau do tang len theo thanh keo
 typedef void (*TimeFn)(void*);
 static TimeFn g_orig_timerate = nullptr;
-static void WorldAction(int action);   // fwd
+static void WorldAction(int action);
 static void BuildTick();
 static void hook_UpdateTimeRate(void* method) {
     if (g_world_action) { int a = g_world_action; g_world_action = 0; WorldAction(a); }
     BuildTick();
     if (g_orig_timerate) g_orig_timerate(method);
-    if (g_freeze_time && g_main_class && il2::f_field_static_set) {   // dayRate = 0: dong ho dung
+    if (g_freeze_time && g_main_class && il2::f_field_static_set) {
         static void* f_stop = nullptr;
         if (!f_stop) f_stop = Field(g_main_class, "dayRate");
         int32_t zero = 0;
@@ -2027,7 +1909,7 @@ static void hook_UpdateTimeRate(void* method) {
     if (!f_rate) f_rate = Field(g_main_class, "dayRate");
     void* me = GetLocalPlayer();
     if (!me || !f_sleep || !f_rate) return;
-    uint8_t helper[64] = {0};                    // PlayerSleepingHelper, byte dau = isSleeping
+    uint8_t helper[64] = {0};
     il2::f_field_get_value(me, f_sleep, helper);
     if (!helper[0]) return;
     int32_t rate = g_sleep_rate;
@@ -2060,38 +1942,37 @@ static void WorldAction(int action) {
     case 2: SetClock(true, 27000.0); break;
     case 3: SetClock(false, 0.0); break;
     case 4: SetClock(false, 16200.0); break;
-    case 5: ((void (*)(uint8_t, uint64_t, uint8_t, void*))(g_il2_base + 0x1118A74ULL))(0, 0, 0, nullptr); break;  // StartRain
-    case 6: runBool(0x11189D4ULL, 1); break;                  // StopRain
-    case 7: run(0xC63B38ULL); break;                          // StartSandstorm
-    case 8: run(0xC63AECULL); break;                          // StopSandstorm
+    case 5: ((void (*)(uint8_t, uint64_t, uint8_t, void*))(g_il2_base + 0x1118A74ULL))(0, 0, 0, nullptr); break;
+    case 6: runBool(0x11189D4ULL, 1); break;
+    case 7: run(0xC63B38ULL); break;
+    case 8: run(0xC63AECULL); break;
     case 9: SetMainStatic("windSpeedTarget", &wind); break;
     case 10: wind = 0.8f; SetMainStatic("windSpeedTarget", &wind); break;
     case 11: SetClock(false, 0.0); SetMainStatic("bloodMoon", &on); break;
     case 12: SetClock(true, 0.0); SetMainStatic("eclipse", &on); break;
-    case 13: SetClock(false, 0.0); run(0x10488C8ULL); break;   // startPumpkinMoon
-    case 14: SetClock(false, 0.0); run(0x1048AC0ULL); break;   // startSnowMoon
-    case 15: invade(1); break;                                 // Goblin
-    case 16: invade(2); break;                                 // Frost Legion
-    case 17: invade(3); break;                                 // Pirates
-    case 18: invade(4); break;                                 // Martians
-    case 19: runBool(0x1119434ULL, 1); break;                  // StartSlimeRain
-    case 20: ((uint8_t (*)(uint8_t, void*))(g_il2_base + 0x173005CULL))(0, nullptr); break;   // dropMeteor
-    case 21: run(0x1909338ULL); break;                         // TriggerLunarApocalypse
-    case 22: run(0xC39828ULL); break;                          // Party
-    case 23: run(0xC5F490ULL); break;                          // Lantern Night
+    case 13: SetClock(false, 0.0); run(0x10488C8ULL); break;
+    case 14: SetClock(false, 0.0); run(0x1048AC0ULL); break;
+    case 15: invade(1); break;
+    case 16: invade(2); break;
+    case 17: invade(3); break;
+    case 18: invade(4); break;
+    case 19: runBool(0x1119434ULL, 1); break;
+    case 20: ((uint8_t (*)(uint8_t, void*))(g_il2_base + 0x173005CULL))(0, nullptr); break;
+    case 21: run(0x1909338ULL); break;
+    case 22: run(0xC39828ULL); break;
+    case 23: run(0xC5F490ULL); break;
     case 24:
         SetMainStatic("bloodMoon", &off); SetMainStatic("eclipse", &off);
-        run(0x10487A8ULL);                                     // stopMoonEvent
+        run(0x10487A8ULL);
         SetMainStatic("invasionType", &none); SetMainStatic("invasionSize", &none);
         runBool(0x10D1C1CULL, 1); runBool(0x11189D4ULL, 1); run(0xC63AECULL);
         break;
-    case 25: run(0x15F5A38ULL); break;                         // Chest.SetupTravelShop
+    case 25: run(0x15F5A38ULL); break;
     default: break;
     }
 }
 
 static int TileTypeAt(int32_t x, int32_t y);
-// loai gach nhiem nao dang bi chan lan
 static bool SpreadBlocked(int ty) {
     static const int corrupt[] = {23, 24, 25, 32, 112, 163, 398, 400, 661};
     static const int crimson[] = {199, 200, 201, 203, 205, 234, 352, 399, 401, 662};
@@ -2135,7 +2016,7 @@ static void hook_SpawnNPC(void* method) {
     X(g_orig_under, hook_UnderTile, 0x18C16ECULL, "UndergroundTile") \
     X(g_orig_world, hook_UpdateWorld, 0x18B74F4ULL, "UpdateWorld") \
     X(g_orig_spawn, hook_SpawnNPC, 0x12C7888ULL, "SpawnNPC")
-static void* AimHookOne(void* fn, void* repl, void** orig, const char* tag);   // fwd
+static void* AimHookOne(void* fn, void* repl, void** orig, const char* tag);
 static void WorldHooksInstall(uintptr_t base) {
 #define WORLD_INSTALL(orig, repl, rva, tag) \
     if (!orig && !AimHookOne((void*)(base + rva), (void*)repl, (void**)&orig, tag)) LOGE("World: hook that bai %s", tag);
@@ -2143,7 +2024,6 @@ static void WorldHooksInstall(uintptr_t base) {
 #undef WORLD_INSTALL
 }
 
-// Item.NewItem (3 ban): tra ve o "rong" 400 khi mod dang xay. 16 tham so de chuyen nguyen ven ca stack
 typedef intptr_t (*ManyFn)(intptr_t, intptr_t, intptr_t, intptr_t, intptr_t, intptr_t, intptr_t, intptr_t,
                            intptr_t, intptr_t, intptr_t, intptr_t, intptr_t, intptr_t, intptr_t, intptr_t);
 #define DROP_BLOCK(n) \
@@ -2157,7 +2037,6 @@ DROP_BLOCK(1)
 DROP_BLOCK(2)
 DROP_BLOCK(3)
 
-// thanh icon buff: hien 3.5 giay sau khi bat Full Buff roi an (buff van con)
 static bool BuffIconsHidden() {
     static double since = 0.0;
     if (!g_buff_enabled) { since = 0.0; return false; }
@@ -2175,7 +2054,6 @@ static void hook_ResourceBuffs(void* self, void* method) {
     if (!BuffIconsHidden() && g_orig_resbuffs) g_orig_resbuffs(self, method);
 }
 
-// WorldGen.KillWall: khi bua pha 1 tuong, pha luon vung xung quanh (theo co Area Mining)
 typedef void (*WallFn)(int32_t, int32_t, uint8_t, void*);
 static WallFn g_orig_wall = nullptr;
 static void hook_KillWall(int32_t x, int32_t y, uint8_t fail, void* method) {
@@ -2189,11 +2067,10 @@ static void hook_KillWall(int32_t x, int32_t y, uint8_t fail, void* method) {
             if ((dx || dy) && x + dx > 5 && y + dy > 5) g_orig_wall(x + dx, y + dy, 0, method);
 }
 
-static int TileTypeAt(int32_t x, int32_t y);   // fwd
+static int TileTypeAt(int32_t x, int32_t y);
 
-static bool ProjIsNormal(int idx);   // fwd
+static bool ProjIsNormal(int idx);
 
-// Projectile.NewProjectile: ban them vai vien toa hinh quat
 typedef int32_t (*NewProjFn)(void*, float, float, float, float, int32_t, int32_t, float, int32_t,
                              float, float, float, void*, void*);
 static NewProjFn g_orig_newproj = nullptr;
@@ -2211,23 +2088,21 @@ static int32_t hook_NewProjectile(void* src, float x, float y, float sx, float s
     return idx;
 }
 
-// Player.PickTile: dao them cac o xung quanh bang chinh ham cua game
 typedef void (*PickFn)(void*, int32_t, int32_t, int32_t, int32_t, void*);
 static PickFn g_orig_pick = nullptr;
 static void AreaMine(void* self, int32_t x, int32_t y, int32_t power, int32_t dmg, void* method);
 static void hook_PickTile(void* self, int32_t x, int32_t y, int32_t power, int32_t dmg, void* method) {
     if (!g_orig_pick) return;
     bool local = self == GetLocalPlayer();
-    int ore = (g_vein_enabled && local) ? VeinOreAt(x, y) : -1;   // nho loai quang truoc khi dao
+    int ore = (g_vein_enabled && local) ? VeinOreAt(x, y) : -1;
     g_orig_pick(self, x, y, power, dmg, method);
-    if (ore >= 0 && VeinOreAt(x, y) != ore) VeinMine(x, y, ore);   // o goc da vo
+    if (ore >= 0 && VeinOreAt(x, y) != ore) VeinMine(x, y, ore);
     if (g_area_enabled && local) AreaMine(self, x, y, power, dmg, method);
 }
 
-// CraftLocally(recipe, quickCraft, sources, ingredients): lam rong danh sach nguyen lieu
 static GenFn g_o_CraftLocal = nullptr;
 static intptr_t hk_CraftLocal(intptr_t a, intptr_t b, intptr_t c, intptr_t d, intptr_t e) {
-    if (g_craft_enabled && d) *(int32_t*)(d + 0x18) = 0;   // List<T>._size
+    if (g_craft_enabled && d) *(int32_t*)(d + 0x18) = 0;  // List<T>._size
     return g_o_CraftLocal ? g_o_CraftLocal(a, b, c, d, e) : 0;
 }
 
@@ -2251,12 +2126,9 @@ static void hook_PlayerUpdateInner(void* self, int32_t i) {
     if (g_aim_orig_pupd) g_aim_orig_pupd(self, i);
 }
 
-// Quet NPC moi frame, tim dich gan nhat (kem player center). Chay tren render
-// thread, dung cung co che chan loi siglongjmp nhu ESP (cung thread, khong long).
-static bool TileSolidAt(int32_t tx, int32_t ty);   // fwd: dung de doan diem roi
+static bool TileSolidAt(int32_t tx, int32_t ty);
 static bool EnsureSummonReady();
 
-// duong dan tu (x0,y0) toi (x1,y1) co bi gach chan khong
 static bool AimRayClear(float x0, float y0, float x1, float y1) {
     float dx = x1 - x0, dy = y1 - y0;
     int n = (int)(sqrtf(dx * dx + dy * dy) / 12.0f);
@@ -2266,7 +2138,6 @@ static bool AimRayClear(float x0, float y0, float x1, float y1) {
     }
     return true;
 }
-// dich bat tu / dang mien sat thuong: ban vao khong mat mau
 static bool AimImmune(void* npc) {
     static void *f_no = nullptr, *f_im = nullptr;
     if (!f_no && g_npc_class) f_no = il2::find_field_fuzzy(g_npc_class, "dontTakeDamage");
@@ -2276,7 +2147,6 @@ static bool AimImmune(void* npc) {
     if (f_im) ReadU8(npc, f_im, &b);
     return a || b;
 }
-// thay duoc = nam trong man hinh va ho tam hoac dinh dau
 static bool AimCanSee(float pcx, float pcy, float wx, float wy, float h, V2 cam, float zx, float zy) {
     ImVec2 ds = ImGui::GetIO().DisplaySize;
     float sx = (wx - cam.x) * zx, sy = (wy - cam.y) * zy;
@@ -2311,9 +2181,7 @@ static void AimScan(void) {
     float pcx = 0.0f, pcy = 0.0f;
     do {
         if (!EspInitRuntime()) break;
-        EnsureSummonReady();   // can WorldGen.SolidTile de biet dich co bi che
-        // v3.46: fallback khi hook Player.Update that bai — calib + ghi mouse tu
-        // render thread (du aim chi dut khi ngon tay giu yen, van tot hon khong)
+        EnsureSummonReady();
         if (!g_aim_pupd_hooked && g_aim_orig_mw && g_main_mousex_field && g_main_mousey_field &&
             il2::f_field_static_get && il2::f_field_static_set) {
             if (__atomic_load_n(&g_aim_aff_ok, __ATOMIC_RELAXED) != 1 || ++g_aim_calib_timer >= 120u)
@@ -2330,46 +2198,12 @@ static void AimScan(void) {
         float zx = zoomV.x > 0.01f ? zoomV.x : 1.0f;
         float zy = zoomV.y > 0.01f ? zoomV.y : 1.0f;
 
-        float best_d2 = g_aim_range_px * g_aim_range_px;   // v3.55: ban kinh tuy chinh
+        float best_d2 = g_aim_range_px * g_aim_range_px;
         float bwx = 0.0f, bwy = 0.0f, bww = 0.0f, bwh = 0.0f;
-        float bvx = 0.0f, bvy = 0.0f;
         int   bi = -1;
         bool found = false;
 
-        // v3.55: KHOA MUC TIEU — giu dich dang ngam den khi chet hoac ra khoi
-        // 1.3x ban kinh. Chi doi dich moi neu gan hon 2.5 lan dich hien tai
-        // (chong rung giua 2 dich gan nhau — nguyen nhan chinh cua "khong dinh").
         static int s_lock_i = -1;
-        static float s_svx = 0.0f, s_svy = 0.0f;    // v3.56: van toc lam muot cua dich bi khoa
-        static float s_last_lx = 0.0f, s_last_ly = 0.0f;  // v3.57: vi tri dich khoa frame truoc
-        static float s_rvx = 0.0f, s_rvy = 0.0f;          // v3.59: vel tho frame truoc (tinh gia toc)
-        static uint8_t s_rvel_ok = 0;
-        static float s_acc_x = 0.0f, s_acc_y = 0.0f;      // v3.59: gia toc lam muot (px/tick^2)
-        static double s_scan_t = 0.0;                      // v3.59: gio thuc giua 2 lan quet
-        static float g_shoot_spd = 6.5f;                   // v3.59: shootSpeed vu khi dang cam (px/tick)
-        static double s_spd_chk_t = 0.0;
-        static void* s_f_useammo = nullptr;
-        static int32_t s_use_ammo = 40;   // 40 = ten, 97 = dan, khac = bay thang
-        struct timespec ts59; clock_gettime(CLOCK_MONOTONIC, &ts59);
-        double now59 = (double)ts59.tv_sec + (double)ts59.tv_nsec * 1e-9;
-        float dt_ticks = (float)(now59 - s_scan_t) * 60.0f;
-        if (!(dt_ticks > 0.2f) || dt_ticks > 12.0f) dt_ticks = 1.0f;
-        s_scan_t = now59;
-        // v3.59: toc do dan THEO VU KHI DANG CAM (Item.shootSpeed, px/tick)
-        if (now59 - s_spd_chk_t > 0.5) {
-            s_spd_chk_t = now59;
-            if (!g_f_helditem && g_player_class) g_f_helditem = il2::find_field_fuzzy(g_player_class, "HeldItem");
-            if (!g_f_shootspd && g_item_class) g_f_shootspd = il2::find_field_fuzzy(g_item_class, "shootSpeed");
-            void* pl59 = GetLocalPlayer();
-            void* held59 = nullptr;
-            if (pl59 && g_f_helditem && ReadRef(pl59, g_f_helditem, &held59) && held59 && g_f_shootspd) {
-                float sp59 = 0.0f;
-                ReadF1(held59, g_f_shootspd, &sp59);
-                if (sp59 > 1.5f && sp59 < 30.0f) g_shoot_spd = sp59;
-                if (!s_f_useammo && g_item_class) s_f_useammo = il2::find_field_fuzzy(g_item_class, "useAmmo");
-                if (s_f_useammo) ReadI32(held59, s_f_useammo, &s_use_ammo);
-            }
-        }
         if (s_lock_i >= 0 && s_lock_i < npcLen) {
             void* npc = ((void**)npcData)[s_lock_i];
             if (npc && ((uintptr_t)npc & 0x7) == 0 && (uintptr_t)npc >= 0x10000) {
@@ -2397,7 +2231,6 @@ static void AimScan(void) {
                                     bi = s_lock_i;
                                     bwx = wx; bwy = wy;
                                     bww = (float)w; bwh = (float)h;
-                                    if (g_f_vel) { V2 vel = {0.0f, 0.0f}; ReadF2(npc, g_f_vel, &vel); bvx = vel.x; bvy = vel.y; }
                                     found = true;
                                 }
                             }
@@ -2442,88 +2275,35 @@ static void AimScan(void) {
             float wx = pos.x + w * 0.5f, wy = pos.y + h * 0.5f;
             float dx = wx - pcx, dy = wy - pcy;
             float d2 = dx * dx + dy * dy;
-            // v3.55: khi da khoa dich, chi doi neu dich moi gan hon 2.5 lan
             float switch_d2 = (bi >= 0) ? best_d2 * 0.65f : best_d2;
             if (d2 < switch_d2 && !AimImmune(npc) && AimCanSee(pcx, pcy, wx, wy, (float)h, cam, zx, zy)) {
                 best_d2 = d2; bi = i;
                 bwx = wx; bwy = wy; bww = (float)w; bwh = (float)h;
-                if (g_f_vel) { V2 vel = {0.0f, 0.0f}; ReadF2(npc, g_f_vel, &vel); bvx = vel.x; bvy = vel.y; }
                 found = true;
             }
         }
-        if (found) {
-            // v3.57: doan huong di chuyen chinh xac hon —
-            //  (a) moi khoa => dat van toc gan day;
-            //  (b) slot NPC bi tai su dung boi dich khac (vi tri nhay >600px
-            //      giua 2 frame lien tiep) => dat lai van toc;
-            //  (c) dich QUAY DAU (van toc nguoc chieu vs van toc lam muot)
-            //      => dat lai ngay thay vi trung binh lag di sau;
-            //  (d) binh thuong lam muot EMA 0.55/0.45.
-            if (bi != s_lock_i) {
-                s_svx = bvx; s_svy = bvy;
-                s_last_lx = bwx; s_last_ly = bwy;
-                s_rvx = bvx; s_rvy = bvy; s_rvel_ok = 0;
-                s_acc_x = 0.0f; s_acc_y = 0.0f;
-            } else {
-                float jx = bwx - s_last_lx, jy = bwy - s_last_ly;
-                s_last_lx = bwx; s_last_ly = bwy;
-                if (jx * jx + jy * jy > 600.0f * 600.0f) {
-                    s_svx = bvx; s_svy = bvy;
-                    s_rvx = bvx; s_rvy = bvy; s_rvel_ok = 0;
-                    s_acc_x = 0.0f; s_acc_y = 0.0f;
-                } else if (s_svx * bvx + s_svy * bvy < 0.0f &&
-                           bvx * bvx + bvy * bvy > 0.25f) {
-                    s_svx = bvx; s_svy = bvy;
-                    s_rvx = bvx; s_rvy = bvy; s_rvel_ok = 0;
-                    s_acc_x = 0.0f; s_acc_y = 0.0f;
-                } else {
-                    // v3.58: dich nhanh (|v| > 3 px/tick) => EMA nang hon
-                    float w = (bvx * bvx + bvy * bvy) > 9.0f ? 0.72f : 0.45f;
-                    s_svx = s_svx * (1.0f - w) + bvx * w;
-                    s_svy = s_svy * (1.0f - w) + bvy * w;
-                    // v3.59: gia toc cua dich — bat quy dao cong (dich bay vong)
-                    if (s_rvel_ok && dt_ticks > 0.2f) {
-                        float arx = (bvx - s_rvx) / dt_ticks;
-                        float ary = (bvy - s_rvy) / dt_ticks;
-                        if (arx * arx + ary * ary < 0.8f * 0.8f) {
-                            s_acc_x = s_acc_x * 0.82f + arx * 0.18f;
-                            s_acc_y = s_acc_y * 0.82f + ary * 0.18f;
-                        }
-                    } else {
-                        s_rvel_ok = 1;
-                    }
-                    s_rvx = bvx; s_rvy = bvy;
-                }
-            }
-            s_lock_i = bi;
-        }
+        if (found) s_lock_i = bi;
 
         g_aim_npc = found ? ((void**)npcData)[s_lock_i] : nullptr;
         if (found) {
-            // ngam thang vao tam dich (khong doan huong): chuot nam dung tren dich
-            // nen yoyo / Zenith cung tu bay toi dung khoang cach
-            float px = bwx, py = bwy;
-            float pex = bwx, pey = bwy;
-            AimSetTarget(1, px, py);
+            AimSetTarget(1, bwx, bwy);
             g_aim_scr_x = (bwx - cam.x) * zx;
             g_aim_scr_y = (bwy - cam.y) * zy;
             g_aim_scr_w = bww * zx * ESP_BOX_SCALE_W;
             g_aim_scr_h = bwh * zy * ESP_BOX_SCALE_H;
             g_aim_pscr_x = (pcx - cam.x) * zx;
             g_aim_pscr_y = (pcy - cam.y) * zy;
-            g_aim_pred_scr_x = (pex - cam.x) * zx;
-            g_aim_pred_scr_y = (pey - cam.y) * zy;
-            g_aim_mouse_scr_x = (px - cam.x) * zx;
-            g_aim_mouse_scr_y = (py - cam.y) * zy;
+            g_aim_pred_scr_x = g_aim_scr_x;
+            g_aim_pred_scr_y = g_aim_scr_y;
+            g_aim_mouse_scr_x = g_aim_scr_x;
+            g_aim_mouse_scr_y = g_aim_scr_y;
             g_aim_scr_valid = true;
-            // v3.47: mouse coords bac 2 cho game thread (dung khi chua calib duoc)
-            // v3.55: dung vi tri DU DOAN de con tro chuot trung diem dich se den
             {
                 AimVec2 ms; ms.x = g_aim_mouse_scr_x; ms.y = g_aim_mouse_scr_y;
                 __atomic_store_n(&g_aim_mouse_atomic, AimPack(ms), __ATOMIC_RELAXED);
                 __atomic_store_n(&g_aim_mouse_valid_atomic, 1, __ATOMIC_RELAXED);
             }
-            if (!g_aim_pupd_hooked) AimGameTickWriteMouse();   // fallback ghi tu render thread
+            if (!g_aim_pupd_hooked) AimGameTickWriteMouse();
         } else {
             g_aim_pred_scr_x = 0.0f; g_aim_pred_scr_y = 0.0f;
             g_aim_mouse_scr_x = 0.0f; g_aim_mouse_scr_y = 0.0f;
@@ -2533,7 +2313,6 @@ static void AimScan(void) {
         }
     } while (0);
     g_in_esp_scan = 0;
-    // v3.46: log trang thai moi 5s — xem modlog.txt de biet aim co chay khong
     static double s_aim_status_t = 0.0;
     double now3 = ImGui::GetTime();
     if (AimOn() && now3 - s_aim_status_t > 5.0) {
@@ -2548,10 +2327,7 @@ static void AimScan(void) {
     }
 }
 
-// Cai hook get_MouseWorld / get_MouseWorld2 (1 lan). Uu tien methodPointer doc
-// tu Il2CppMethodInfo (offset 0), kiem tra bang dladdr con thuoc libil2cpp; neu
-// khong duoc thi dung base + RVA lay tu dump.cs cua dung ban game nay.
-static void* AimHookOne(void* fn, void* repl, void** orig, const char* tag);   // v3.47: fwd
+static void* AimHookOne(void* fn, void* repl, void** orig, const char* tag);
 static void WorldHooksInstall(uintptr_t base);
 
 static void AimEnsureHooks(void) {
@@ -2587,7 +2363,7 @@ static void AimEnsureHooks(void) {
         void* p = *(void**)m1;
         if (p && dladdr(p, &d1) && d1.dli_fbase == di.dli_fbase) fn1 = p;
     }
-    if (!fn1) fn1 = (void*)(base + 0x10164E8ULL);   // RVA get_MouseWorld (dump.cs)
+    if (!fn1) fn1 = (void*)(base + 0x10164E8ULL);  // RVA get_MouseWorld (dump.cs)
 
     void* fn2 = nullptr;
     void* m2 = il2::f_method_from_name(g_main_class, "get_MouseWorld2", 0);
@@ -2596,7 +2372,7 @@ static void AimEnsureHooks(void) {
         void* p2 = *(void**)m2;
         if (p2 && dladdr(p2, &d2) && d2.dli_fbase == di.dli_fbase) fn2 = p2;
     }
-    if (!fn2) fn2 = (void*)(base + 0x1016610ULL);   // RVA get_MouseWorld2 (dump.cs)
+    if (!fn2) fn2 = (void*)(base + 0x1016610ULL);  // RVA get_MouseWorld2 (dump.cs)
 
     void* fn3 = nullptr;
     if (g_player_class) {
@@ -2607,8 +2383,8 @@ static void AimEnsureHooks(void) {
             if (p3 && dladdr(p3, &d3) && d3.dli_fbase == di.dli_fbase) fn3 = p3;
         }
     }
-    if (!fn3) fn3 = (void*)(base + 0x12F5B70ULL);   // RVA Player.Update(int i) (dump.cs)
-    // v3.52: Player.ItemCheck() — 0 tham so, co that trong dump.cs (RVA 0x1381E98)
+    if (!fn3) fn3 = (void*)(base + 0x12F5B70ULL);  // RVA Player.Update(int i) (dump.cs)
+    // Player.ItemCheck() — RVA 0x1381E98
     void* fn5 = nullptr;
     if (g_player_class) {
         void* m5 = il2::f_method_from_name(g_player_class, "ItemCheck", 0);
@@ -2618,7 +2394,7 @@ static void AimEnsureHooks(void) {
             if (p5 && dladdr(p5, &d5) && d5.dli_fbase == di.dli_fbase) fn5 = p5;
         }
     }
-    if (!fn5) fn5 = (void*)(base + 0x1381E98ULL);   // RVA Player.ItemCheck (dump.cs)
+    if (!fn5) fn5 = (void*)(base + 0x1381E98ULL);  // RVA Player.ItemCheck (dump.cs)
 
     void* r1 = AimHookOne(fn1, (void*)hook_MouseWorld,   (void**)&g_aim_orig_mw,  "MouseWorld");
     void* r2 = AimHookOne(fn2, (void*)hook_MouseWorld2,  (void**)&g_aim_orig_mw2, "MouseWorld2");
@@ -2627,7 +2403,7 @@ static void AimEnsureHooks(void) {
     void* r5 = AimHookOne(fn5, (void*)hook_ItemCheck, (void**)&g_aim_orig_ichk, "ItemCheck");
     g_aim_ichk_hooked = (r5 != nullptr);
     if (!g_orig_hurt &&
-        !AimHookOne((void*)(base + 0x1337F9CULL), (void*)hook_Hurt, (void**)&g_orig_hurt, "Hurt"))   // RVA Player.Hurt (dump.cs)
+        !AimHookOne((void*)(base + 0x1337F9CULL), (void*)hook_Hurt, (void**)&g_orig_hurt, "Hurt"))  // RVA Player.Hurt (dump.cs)
         LOGE("God: hook Player.Hurt that bai");
     if (!g_orig_reset &&
         !AimHookOne((void*)(base + 0x1328F68ULL), (void*)hook_ResetEffects, (void**)&g_orig_reset, "ResetEffects"))
@@ -2696,7 +2472,6 @@ static void AimEnsureHooks(void) {
     }
 }
 
-// v3.47: hook 1 dia chi — thu func_addr roi sym_addr, cuoi cung la hook thu cong
 static void* AimHookOne(void* fn, void* repl, void** orig, const char* tag) {
     void* r = nullptr;
     if (sh_func_addr_api) r = sh_func_addr_api(fn, repl, orig);
@@ -2707,13 +2482,13 @@ static void* AimHookOne(void* fn, void* repl, void** orig, const char* tag) {
     else if (sh_errno_var) e = *sh_errno_var;
     if (AimManualHook(fn, repl, orig)) {
         LOGI("Aim: hook THU CONG %s OK (target=%p, shadowhook errno=%d)", tag, fn, e);
-        return (void*)0x1;   // khac 0 = co hook
+        return (void*)0x1;
     }
     LOGE("Aim: hook %s THAT BAI ca 2 kieu (shadowhook errno=%d)", tag, e);
     return nullptr;
 }
 
-// ==================== SUMMON v3.30 ====================
+// ==================== SUMMON ====================
 struct SummonEntry { const char* name; int32_t id; };
 
 static void* g_m_npc_newnpc = nullptr;
@@ -2728,30 +2503,25 @@ static void* g_m_solidtile = nullptr;
 static void* g_m_src_town = nullptr;
 static void* g_m_src_natural = nullptr;
 static void* g_m_src_boss = nullptr;
-static void* g_m_npc_spawnboss = nullptr;      // v3.41: NPC.SpawnBoss(int,int,int,int,float*4)
-static void* g_m_npc_spawn_onplayer = nullptr; // v3.41: NPC.SpawnOnPlayer(int,int,float*4)
+static void* g_m_npc_spawnboss = nullptr;
+static void* g_m_npc_spawn_onplayer = nullptr;
 static void* g_m_updatehome = nullptr;
 static void* g_m_npc_setdefaults = nullptr;
 static void* g_m_npc_setgivenname = nullptr;
-static void* g_m_npc_townuniq = nullptr;
 static void* g_f_npc_active = nullptr;
 static void* g_f_npc_type = nullptr;
 static void* g_f_npc_target = nullptr;
 static void* g_f_npc_whoami = nullptr;
-static void* g_f_npc_timeleft = nullptr;    // v3.41: keo dai song boss su kien (boss-only)
+static void* g_f_npc_timeleft = nullptr;
 static void* g_f_npc_variation = nullptr;
 static void* g_f_npc_givenname = nullptr;
-static void* g_f_npc_shop = nullptr;
 static int32_t g_off_whoami = 0;
 static int32_t g_off_variation = 0;
 static volatile int32_t g_pin_idx = -1;
 static volatile int32_t g_pin_type = 0;
-static volatile float  g_pin_px = 0.0f, g_pin_py = 0.0f;
 static volatile double g_pin_until = 0.0;
 static volatile int    g_pin_active = 0;
-static int32_t g_off_pos = 0, g_off_act = 0, g_off_typ = 0, g_off_hl = 0, g_off_hdx = 0, g_off_hdy = 0, g_off_hdes = 0;
-static char g_dbg_line[192] = {0};
-static char g_summon_msg[96] = {0};
+static int32_t g_off_pos = 0, g_off_act = 0, g_off_hl = 0, g_off_hdx = 0, g_off_hdy = 0, g_off_hdes = 0;
 static bool g_rescue_enabled = true;
 
 static int32_t ReadStaticI32Field(void* field, int32_t def) {
@@ -2761,51 +2531,29 @@ static int32_t ReadStaticI32Field(void* field, int32_t def) {
     return (v > 0 && v < 1000000) ? v : def;
 }
 
-// v3.39: ghi static field (dung de bat event cho boss su kien)
-static void WriteStaticBoolField(void* field, uint8_t v) {
-    if (field && il2::f_field_static_set) il2::f_field_static_set(field, &v);
-}
-static void WriteStaticI32FieldVal(void* field, int32_t v) {
-    if (field && il2::f_field_static_set) il2::f_field_static_set(field, &v);
-}
-static int32_t ReadStaticI32Raw(void* field, int32_t def) {
-    if (!field || !il2::f_field_static_get) return def;
-    int32_t v = def;
-    il2::f_field_static_get(field, &v);
-    return v;
-}
-
-// v3.39: box spawn du lon theo tung boss (King Slime 98x92, Queen Bee 132x104,
-// Golem than 120x150 + dau, Martian Saucer) — tranh boss materialize chui vao dat
-// roi khong hoat dong/roi xuyen ban do.
 static void BossSpawnBox(int32_t type, int* hw, int* hu) {
     *hw = 4; *hu = 8;
-    if (type == 50)       { *hw = 4; *hu = 7;  }   // King Slime
-    else if (type == 222) { *hw = 5; *hu = 7;  }   // Queen Bee
-    else if (type == 245) { *hw = 4; *hu = 14; }   // Golem (than + dau deo theo)
-    else if (type == 392) { *hw = 4; *hu = 10; }   // Martian Saucer
+    if (type == 50)       { *hw = 4; *hu = 7;  }
+    else if (type == 222) { *hw = 5; *hu = 7;  }
+    else if (type == 245) { *hw = 4; *hu = 14; }
+    else if (type == 392) { *hw = 4; *hu = 10; }
 }
 
-// v3.42: da xoa ActivateBossEvent/RestoreBossEvent — khong con boss su kien trong menu
-// (Martian Saucer / Frost Moon / Mothron / Dutchman / DD2), khong can bat event nua.
-
-// v3.39: nhom phan than cung 1 boss (ID lay tu NPCID cua game dump)
-// -> ESP chi ve 1 khung/boss thay vi ca chuc khung cho wyvern/golem/saucer/Moon Lord.
 static int EspGroupHead(int32_t netID) {
     static const int kEspBossGroups[][8] = {
-        {7, 8, 9, 0, 0, 0, 0, 0},               // Devourer (worm corrupt) — v3.50 FIX
-        {10, 11, 12, 0, 0, 0, 0, 0},            // Giant Worm — v3.50 FIX
-        {13, 14, 15, 0, 0, 0, 0, 0},            // Eater of Worlds
-        {87, 88, 89, 90, 91, 92, 0, 0},         // Wyvern (dau/chan/than/duoi)
-        {113, 114, 0, 0, 0, 0, 0, 0},           // Wall of Flesh + mat
-        {127, 128, 129, 130, 131, 0, 0, 0},     // Skeletron Prime + tay
-        {134, 135, 136, 139, 0, 0, 0, 0},       // Destroyer + probes
-        {245, 246, 247, 248, 249, 0, 0, 0},     // Golem than/dau/2 ban tay
-        {262, 263, 264, 0, 0, 0, 0, 0},         // Plantera + tentacles
-        {266, 267, 0, 0, 0, 0, 0, 0},           // Brain of Cthulhu + creepers
-        {392, 393, 394, 395, 0, 0, 0, 0},       // Martian Saucer (than/ten/cannon/core)
-        {396, 397, 398, 399, 400, 0, 0, 0},     // Moon Lord
-        {477, 478, 479, 0, 0, 0, 0, 0}          // Mothron + trung + spawn
+        {7, 8, 9, 0, 0, 0, 0, 0},
+        {10, 11, 12, 0, 0, 0, 0, 0},
+        {13, 14, 15, 0, 0, 0, 0, 0},
+        {87, 88, 89, 90, 91, 92, 0, 0},
+        {113, 114, 0, 0, 0, 0, 0, 0},
+        {127, 128, 129, 130, 131, 0, 0, 0},
+        {134, 135, 136, 139, 0, 0, 0, 0},
+        {245, 246, 247, 248, 249, 0, 0, 0},
+        {262, 263, 264, 0, 0, 0, 0, 0},
+        {266, 267, 0, 0, 0, 0, 0, 0},
+        {392, 393, 394, 395, 0, 0, 0, 0},
+        {396, 397, 398, 399, 400, 0, 0, 0},
+        {477, 478, 479, 0, 0, 0, 0, 0}
     };
     for (int gi = 0; gi < (int)(sizeof(kEspBossGroups) / sizeof(kEspBossGroups[0])); gi++)
         for (int ki = 0; ki < 8 && kEspBossGroups[gi][ki]; ki++)
@@ -2813,13 +2561,6 @@ static int EspGroupHead(int32_t netID) {
     return -1;
 }
 
-// v3.40: gop nhom phan than thanh 1 khung BAO CA THE THAN (bounding box dai ra) —
-// wyvern/EoW/Destroyer... truoc day chi co o vuong nho o 1 phan, gio box phu ca
-// chieudai con boss. Nguon: phan lon nhat lam seed; moi vong hap thu phan than keo
-// lien (tam nam trong seed box + margin); lap den khi khong con hap thu duoc.
-// Boss cung loai dung xa nhau (khong ket noi chuoi) van giu khung rieng.
-// v3.51: gom theo TÊN cho worm nhiều đốt khi netID không nằm trong bảng boss
-// (World Feeder name lấy từ Lang theo index khác, không phải 10-12)
 static int WormNameGroup(const char* nm) {
     if (!nm || !nm[0]) return 0;
     static const char* kws[] = {
@@ -2833,7 +2574,7 @@ static int WormNameGroup(const char* nm) {
     if (!match) return 0;
     uint32_t h = 2166136261u;
     for (const char* p = nm; *p; p++) { h ^= (uint8_t)*p; h *= 16777619u; }
-    return -(int)(h & 0x3FFFFFFF) - 1;   // group âm, khác 0
+    return -(int)(h & 0x3FFFFFFF) - 1;
 }
 static void DedupeEspTargets(float zoom) {
     int n = (int)g_esp_targets.size();
@@ -2849,11 +2590,10 @@ for (int i = 0; i < n; i++) {
         {117,119},{134,136},{402,404},{412,414},{454,459},{510,512},{513,515},{621,623}};
     for (const auto& r : kWorm)
         if (id >= r[0] && id <= r[1]) { g = r[0]; break; }
-    if (g < 0) g = WormNameGroup(g_esp_targets[i].name);   // v3.51: fallback theo tên
+    if (g < 0) g = WormNameGroup(g_esp_targets[i].name);
     grp[i] = g;
 }
-    
-    // v3.50 debug: log group cho worm
+
 static double s_last_log = -100.0;
 double now_l = ImGui::GetTime();
 if (now_l - s_last_log > 5.0) {
@@ -2866,8 +2606,8 @@ if (now_l - s_last_log > 5.0) {
     }
     if (wf_cnt > 0) LOGI("Dedupe: WorldFeeder count=%d grp=%d", wf_cnt, wf_grp);
 }
-    
-    float m = 300.0f * (zoom > 0.01f ? zoom : 1.0f);   // v3.50: 120 -> 300 (worm dài)
+
+    float m = 300.0f * (zoom > 0.01f ? zoom : 1.0f);
     for (int i = 0; i < n; i++) {
         if (grp[i] == 0 || done[i] || g_esp_targets[i].skip) continue;
         int seed = i;
@@ -2901,7 +2641,7 @@ if (now_l - s_last_log > 5.0) {
             }
         }
         EspTarget& sref = g_esp_targets[seed];
-        for (int j = 0; j < n; j++)   // hien mau cua khuc bi mat mau nhieu nhat
+        for (int j = 0; j < n; j++)
             if (grp[j] == grp[seed] && g_esp_targets[j].maxhp == sref.maxhp && g_esp_targets[j].hp < sref.hp)
                 sref.hp = g_esp_targets[j].hp;
         sref.cx = (minX + maxX) * 0.5f;
@@ -2940,9 +2680,6 @@ static const SummonEntry kSummonBound[] = {
 };
 static const int kSummonBoundCount = sizeof(kSummonBound) / sizeof(SummonEntry);
 
-// v3.42: BO HET boss su kien theo yeu cau (Dark Mage/Ogre/Betsy = Old One's Army,
-// Mothron = Nhat thuc, Flying Dutchman = Pirate, Martian Saucer, 3 boss Frost Moon).
-// Chi con boss thuan — spawn khong can event nao.
 static const SummonEntry kSummonBoss[] = {
     {"King Slime", 50}, {"Eye of Cthulhu", 4}, {"Eater of Worlds", 13},
     {"Brain of Cthulhu", 266}, {"Queen Bee", 222}, {"Deerclops", 668},
@@ -2955,8 +2692,6 @@ static const SummonEntry kSummonBoss[] = {
 };
 static const int kSummonBossCount = sizeof(kSummonBoss) / sizeof(SummonEntry);
 
-// v3.57: tra 1 item vao slot trong dau tien cua inventory (0-9 hotbar uu
-// tien). Dung netDefaults(int) — ham chuan cua Item trong ban mobile.
 static bool GiveItemToInventory(int32_t itemId) {
     if (!g_player_inventory_field || !g_item_class ||
         (!g_m_item_netdefaults && !g_m_item_setdefs2)) return false;
@@ -3258,9 +2993,6 @@ static const SummonEntry kMinionWeapons[] = {
 };
 static const int kMinionWeaponsCount = sizeof(kMinionWeapons) / sizeof(SummonEntry);
 
-
-// v3.40: kiem tra kieu tham so cua method (Double/Int32/...) truoc khi goi, tranh
-// goi nham overload khac signature -> spawn garbage / crash.
 static bool ParamIs(void* m, unsigned int idx, const char* typeName) {
     if (!m || !il2::f_method_get_param || !il2::f_class_from_type || !il2::f_class_get_name) return false;
     const void* t = il2::f_method_get_param(m, idx);
@@ -3306,11 +3038,6 @@ static bool EnsureSummonReady() {
     if (!g_m_src_natural) g_m_src_natural = il2::f_method_from_name(g_npc_class, "GetSpawnSourceForNaturalSpawn", 0);
     if (!g_m_src_boss)    g_m_src_boss    = il2::f_method_from_name(g_npc_class, "GetBossSpawnSource", 1);
     if (!g_m_updatehome)  g_m_updatehome  = il2::f_method_from_name(g_npc_class, "UpdateHomeTileState", 3);
-    // v3.40: ham spawn vanilla cho boss kho (Queen Bee/Golem) + StartInvasion cho event martian
-    // v3.41: dung signature THEO dump.cs cua APK nay:
-    //   SpawnBoss(int X, int Y, int Type, int target, float ai0..ai3) = 8 tham so
-    //   SpawnOnPlayer(int plr, int npcType, float ai0..ai3)          = 6 tham so
-    // (v3.40 resolve 3/2 tham so -> khong bao gio khop -> duong vanilla chet)
     if (!g_m_npc_spawnboss) {
         void* iterSB = nullptr; void* mSB;
         while (il2::f_class_get_methods && (mSB = il2::f_class_get_methods(g_npc_class, &iterSB)) != nullptr) {
@@ -3346,7 +3073,6 @@ static bool EnsureSummonReady() {
          g_m_npc_spawnboss != nullptr, g_m_npc_spawn_onplayer != nullptr);
     if (!g_m_npc_setdefaults)  g_m_npc_setdefaults  = il2::f_method_from_name(g_npc_class, "SetDefaults", 2);
     if (!g_m_npc_setgivenname) g_m_npc_setgivenname = il2::f_method_from_name(g_npc_class, "set_GivenName", 1);
-    if (!g_m_npc_townuniq)     g_m_npc_townuniq     = il2::f_method_from_name(g_npc_class, "GiveTownUniqueDataToNPCsThatNeedIt", 2);
     if (!g_f_npc_active)  g_f_npc_active  = Field(g_npc_class, "active");
     if (!g_f_npc_type)    g_f_npc_type    = Field(g_npc_class, "type");
     if (!g_f_npc_timeleft) g_f_npc_timeleft = Field(g_npc_class, "timeLeft");
@@ -3361,20 +3087,18 @@ static bool EnsureSummonReady() {
     return true;
 }
 
-// v3.32 UI: vuot de cuon menu thi KHONG tinh la bam nut (chan bam nham khi cuon)
-// Y tuong: khi nha ra, neu tay da keo xa vi tri bam (>10px) -> do la hanh dong cuon
 static const char* g_help_title = nullptr;
 static const char* g_help_text = nullptr;
 static const char* FindHelp(const char* label);
 static void HelpIcon(ImDrawList* dl, ImVec2 c);
-static bool g_ui_tap_cancel = false;   // cu cham nay la cuon, khong phai bam
+static bool g_ui_tap_cancel = false;
 static void UiTrackTap() {
     static ImVec2 start;
     ImGuiIO& io = ImGui::GetIO();
     if (ImGui::IsMouseClicked(0)) {
         start = io.MousePos;
-        g_ui_tap_cancel = g_scroll_momentum;   // cham de dung da truot => khong bam
-        if (g_help_text) { g_help_text = nullptr; g_ui_tap_cancel = true; }   // cham de dong ghi chu
+        g_ui_tap_cancel = g_scroll_momentum;
+        if (g_help_text) { g_help_text = nullptr; g_ui_tap_cancel = true; }
     } else if (ImGui::IsMouseDown(0) || ImGui::IsMouseReleased(0)) {
         float dx = io.MousePos.x - start.x, dy = io.MousePos.y - start.y;
         if (dx * dx + dy * dy > 64.0f) g_ui_tap_cancel = true;
@@ -3384,28 +3108,7 @@ static bool UiTapBlocked() {
     return g_ui_tap_cancel;
 }
 
-static bool StyledButton(const char* label, ImVec2 size, float fontSize = 20.0f) {
-    ImGuiWindow* window = ImGui::GetCurrentWindow();
-    if (window->SkipItems) return false;
-    const ImGuiID id = window->GetID(label);
-    const ImVec2 pos = window->DC.CursorPos;
-    const ImRect bb(pos, ImVec2(pos.x + size.x, pos.y + size.y));
-    ImGui::ItemSize(bb, 0.0f);
-    if (!ImGui::ItemAdd(bb, id)) return false;
-    bool hovered = false, held = false;
-    bool pressed = ImGui::ButtonBehavior(bb, id, &hovered, &held);
-    if (pressed && UiTapBlocked()) pressed = false;
-    ImDrawList* dl = window->DrawList;
-    // v3.33 UI: glass button bo tron 14
-    ImU32 bg = held ? IM_COL32(255, 255, 255, 42) : hovered ? IM_COL32(255, 255, 255, 30) : IM_COL32(255, 255, 255, 16);
-    ImU32 bd = (hovered || held) ? IM_COL32(255, 255, 255, 85) : IM_COL32(255, 255, 255, 45);
-    dl->AddRectFilled(bb.Min, bb.Max, bg, 14.0f);
-    dl->AddRect(bb.Min, bb.Max, bd, 14.0f, 0, hovered || held ? 1.5f : 1.0f);
-    DrawCenterText(dl, bb.Min, size, fontSize, label, IM_COL32(255, 255, 255, 255));
-    return pressed;
-}
-
-static bool SummonButton(const char* label, ImVec2 size, float fontSize, ImU32 base_col) {
+static bool SummonButton(const char* label, ImVec2 size, float fontSize, ImU32 base_col, bool selected = false) {
     ImGuiWindow* window = ImGui::GetCurrentWindow();
     if (window->SkipItems) return false;
     const ImGuiID id = window->GetID(label);
@@ -3425,20 +3128,35 @@ static bool SummonButton(const char* label, ImVec2 size, float fontSize, ImU32 b
     float in = down ? 2.0f : 0.0f;
     ImVec2 a(bb.Min.x + in, bb.Min.y + in), b(bb.Max.x - in, bb.Max.y - in);
     const float r = 14.0f;
-    // kinh trang sang, cung tong voi menu
-    dl->AddRectFilled(a, b, IM_COL32(255, 255, 255, down ? 90 : 36), r);
-    if (flash > 0.0f) dl->AddRectFilled(a, b, IM_COL32(255, 255, 255, (int)(90.0f * flash)), r);
-    dl->AddRect(a, b, IM_COL32(255, 255, 255, down ? 230 : 150), r, 0, 1.4f);
+    if (selected) {
+        dl->AddRectFilled(a, b, IM_COL32(55, 210, 110, down ? 115 : 68), r);
+        if (flash > 0.0f) dl->AddRectFilled(a, b, IM_COL32(150, 255, 190, (int)(90.0f * flash)), r);
+        dl->AddRect(a, b, IM_COL32(95, 255, 150, down ? 255 : 225), r, 0, 2.0f);
+    } else {
+        dl->AddRectFilled(a, b, IM_COL32(255, 255, 255, down ? 90 : 36), r);
+        if (flash > 0.0f) dl->AddRectFilled(a, b, IM_COL32(255, 255, 255, (int)(90.0f * flash)), r);
+        dl->AddRect(a, b, IM_COL32(255, 255, 255, down ? 230 : 150), r, 0, 1.4f);
+    }
     ImFont* f = g_font_bold ? g_font_bold : ImGui::GetFont();
-    float room = (b.x - a.x) - 20.0f;
+    const float dot_r = 5.5f, dot_gap = 9.0f;
+    const float extra_w = selected ? (dot_r * 2.0f + dot_gap) : 0.0f;
+    float room = (b.x - a.x) - 20.0f - extra_w;
+    if (room < 16.0f) room = 16.0f;
     ImVec2 ts = f->CalcTextSizeA(fontSize, 100000.0f, 0.0f, label);
     float fs = (ts.x > room && ts.x > 0.0f) ? fontSize * room / ts.x : fontSize;
     ts = f->CalcTextSizeA(fs, 100000.0f, 0.0f, label);
-    AddTextShadowed(dl, f, fs, ImVec2((a.x + b.x - ts.x) * 0.5f, (a.y + b.y - ts.y) * 0.5f), UI_TEXT, label);
+    float group_x = (a.x + b.x - (ts.x + extra_w)) * 0.5f;
+    float cy = (a.y + b.y) * 0.5f;
+    if (selected) {
+        ImVec2 dot(group_x + dot_r, cy);
+        dl->AddCircleFilled(dot, dot_r + 3.5f, IM_COL32(70, 255, 130, 65), 16);
+        dl->AddCircleFilled(dot, dot_r, IM_COL32(80, 255, 140, 255), 16);
+        dl->AddCircle(dot, dot_r, IM_COL32(220, 255, 232, 220), 16, 1.0f);
+    }
+    AddTextShadowed(dl, f, fs, ImVec2(group_x + extra_w, cy - ts.y * 0.5f), UI_TEXT, label);
     return pressed;
 }
 
-// v3.31 UI: he panel card kieu ECSTACY (nen kinh + vien + tieu de chu co)
 static ImVec2 g_panel_min; static float g_panel_w = 0.0f;
 static void BeginPanel(const char* title, ImU32 accent) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -3481,9 +3199,9 @@ static void EndPanel() {
 
 static void DrawNavIcon(ImDrawList* dl, const ImVec2& c, int id, ImU32 col) {
     if (!dl) return;
-    const ImU32 dark = IM_COL32(10, 13, 22, 255);  // mau "khoet" cho chi tiet
+    const ImU32 dark = IM_COL32(10, 13, 22, 255);
     switch (id) {
-    case 0: { // ESP: mat
+    case 0: {
         ImVec2 e[6] = {
             ImVec2(c.x - 9.5f, c.y), ImVec2(c.x - 4.0f, c.y - 5.4f), ImVec2(c.x + 4.0f, c.y - 5.4f),
             ImVec2(c.x + 9.5f, c.y), ImVec2(c.x + 4.0f, c.y + 5.4f), ImVec2(c.x - 4.0f, c.y + 5.4f) };
@@ -3491,11 +3209,11 @@ static void DrawNavIcon(ImDrawList* dl, const ImVec2& c, int id, ImU32 col) {
         dl->AddCircleFilled(c, 3.2f, dark, 12);
         dl->AddCircleFilled(ImVec2(c.x + 0.9f, c.y - 0.9f), 1.4f, col, 8);
         break; }
-    case 1: { // Player: bung siu nguoi
+    case 1: {
         dl->AddCircleFilled(ImVec2(c.x, c.y - 4.2f), 3.6f, col, 14);
         dl->AddRectFilled(ImVec2(c.x - 7.6f, c.y + 0.4f), ImVec2(c.x + 7.6f, c.y + 8.6f), col, 4.5f);
         break; }
-    case 2: { // Function: 3 thanh truot
+    case 2: {
         dl->AddRectFilled(ImVec2(c.x - 8.5f, c.y - 5.9f), ImVec2(c.x + 8.5f, c.y - 3.9f), col, 1.0f);
         dl->AddRectFilled(ImVec2(c.x - 8.5f, c.y - 1.0f), ImVec2(c.x + 8.5f, c.y + 1.0f), col, 1.0f);
         dl->AddRectFilled(ImVec2(c.x - 8.5f, c.y + 3.9f), ImVec2(c.x + 8.5f, c.y + 5.9f), col, 1.0f);
@@ -3506,13 +3224,13 @@ static void DrawNavIcon(ImDrawList* dl, const ImVec2& c, int id, ImU32 col) {
         dl->AddCircleFilled(ImVec2(c.x + 1.2f, c.y + 4.9f), 3.0f, dark, 10);
         dl->AddCircle(ImVec2(c.x + 1.2f, c.y + 4.9f), 3.0f, col, 10, 2.0f);
         break; }
-    case 3: { // Item: ruong kho bau
+    case 3: {
         dl->AddRectFilled(ImVec2(c.x - 10.0f, c.y - 8.0f), ImVec2(c.x + 10.0f, c.y - 1.5f), col, 5.0f, ImDrawFlags_RoundCornersTop);
         dl->AddRectFilled(ImVec2(c.x - 10.0f, c.y + 0.5f), ImVec2(c.x + 10.0f, c.y + 8.5f), col, 2.0f);
         dl->AddRectFilled(ImVec2(c.x - 2.6f, c.y - 3.5f), ImVec2(c.x + 2.6f, c.y + 3.5f), col, 1.5f);
         dl->AddRect(ImVec2(c.x - 2.6f, c.y - 3.5f), ImVec2(c.x + 2.6f, c.y + 3.5f), dark, 1.5f, 0, 1.4f);
         break; }
-    case 4: { // NPC: hai dan lang
+    case 4: {
         dl->AddCircleFilled(ImVec2(c.x + 5.0f, c.y - 4.5f), 3.0f, col, 14);
         dl->AddRectFilled(ImVec2(c.x + 1.0f, c.y - 0.5f), ImVec2(c.x + 10.5f, c.y + 7.0f), col, 4.0f);
         dl->AddCircleFilled(ImVec2(c.x - 3.0f, c.y - 3.5f), 5.2f, dark, 16);
@@ -3520,14 +3238,14 @@ static void DrawNavIcon(ImDrawList* dl, const ImVec2& c, int id, ImU32 col) {
         dl->AddCircleFilled(ImVec2(c.x - 3.0f, c.y - 3.5f), 4.0f, col, 16);
         dl->AddRectFilled(ImVec2(c.x - 9.5f, c.y + 1.5f), ImVec2(c.x + 3.5f, c.y + 9.0f), col, 5.0f);
         break; }
-    case 5: { // Bound: o khoa
+    case 5: {
         dl->PathArcTo(ImVec2(c.x, c.y - 2.5f), 5.2f, 3.14159f, 6.28318f, 16);
         dl->PathStroke(col, 0, 2.4f);
         dl->AddRectFilled(ImVec2(c.x - 8.0f, c.y - 2.0f), ImVec2(c.x + 8.0f, c.y + 9.0f), col, 3.0f);
         dl->AddCircleFilled(ImVec2(c.x, c.y + 2.5f), 2.0f, dark, 10);
         dl->AddLine(ImVec2(c.x, c.y + 2.5f), ImVec2(c.x, c.y + 6.0f), dark, 1.8f);
         break; }
-    case 6: { // Boss: quy co sung
+    case 6: {
         for (float s = -1.0f; s <= 1.0f; s += 2.0f) {
             dl->AddTriangleFilled(ImVec2(c.x + s * 3.0f, c.y - 4.0f), ImVec2(c.x + s * 11.0f, c.y - 10.5f), ImVec2(c.x + s * 8.0f, c.y + 1.0f), col);
         }
@@ -3536,7 +3254,7 @@ static void DrawNavIcon(ImDrawList* dl, const ImVec2& c, int id, ImU32 col) {
             dl->AddTriangleFilled(ImVec2(c.x + s * 1.2f, c.y + 0.8f), ImVec2(c.x + s * 5.4f, c.y - 2.2f), ImVec2(c.x + s * 4.2f, c.y + 2.0f), dark);
         dl->AddLine(ImVec2(c.x - 3.5f, c.y + 5.0f), ImVec2(c.x + 3.5f, c.y + 5.0f), dark, 1.6f);
         break; }
-    case 7: { // Enemies: dau lau
+    case 7: {
         dl->AddCircleFilled(ImVec2(c.x, c.y - 2.4f), 7.0f, col, 16);
         dl->AddRectFilled(ImVec2(c.x - 4.6f, c.y + 2.2f), ImVec2(c.x + 4.6f, c.y + 8.2f), col, 2.0f);
         dl->AddCircleFilled(ImVec2(c.x - 3.0f, c.y - 2.6f), 2.2f, dark, 10);
@@ -3544,7 +3262,7 @@ static void DrawNavIcon(ImDrawList* dl, const ImVec2& c, int id, ImU32 col) {
         dl->AddRectFilled(ImVec2(c.x - 1.5f, c.y + 3.4f), ImVec2(c.x - 0.3f, c.y + 6.8f), dark, 0.0f);
         dl->AddRectFilled(ImVec2(c.x + 0.3f, c.y + 3.4f), ImVec2(c.x + 1.5f, c.y + 6.8f), dark, 0.0f);
         break; }
-    case 8: { // Melee: kiem
+    case 8: {
         dl->AddTriangleFilled(ImVec2(c.x + 10.0f, c.y - 10.0f), ImVec2(c.x + 2.5f, c.y - 7.5f), ImVec2(c.x + 7.5f, c.y - 2.5f), col);
         dl->AddQuadFilled(ImVec2(c.x + 2.5f, c.y - 7.5f), ImVec2(c.x + 7.5f, c.y - 2.5f),
                           ImVec2(c.x - 1.0f, c.y + 6.0f), ImVec2(c.x - 6.0f, c.y + 1.0f), col);
@@ -3552,7 +3270,7 @@ static void DrawNavIcon(ImDrawList* dl, const ImVec2& c, int id, ImU32 col) {
         dl->AddLine(ImVec2(c.x - 3.5f, c.y + 3.5f), ImVec2(c.x - 8.0f, c.y + 8.0f), col, 3.0f);
         dl->AddCircleFilled(ImVec2(c.x - 8.5f, c.y + 8.5f), 2.2f, col, 10);
         break; }
-    case 9: { // Ranged: cay cung + mui ten
+    case 9: {
         dl->PathArcTo(ImVec2(c.x - 4.0f, c.y), 10.0f, -1.25f, 1.25f, 20);
         dl->PathStroke(col, 0, 2.6f);
         ImVec2 top(c.x - 0.8f, c.y - 9.5f), bot(c.x - 0.8f, c.y + 9.5f), nock(c.x - 6.0f, c.y);
@@ -3563,7 +3281,7 @@ static void DrawNavIcon(ImDrawList* dl, const ImVec2& c, int id, ImU32 col) {
         dl->AddLine(nock, ImVec2(c.x - 9.5f, c.y - 3.0f), col, 1.6f);
         dl->AddLine(nock, ImVec2(c.x - 9.5f, c.y + 3.0f), col, 1.6f);
         break; }
-    case 10: { // Magic: gay phep + sao
+    case 10: {
         dl->AddLine(ImVec2(c.x - 8.5f, c.y + 8.5f), ImVec2(c.x + 1.0f, c.y - 1.0f), col, 2.8f);
         ImVec2 s(c.x + 4.0f, c.y - 4.0f);
         dl->AddTriangleFilled(ImVec2(s.x, s.y - 6.5f), ImVec2(s.x - 2.2f, s.y), ImVec2(s.x + 2.2f, s.y), col);
@@ -3573,19 +3291,19 @@ static void DrawNavIcon(ImDrawList* dl, const ImVec2& c, int id, ImU32 col) {
         dl->AddCircleFilled(ImVec2(c.x - 5.5f, c.y - 6.0f), 1.4f, col, 8);
         dl->AddCircleFilled(ImVec2(c.x + 7.0f, c.y + 5.0f), 1.4f, col, 8);
         break; }
-    case 12: { // World: qua dia cau
+    case 12: {
         dl->AddCircle(c, 9.0f, col, 24, 2.0f);
-        ImVec2 el[20];                          // kinh tuyen (ImGui cu khong co AddEllipse)
+        ImVec2 el[20];
         for (int k = 0; k < 20; k++) el[k] = ImVec2(c.x + cosf(k * 0.314159f) * 4.2f, c.y + sinf(k * 0.314159f) * 9.0f);
         dl->AddPolyline(el, 20, col, ImDrawFlags_Closed, 1.5f);
         dl->AddLine(ImVec2(c.x - 9.0f, c.y), ImVec2(c.x + 9.0f, c.y), col, 1.5f);
         break; }
-    case 13: { // Build: cai bua
+    case 13: {
         dl->AddLine(ImVec2(c.x - 7.0f, c.y + 9.0f), ImVec2(c.x + 2.0f, c.y - 1.0f), col, 3.0f);
         dl->AddQuadFilled(ImVec2(c.x - 3.0f, c.y - 6.0f), ImVec2(c.x + 2.0f, c.y - 10.0f),
                           ImVec2(c.x + 10.0f, c.y - 1.0f), ImVec2(c.x + 5.0f, c.y + 3.0f), col);
         break; }
-    case 11: { // Minion: linh thu (ma nho)
+    case 11: {
         dl->AddCircleFilled(ImVec2(c.x, c.y - 1.5f), 8.0f, col, 20);
         dl->AddRectFilled(ImVec2(c.x - 8.0f, c.y - 1.5f), ImVec2(c.x + 8.0f, c.y + 6.0f), col, 0.0f);
         for (int k = -1; k <= 1; k++)
@@ -3643,7 +3361,6 @@ static bool SpawnBoxFree(int32_t centerX, int32_t feetY, int halfW, int hUp,
     return true;
 }
 
-// v3.30: tìm NPC hiện có theo type (dùng cho teleport)
 static void* FindTownNpc(int32_t type, int32_t* outIdx) {
     if (!EspInitRuntime()) return nullptr;
     if (!g_main_npc_field || !il2::f_field_static_get) return nullptr;
@@ -3669,7 +3386,6 @@ static void* FindTownNpc(int32_t type, int32_t* outIdx) {
     return nullptr;
 }
 
-// v3.30: teleport NPC hiện có về trước mặt player + update home
 static bool TeleportExistingTownNpc(int32_t type) {
     int32_t existIdx = -1;
     void* existObj = FindTownNpc(type, &existIdx);
@@ -3709,7 +3425,6 @@ static bool TeleportExistingTownNpc(int32_t type) {
     if (!g_off_pos) g_off_pos = FieldOff(g_f_pos, 0x14);
     WriteV2Raw(existObj, g_off_pos, nx, ny);
 
-    // Update home tile về vị trí mới
     int32_t tx = targetX / 16;
     int32_t ty = (targetY + 4) / 16;
     if (g_m_updatehome) {
@@ -3739,11 +3454,8 @@ static bool TeleportExistingTownNpc(int32_t type) {
 
     LOGI("Summon: TELEPORT existing #%d type=%d -> (%.0f,%.0f) home=(%d,%d)",
          existIdx, type, nx, ny, tx, ty);
-    snprintf(g_summon_msg, sizeof(g_summon_msg), "Teleport #%d type=%d", existIdx, type);
     return true;
 }
-// v3.44: nếu Main.npc[] full 200/200 active, despawn critter/enemy thường
-// để mở slot cho boss. Giữ town + boss.
 static int FindOrFreeNpcSlot(void) {
     if (!g_main_npc_field || !il2::f_field_static_get) return -1;
     void* arr = nullptr;
@@ -3751,14 +3463,12 @@ static int FindOrFreeNpcSlot(void) {
     void* data = nullptr; int len = 0;
     if (!ReadArrayHeader(arr, g_npc_arr_class, &data, &len)) return -1;
 
-    // Pass 1: slot free
     for (int i = 0; i < len; i++) {
         void* npc = ((void**)data)[i];
         if (!npc) return i;
         uint8_t act = 0;
         if (ReadU8(npc, g_f_active, &act) && !act) return i;
     }
-    // Pass 2: despawn critter (ưu tiên) hoặc enemy thường
     int enemyCand = -1;
     for (int i = 0; i < len; i++) {
         void* npc = ((void**)data)[i];
@@ -3822,7 +3532,6 @@ static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
     if (!EnsureSummonReady()) { g_in_esp_scan = 0; return false; }
     if (!il2::f_runtime_invoke) { g_in_esp_scan = 0; return false; }
 
-    // v3.30: town NPC đã tồn tại → TELEPORT thay vì skip
     if (is_town) {
         int32_t chkIdx = -1;
         if (FindTownNpc(type, &chkIdx) != nullptr) {
@@ -3855,12 +3564,9 @@ static bool SummonNpc(int32_t type, bool is_town, bool is_boss) {
 
     int hw = is_town ? 1 : 2;
 int hu = is_town ? 3 : (is_boss ? 5 : 4);
-// v3.39: box spawn đủ lớn theo từng boss (King Slime 98x92, Queen Bee 132x104,
-// Golem 120x150+dầu, Martian Saucer) — boss to mà box nhỏ sẽ spawn chui vào đất
-// => đứng im / xuyên bản đồ / không hoạt động.
 if (is_boss) BossSpawnBox(type, &hw, &hu);
 
-    int32_t cand[12][2];   // v3.43: 12 o cho Golem (them 3 o troi cao 50 tiles)
+    int32_t cand[12][2];
     int32_t stag = (int32_t)(s_spawn_stagger % 5);
     if (is_town) {
         int32_t d0 = 64 + (int32_t)(s_spawn_stagger % 3) * 32;
@@ -3878,10 +3584,6 @@ if (is_boss) BossSpawnBox(type, &hw, &hu);
             { -d0 - 128, -96}, { 0, -480}, { d0 + 256, -128}
         };
         memcpy(cand, C, sizeof(C));
-        // v3.43: Golem can box 9x14 tiles — rat de khong tim du o quanh player.
-        // Them 3 ung vien TROI CAO (50 tiles = 800px): tro troi tren troi roi xuong
-        // dat dung cho, chan tron viec box search that bai => fallback cham dat =>
-        // golem ket vao block (hien tuong wiki golem stuck).
         if (type == 245) {
             cand[9][0] = 0;     cand[9][1] = -800;
             cand[10][0] = d0;   cand[10][1] = -800;
@@ -3899,14 +3601,13 @@ if (is_boss) BossSpawnBox(type, &hw, &hu);
 
     int32_t X = 0, Y = 0;
     int used = -1;
-    int nc = (is_boss && type == 245) ? 12 : 9;   // v3.43: golem co them 3 o troi cao
+    int nc = (is_boss && type == 245) ? 12 : 9;
     for (int c = 0; c < nc; c++) {
         int32_t cx = (int32_t)(pcx + dir * cand[c][0]);
         int32_t fy = (int32_t)(feetY + cand[c][1]);
         if (SpawnBoxFree(cx, fy, hw, hu, mtx, mty)) { X = cx; Y = fy; used = c; break; }
     }
 if (used < 0) {
-    // v3.38: fallback đúng vị trí player feet (chỗ player đứng là chỗ trống chắc chắn)
     int32_t tcx = (int32_t)(pcx / 16);
     int32_t tfy = (int32_t)(feetY / 16);
     if (tcx < 2) tcx = 2;
@@ -3919,14 +3620,12 @@ if (used < 0) {
 }
     s_spawn_stagger = (s_spawn_stagger + 1) % 25;
 
-
     int pc = il2::f_method_get_param_count ? il2::f_method_get_param_count(g_m_npc_newnpc) : 10;
     if (pc < 4 || pc > 16) { g_in_esp_scan = 0; return false; }
 
     int32_t startVal = 0;
     float aiVal = 0.0f;
     int32_t targetVal = 255;
-    // v3.44: nếu full slot → free 1 slot cho boss
 if (is_boss) {
     int freeSlot = FindOrFreeNpcSlot();
     if (freeSlot >= 0) {
@@ -3968,30 +3667,16 @@ if (is_boss) {
         }
     }
 
-    // v3.39 FIX QUAN TRỌNG: NewNPC nhận TỌA ĐỘ PIXEL, không phải tile!
-    // Trước đây code truyền X/16,Y/16 => NewNPC đặt boss ở gần gốc bản đồ (sky rìa thế giới),
-    // phần write vị trí sau spawn mới kéo về trước mặt — vì vậy nhiều boss (King Slime,
-    // Queen Bee, Golem, Martian Saucer) init/assemble sai chỗ, xuất hiện ngoài bản đồ
-    // hoặc tự biến mất. Bây giờ NewNPC chạy đúng tại điểm trước mặt người chơi.
     int32_t PX = X;
-    int32_t PY = Y - 24;   // NewNPC lấy tâm: hạ ~nửa chiều cao để chân boss nằm đúng Y
+    int32_t PY = Y - 24;
     if (PX < 64) PX = 64;
     if (PX > mtx * 16 - 64) PX = mtx * 16 - 64;
     if (PY < 64) PY = 64;
     if (PY > mty * 16 - 64) PY = mty * 16 - 64;
 
-    // v3.43: chi Queen Bee (222) con di duong VANILLA (SpawnOnPlayer) — da chay dung.
-    // GOLEM (245) TRO VE DUONG NewNPC: SpawnOnPlayer dat boss tai player.Center +- 60px
-    // => than Golem 150px bi vui ~4 tiles DUOI DAT (wiki: "terrain ... cause Golem to
-    // get stuck ... unable to jump around"). Bee song sot vi la boss BAY tu chui ra
-    // khoi block; Golem la boss di bo => ket dat luon, ke nhu khong spawn. NewNPC +
-    // box search 9x14 tiles da validate trong thoang => golem dung hoan toan tren mat
-    // dat giong nhu dung tren altar.
     void* exc = nullptr;
     void* retobj = nullptr;
     int spawned_vanilla = 0;
-    // LUU Y: SpawnOnPlayer tra VOID => runtime_invoke TRA nullptr; khong duoc dung
-    // retobj de xet thanh cong, chi tin exc == null.
     if (is_boss && type == 222) {
         int32_t myIdx2 = ReadStaticI32Field(g_main_myplayer_field, 0);
         if (g_m_npc_spawn_onplayer) {
@@ -4021,8 +3706,7 @@ if (is_boss) {
     }
     if (!spawned_vanilla) {
     void* args[16] = {nullptr};
-    args[0] = &src;   // v3.40 FIX: runtime_invoke can POINTER-TO-STORAGE; truoc day truyen
-                      // src (object) nen game doc nham object header lam spawnSource rac
+    args[0] = &src;
     args[1] = &PX;
     args[2] = &PY;
     int32_t npcTypeForNew = is_town ? 1 : type;
@@ -4038,7 +3722,7 @@ if (is_boss) {
     LOGI("Summon: calling NewNPC type=%d pos=(%d,%d)px src=%s",
          npcTypeForNew, PX, PY, src_name);
     retobj = il2::f_runtime_invoke(g_m_npc_newnpc, nullptr, args, &exc);
-    }   // v3.40: het nhanh NewNPC (khi khong dung vanilla)
+    }
 
     int32_t idx = -1;
     if (exc) {
@@ -4048,15 +3732,12 @@ if (is_boss) {
             if (ek) { const char* en = il2::f_class_get_name(ek); if (en) exc_cls = en; }
         }
         LOGE("Summon: NewNPC exception type=%d exc=%s", type, exc_cls);
-        snprintf(g_summon_msg, sizeof(g_summon_msg), "LOI NewNPC (%s)", exc_cls);
         g_in_esp_scan = 0;
         return false;
     }
     if (spawned_vanilla) {
-        // v3.41: ham vanilla tra void — tim NPC vua spawn trong mang theo type
         int32_t fidx = -1;
         if (!FindTownNpc(type, &fidx)) {
-            snprintf(g_summon_msg, sizeof(g_summon_msg), "Spawn OK nhung khong thay NPC");
             LOGE("Summon: vanilla spawn type=%d nhung khong tim thay NPC trong mang", type);
             g_in_esp_scan = 0;
             return false;
@@ -4072,16 +3753,6 @@ if (is_boss) {
         idx = retobj ? *(volatile int32_t*)((char*)retobj + kBoxedOff) : -1;
         if (idx < 0 || idx >= 200) {
             LOGE("Summon: het slot NPC (idx=%d)", idx);
-            snprintf(g_summon_msg, sizeof(g_summon_msg), "HET SLOT NPC (idx=%d)", idx);
-            if (idx >= 0 && idx < 200) {
-                void* nbo = GetNpcObjByIdx(idx);
-                if (nbo) {
-                    if (!g_f_life) g_f_life = Field(g_npc_class, "life");
-                    if (!g_f_npc_active) g_f_npc_active = Field(g_npc_class, "active");
-                    if (g_f_life && il2::f_field_set_value) { int32_t z=0; il2::f_field_set_value(nbo, g_f_life, &z); }
-                    if (g_f_npc_active && il2::f_field_set_value) { uint8_t z=0; il2::f_field_set_value(nbo, g_f_npc_active, &z); }
-                }
-            }
             g_in_esp_scan = 0;
             return false;
         }
@@ -4106,12 +3777,10 @@ if (is_boss) {
         if (!g_f_npc_whoami)          g_f_npc_whoami          = Field(g_npc_class, "whoAmI");
         if (!g_f_npc_variation)       g_f_npc_variation       = Field(g_npc_class, "townNpcVariationIndex");
         if (!g_f_npc_givenname)       g_f_npc_givenname       = Field(g_npc_class, "GivenName");
-        if (!g_f_npc_shop)            g_f_npc_shop            = Field(g_npc_class, "shop");
     }
     if (!g_off_pos) {
         g_off_pos  = FieldOff(g_f_pos, 0x14);
         g_off_act  = FieldOff(g_f_npc_active, 0x49);
-        g_off_typ  = FieldOff(g_f_npc_type, 0x164);
         g_off_hl   = FieldOff(g_npc_homeless_field, 0x248);
         g_off_hdx  = FieldOff(g_npc_hometilex_field, 0x250);
         g_off_hdy  = FieldOff(g_npc_hometiley_field, 0x254);
@@ -4136,7 +3805,6 @@ if (is_boss) {
                     if (ek) { const char* en = il2::f_class_get_name(ek); if (en) exc_cls = en; }
                 }
                 LOGE("Summon: SetDefaults(%d) exception %s", type, exc_cls);
-                snprintf(g_summon_msg, sizeof(g_summon_msg), "SetDefaults loi (%s)", exc_cls);
                 if (g_f_life && il2::f_field_set_value) { int32_t z=0; il2::f_field_set_value(npcObj, g_f_life, &z); }
                 if (g_f_npc_active && il2::f_field_set_value) { uint8_t z=0; il2::f_field_set_value(npcObj, g_f_npc_active, &z); }
                 if (g_off_pos > 0) WriteV2Raw(npcObj, g_off_pos, -99999.0f, -99999.0f);
@@ -4145,7 +3813,6 @@ if (is_boss) {
             }
             LOGI("Summon: SetDefaults OK seed slime -> type=%d slot=%d", type, idx);
 
-            // 1) whoAmI = idx
             {
                 int32_t cur_who = -1;
                 if (g_f_npc_whoami) ReadI32(npcObj, g_f_npc_whoami, &cur_who);
@@ -4156,10 +3823,8 @@ if (is_boss) {
                 if (g_off_whoami > 0) WriteI32Raw(npcObj, g_off_whoami, idx);
                 LOGI("Summon: whoAmI %d -> %d", cur_who, idx);
             }
-            // 2) active = 1
             if (g_f_npc_active && il2::f_field_set_value) { uint8_t one = 1; il2::f_field_set_value(npcObj, g_f_npc_active, &one); }
             if (g_off_act > 0) WriteU8Raw(npcObj, g_off_act, 1);
-            // 3) GivenName deterministic
             if (g_f_npc_givenname && il2::f_string_new && il2::f_field_set_value) {
                 const char* nm = "NPC";
                 for (int i = 0; i < kSummonTownCount; i++)
@@ -4171,7 +3836,6 @@ if (is_boss) {
                     LOGI("Summon: GivenName='%s'", nm);
                 }
             }
-            // 4) variation = 0
             if (g_f_npc_variation && il2::f_field_set_value) { int32_t v = 0; il2::f_field_set_value(npcObj, g_f_npc_variation, &v); }
             if (g_off_variation > 0) WriteI32Raw(npcObj, g_off_variation, 0);
         } else {
@@ -4179,11 +3843,6 @@ if (is_boss) {
         }
     }
 
-    // v3.42 FIX GOLEM: duong VANILLA (SpawnOnPlayer/SpawnBoss) — game tu dat boss
-    // dung cho giong het summon bang item that => KHONG teleport nua. Teleport chi
-    // keo THAN Golem di xa khoi dau/2 tay dang assemble (AI sinh phan than o frame
-    // keo theo) => Golem bi ro rieng, im lung. Bee song sot vi la boss don the.
-    // Duong NewNPC van giu teleport (spawn tai box da tinh, can gan ve dung cho).
     float px = (float)X, py = (float)Y;
     if (!spawned_vanilla) {
         int32_t wv = 0, hv = 0;
@@ -4231,22 +3890,18 @@ if (is_boss) {
             if (g_npc_hometiley_field)   il2::f_field_set_value(npcObj, g_npc_hometiley_field, &ty);
         }
         g_pin_idx = idx; g_pin_type = (ntype != 0) ? ntype : type;
-    g_pin_px = px; g_pin_py = py;
     g_pin_until = ImGui::GetTime() + 2.0;
     g_pin_active = 1;
     LOGI("Summon: town #%d pos=(%.0f,%.0f) home=(%d,%d)", idx, px, py, tx, ty);
 } else if (is_boss) {
-    // v3.38: pin boss 5s + set target=myPlayer (fix King Slime teleport, Martian Saucer fly, Christmas đứng im)
     g_pin_idx = idx; g_pin_type = (ntype != 0) ? ntype : type;
-    g_pin_px = px; g_pin_py = py;
-    g_pin_until = ImGui::GetTime() + 2.0;   // v3.42: chi 2s target-assert, khong yank
+    g_pin_until = ImGui::GetTime() + 2.0;
     g_pin_active = 1;
     if (!g_f_npc_target) g_f_npc_target = Field(g_npc_class, "target");
     if (g_f_npc_target && il2::f_field_set_value) {
         int32_t myIdx = ReadStaticI32Field(g_main_myplayer_field, 0);
         il2::f_field_set_value(npcObj, g_f_npc_target, &myIdx);
     }
-    // v3.41: timeLeft cao — boss su kien khong co event van khong despawn khi xa
     if (g_f_npc_timeleft && il2::f_field_set_value) {
         int32_t tl = 72000;
         il2::f_field_set_value(npcObj, g_f_npc_timeleft, &tl);
@@ -4256,10 +3911,7 @@ if (is_boss) {
 } else {
     g_pin_active = 0; g_pin_idx = -1;
 }
-    snprintf(g_summon_msg, sizeof(g_summon_msg), "OK #%d type=%d box=%d @%d,%d",
-             idx, type, used, X, Y);
-    snprintf(g_dbg_line, sizeof(g_dbg_line), "#%d pos=(%.0f,%.0f)", idx, px, py);
-    g_skip_esp_frames = 10;  // v3.39: skip ESP ~10 frame sau spawn (giảm race khi boss tự assemble)
+    g_skip_esp_frames = 10;
     g_in_esp_scan = 0;
     return true;
 }
@@ -4285,11 +3937,6 @@ static void SummonTick(void) {
         if (g_f_pos && il2::f_field_get_value) il2::f_field_get_value(npcObj, g_f_pos, &pv);
 double now = ImGui::GetTime();
 (void)pv;
-// v3.42 FIX GIAT GIAT: BO hoan toan viec keo boss ve diem pin (yank). Truoc day moi
-// tick deu ghi position tu render thread — dua voi physics/AI cua game main thread
-// => boss bi rubber-band (giat giat) ngay sau khi spawn. Gio chi dam bao target =
-// myPlayer trong 2 giay dau (ghi it lan, chi khi target doi), sau do game tu chay AI
-// binh thuong. Chong bien mat da du timeLeft=72000 set 1 lan khi spawn.
 if (now < g_pin_until) {
     if (!g_f_npc_target) g_f_npc_target = Field(g_npc_class, "target");
     if (g_f_npc_target && il2::f_field_set_value) {
@@ -4377,15 +4024,13 @@ static void RescueStuckTownNpcs(void) {
     g_in_esp_scan = 0;
 }
 
-// v3.58: luoi nut vu khi — id = 0 la dong TIEU DE NHOM (SWORDS/YOYOS/...),
-// bam nut tra item vao slot trong dau tien cua inventory. Moi tab 1 mau trang.
 static void DrawWeaponTab(const SummonEntry* entries, int count, ImU32 col) {
     float spacing = 6.0f;
     float col_w = (ImGui::GetContentRegionAvail().x - spacing) * 0.5f;
     if (col_w < 100.0f) col_w = 100.0f;
     bool pair_open = false;
     for (int i = 0; i < count; i++) {
-        if (entries[i].id == 0) {  // tieu de nhom
+        if (entries[i].id == 0) {
             ImDrawList* dlt = ImGui::GetWindowDrawList();
             ImFont* bf = g_font_bold ? g_font_bold : ImGui::GetFont();
             ImVec2 tp = ImGui::GetCursorScreenPos();
@@ -4399,8 +4044,6 @@ static void DrawWeaponTab(const SummonEntry* entries, int count, ImU32 col) {
         bool clicked = SummonButton(entries[i].name, ImVec2(col_w, 58), 22.0f, col);
         if (clicked && !UiTapBlocked()) {
             bool ok = GiveItemToInventory(entries[i].id);
-            snprintf(g_summon_msg, sizeof(g_summon_msg),
-                     ok ? "Give %s" : "GIVE FAIL %s", entries[i].name);
             LOGI("Give: %s id=%d %s", entries[i].name, entries[i].id, ok ? "OK" : "FAIL");
         }
         ImGui::PopID();
@@ -4439,21 +4082,18 @@ static void DrawSummonTab(int which) {
             hs = &s_holds[s_hold_n++];
             hs->id = bid; hs->next_t = 0.0; hs->fired = false;
         }
-        // v3.38: special boss spawn (Twins + Moon Lord full)
         auto DoSummon = [&]() {
             if (is_boss && entries[i].id == 125) {
-                // The Twins — spawn cả 2 mắt
                 if (!FindTownNpc(125, nullptr)) SummonNpc(125, false, true);
                 if (!FindTownNpc(126, nullptr)) SummonNpc(126, false, true);
             } else if (is_boss && entries[i].id == 396) {
-                // Moon Lord — head + core + 2 hands
                 SummonNpc(396, false, true);
                 if (!FindTownNpc(397, nullptr)) SummonNpc(397, false, true);
                 if (!FindTownNpc(398, nullptr)) SummonNpc(398, false, true);
                 if (!FindTownNpc(399, nullptr)) SummonNpc(399, false, true);
             } else {
                 SummonNpc(entries[i].id, is_town, is_boss);
-                if (entries[i].id == 368) g_world_action = 25;   // tao hang moi cho ong ban dao
+                if (entries[i].id == 368) g_world_action = 25;
             }
         };
         if (hs) {
@@ -4462,7 +4102,6 @@ static void DrawSummonTab(int which) {
                 if (hs->next_t <= 0.0) hs->next_t = now + 0.50;
                 if (now >= hs->next_t) {
                     hs->fired = true;
-                    // v3.38: boss spam chậm hơn (400ms vs 120ms) → giảm race với game main thread
                     hs->next_t = now + (is_boss ? 0.40 : 0.12);
                     if (!UiTapBlocked()) DoSummon();
                 }
@@ -4479,7 +4118,6 @@ static void DrawSummonTab(int which) {
         if (i % 2 == 0 && i + 1 < count) ImGui::SameLine(0, spacing);
     }
 };
-    // v3.58: moi tab chi 1 nhom, cung mau trang UI_SUMMON_BTN
     if (which == 0) {
         BeginPanel("TOWN NPC", UI_SUMMON_BTN);
         Grid(kSummonTown, kSummonTownCount, true, false, UI_SUMMON_BTN);
@@ -4508,7 +4146,6 @@ static void *g_sv_pl_mana, *g_sv_pl_manamax, *g_sv_pl_def, *g_sv_pl_imtime, *g_s
 static void *g_sv_pl_vel, *g_sv_pl_life, *g_sv_pl_max, *g_sv_pl_immune, *g_sv_pl_dead;
 static volatile bool g_sv_ready = false;
 
-// goi tu luong ve: tim field 1 lan
 static void SurvivalInit() {
     if (g_sv_ready || (!g_dodge_enabled && !g_heal_enabled && !g_god_enabled && !g_mana_enabled && !g_def_enabled)) return;
     if (!EspInitRuntime() || !g_main_class || !g_player_class || !g_npc_class) return;
@@ -4547,16 +4184,15 @@ static void SurvivalInit() {
                  g_sv_pl_vel && g_sv_pl_life && g_sv_pl_max && g_sv_pl_immune && g_sv_pl_dead;
 }
 
-struct SvThreat { float x, y, vx, vy, hw, hh, lx, ly; };   // lx,ly != 0: tia laser
+struct SvThreat { float x, y, vx, vy, hw, hh, lx, ly; };
 
-static const float SV_HORIZON = 30.0f;   // nhin truoc 30 tick
+static const float SV_HORIZON = 30.0f;
 
-// tick som nhat bi cham neu dung tai (x,y); khong bi cham tra ve SV_HORIZON
 static float SvHitTime(const SvThreat* th, int n, float x, float y, float hw, float hh) {
     float best = SV_HORIZON;
     for (int i = 0; i < n; i++) {
         const SvThreat& s = th[i];
-        if (s.lx != 0.0f || s.ly != 0.0f) {   // khoang cach toi doan thang
+        if (s.lx != 0.0f || s.ly != 0.0f) {
             float px = x - s.x, py = y - s.y;
             float u = fminf(2400.0f, fmaxf(0.0f, px * s.lx + py * s.ly));
             float dx = px - s.lx * u, dy = py - s.ly * u;
@@ -4564,7 +4200,6 @@ static float SvHitTime(const SvThreat* th, int n, float x, float y, float hw, fl
             if (dx * dx + dy * dy < r * r) return 0.0f;
             continue;
         }
-        // quet lien tuc (slab) nen dan nhanh khong lot qua giua 2 tick
         float p[2] = {s.x - x, s.y - y}, v[2] = {s.vx, s.vy};
         float e[2] = {hw + s.hw + 6.0f, hh + s.hh + 6.0f};
         float t0 = 0.0f, t1 = best;
@@ -4582,7 +4217,6 @@ static float SvHitTime(const SvThreat* th, int n, float x, float y, float hw, fl
     return best;
 }
 
-// khoang trong toi moi de doa gan nhat (cang lon cang thoang)
 static float SvRoom(const SvThreat* th, int n, float x, float y) {
     float best = 300.0f;
     for (int i = 0; i < n; i++) {
@@ -4625,12 +4259,12 @@ static void SvCollect(void* arrField, void* arrCls, bool isProj, float cx, float
         float x = pos.x + w * 0.5f, y = pos.y + h * 0.5f, hw = w * 0.5f, hh = h * 0.5f;
         float lx = 0.0f, ly = 0.0f;
         float vlen = sqrtf(vel.x * vel.x + vel.y * vel.y);
-        if (ai == 84 && vlen > 0.01f) {          // tia laser dai (deathray)
+        if (ai == 84 && vlen > 0.01f) {
             lx = vel.x / vlen; ly = vel.y / vlen;
         } else {
             if (fabsf(x - cx) > 900.0f || fabsf(y - cy) > 900.0f) continue;
             if (extra > 0 && extra < 10) { vel.x *= 1 + extra; vel.y *= 1 + extra; }
-            if (ai == 64) { hw = fmaxf(hw, 80.0f); hh += 100.0f; }   // loc xoay
+            if (ai == 64) { hw = fmaxf(hw, 80.0f); hh += 100.0f; }
         }
         th[(*n)++] = { x, y, vel.x, vel.y, hw, hh, lx, ly };
     }
@@ -4649,7 +4283,7 @@ static void SurvivalTick(void* self) {
 
     static float heal_acc = 0.0f;
     if (g_heal_enabled && life < maxl) {
-        heal_acc += 100.0f / 60.0f;          // 100 mau/giay
+        heal_acc += 100.0f / 60.0f;
         int32_t add = (int32_t)heal_acc;
         heal_acc -= (float)add;
         int32_t nl = life + add;
@@ -4674,9 +4308,8 @@ static void SurvivalTick(void* self) {
     SvCollect(g_sv_projs, g_sv_proj_arr, true, cx, cy, th, &n);
     SvCollect(g_main_npc_field, g_npc_arr_class, false, cx, cy, th, &n);
     float now = n ? SvHitTime(th, n, cx, cy, hw, hh) : SV_HORIZON;
-    if (now >= 20.0f) return;                // chua nguy hiem
+    if (now >= 20.0f) return;
 
-    // cham diem 16 huong x 5 khoang cach, chon cho an toan va thoang nhat
     float best = now * 100.0f, bx = cx, by = cy, bdy = 0.0f;
     for (float dist = 48.0f; dist <= 240.0f; dist += 48.0f) {
         for (int k = 0; k < 16; k++) {
@@ -4685,8 +4318,8 @@ static void SurvivalTick(void* self) {
             float score = SvHitTime(th, n, nx, ny, hw, hh) * 100.0f
                         + SvRoom(th, n, nx, ny)
                         - dist * 0.4f
-                        - (dy < 0.0f ? -dy * 90.0f : 0.0f)   // bot bay len
-                        + fabsf(dx) * 30.0f;                 // uu tien trai/phai
+                        - (dy < 0.0f ? -dy * 90.0f : 0.0f)
+                        + fabsf(dx) * 30.0f;
             if (score <= best) continue;
             if (SvBlocked(nx, ny, hw, hh) || SvBlocked((cx + nx) * 0.5f, (cy + ny) * 0.5f, hw, hh)) continue;
             best = score; bx = nx; by = ny; bdy = dy;
@@ -4699,7 +4332,6 @@ static void SurvivalTick(void* self) {
     cooldown = 3;
 }
 
-// chay sau Player.Update: ResetEffects da xong nen gia tri giu den luot sau
 static void SurvivalPost(void* self) {
     if (!g_sv_ready || (!g_god_enabled && !g_mana_enabled && !g_def_enabled)) return;
     if (!self || self != GetLocalPlayer() || IsInGameMenu()) return;
@@ -4713,13 +4345,13 @@ static void SurvivalPost(void* self) {
         il2::f_field_set_value(self, g_sv_pl_immune, &on);
         if (g_sv_pl_imtime)  il2::f_field_set_value(self, g_sv_pl_imtime, &ticks);
         if (g_sv_pl_noblink) il2::f_field_set_value(self, g_sv_pl_noblink, &on);
-        void* cds = nullptr;                       // int[] hurtCooldowns (boss dung rieng)
+        void* cds = nullptr;
         if (g_sv_pl_hurtcd && ReadRef(self, g_sv_pl_hurtcd, &cds)) {
             int32_t len = *(int32_t*)((char*)cds + 0x18);
             int32_t* v = (int32_t*)((char*)cds + 0x20);
             for (int k = 0; k < len && k < 16; k++) v[k] = ticks;
         }
-        ReadI32(self, g_sv_pl_max, &maxl);         // bu ca mat mau do debuff
+        ReadI32(self, g_sv_pl_max, &maxl);
         if (maxl > 0) il2::f_field_set_value(self, g_sv_pl_life, &maxl);
     }
     if (g_mana_enabled && g_sv_pl_mana && g_sv_pl_manamax) {
@@ -4736,7 +4368,7 @@ static void SurvivalPost(void* self) {
 // ===== POWER: chay trong tick game =====
 static void *g_pw_wing, *g_pw_wingmax, *g_pw_rocket, *g_pw_rocketmax, *g_pw_left, *g_pw_right, *g_pw_up,
     *g_pw_down, *g_pw_jump, *g_pw_fall, *g_pw_vel, *g_pw_pos, *g_pw_potion, *g_pw_btype, *g_pw_btime,
-    *g_pw_dead, *g_pw_debuff, *g_pw_items, *g_pw_item_arr, *g_pw_item_pos, *g_pw_item_active,
+    *g_pw_dead, *g_pw_debuff,
     *g_pw_n_life, *g_pw_n_dmg, *g_pw_n_boss, *g_pw_n_friend;
 static volatile bool g_pw_ready = false;
 
@@ -4753,15 +4385,11 @@ static bool PowerAny() {
            g_freefly_enabled;
 }
 
-// goi tu luong ve; field nao thieu thi chi chuc nang do khong chay
 static void PowerInit() {
     if (g_pw_ready || !PowerAny()) return;
     if (!EspInitRuntime() || !g_main_class || !g_player_class || !g_npc_class) return;
     void* pc = g_player_class;
-    g_pw_blockrange = Field(pc, "blockRange");
     g_pw_maxminion = Field(pc, "maxMinions");  g_pw_maxturret = Field(pc, "maxTurrets");
-    g_pw_pick = Field(pc, "pickSpeed");        g_pw_tile = Field(pc, "tileSpeed");
-    g_pw_wall = Field(pc, "wallSpeed");
     g_pw_wing = Field(pc, "wingTime");         g_pw_wingmax = Field(pc, "wingTimeMax");
     g_pw_rocket = Field(pc, "rocketTime");     g_pw_rocketmax = Field(pc, "rocketTimeMax");
     g_pw_left = Field(pc, "controlLeft");      g_pw_right = Field(pc, "controlRight");
@@ -4777,13 +4405,6 @@ static void PowerInit() {
     if (g_sv_proj_cls && il2::f_array_class_get) {
         g_sv_proj_arr = il2::f_array_class_get(g_sv_proj_cls, 1);
         g_sv_projs = Field(g_main_class, "projectile");
-    }
-    void* wi = il2::find_class_any_image("Terraria", "WorldItem");
-    if (wi && il2::f_array_class_get) {
-        g_pw_item_arr = il2::f_array_class_get(wi, 1);
-        g_pw_items = Field(g_main_class, "item");
-        g_pw_item_pos = Field(wi, "position");
-        g_pw_item_active = Field(wi, "active");
     }
     EnsureSummonReady();
     g_pw_ready = true;
@@ -4813,7 +4434,6 @@ static bool ItemEspOn() {
     return false;
 }
 
-// goi tu tick game, 1 lan moi giay, quanh nhan vat
 static void ItemEspScan(void* self) {
     static int tick = 0;
     if (!ItemEspOn()) { g_mark_count = 0; return; }
@@ -4821,7 +4441,7 @@ static void ItemEspScan(void* self) {
     tick = 0;
     V2 me = {0.0f, 0.0f};
     if (!ReadF2(self, g_pw_pos, &me)) return;
-    auto getTile = (int32_t (*)(int32_t, int32_t, void*))(g_il2_base + 0x15EDEE8ULL);   // TileData.GetTileSafely
+    auto getTile = (int32_t (*)(int32_t, int32_t, void*))(g_il2_base + 0x15EDEE8ULL);
     auto active  = (uint8_t (*)(int32_t*, void*))(g_il2_base + 0x16DB5B8ULL);
     auto type    = (uint16_t (*)(int32_t*, void*))(g_il2_base + 0x16D8604ULL);
     auto frameX  = (int16_t (*)(int32_t*, void*))(g_il2_base + 0x16D8B60ULL);
@@ -4842,10 +4462,9 @@ static void ItemEspScan(void* self) {
             else if (ty == 187) { kind = 3; size = 3; }
             else if (ty == 219) { kind = 4; size = 3; }
             else if (ty == 238) kind = 5;
-            else if (ty == 752) kind = 6;   // Huge Dragon Egg (item 6142), 2x2
+            else if (ty == 752) kind = 6;
             if (kind < 0 || !item_toggles[kind]) continue;
             int fx = frameX(&h, nullptr), fy = frameY(&h, nullptr);
-            // chi lay o goc tren trai cua vat
             if (kind == 3) { if (fx != 918 || fy != 0) continue; }
             else if (fx % (18 * size) != 0 || fy % (18 * size) != 0) continue;
             float tw = (kind == 3 || kind == 4) ? 3.0f : 2.0f, th = (kind == 4) ? 3.0f : 2.0f;
@@ -4856,7 +4475,7 @@ static void ItemEspScan(void* self) {
 }
 
 // ===== HAO QUANG BAY (ve o luong ve): dai lua cong mem + khoi tim =====
-static float FxRand(int n) {   // so gia ngau nhien 0..1 on dinh theo n
+static float FxRand(int n) {
     float v = sinf((float)n * 12.9898f) * 43758.5453f;
     return v - floorf(v);
 }
@@ -4866,7 +4485,6 @@ static ImU32 FxAlpha(ImU32 col, float a) {
     return (col & ~IM_COL32_A_MASK) | ((ImU32)al << IM_COL32_A_SHIFT);
 }
 
-// dai mau doc theo duong cong: giua dam, hai mep trong suot, hai dau thu tron
 static void FxRibbon(ImDrawList* dl, const ImVec2* pts, int n, float width, ImU32 col, bool comet = false) {
     ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
     ImVec2 pc, pl, pr;
@@ -4876,7 +4494,7 @@ static void FxRibbon(ImDrawList* dl, const ImVec2* pts, int n, float width, ImU3
         ImVec2 a = pts[i > 0 ? i - 1 : i], b = pts[i < n - 1 ? i + 1 : i];
         float dx = b.x - a.x, dy = b.y - a.y, l = sqrtf(dx * dx + dy * dy);
         if (l < 0.001f) l = 1.0f;
-        float w = width * (comet ? powf(1.0f - u, 0.7f) * fminf(1.0f, 0.55f + u * 5.0f)   // vet: dau to, duoi nhon
+        float w = width * (comet ? powf(1.0f - u, 0.7f) * fminf(1.0f, 0.55f + u * 5.0f)
                                  : powf(fmaxf(0.0f, sinf(3.14159f * (0.08f + u * 0.92f))), 0.8f));
         ImVec2 c = pts[i], left(c.x - dy / l * w, c.y + dx / l * w), right(c.x + dy / l * w, c.y - dx / l * w);
         ImU32 cc = FxAlpha(col, comet ? powf(1.0f - u, 1.25f) * fminf(1.0f, 0.5f + u * 12.0f) : 1.0f - u * u), clear = col & ~IM_COL32_A_MASK;
@@ -4891,7 +4509,6 @@ static void FxRibbon(ImDrawList* dl, const ImVec2* pts, int n, float width, ImU3
     }
 }
 
-// cum khoi tron mem (tam dam, vien trong)
 static void FxPuff(ImDrawList* dl, ImVec2 c, float r, ImU32 col) {
     ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
     const int n = 14;
@@ -4933,7 +4550,7 @@ static void DrawFlyAura() {
     float vx = g_fly_vx, vy = g_fly_vy, speed = sqrtf(vx * vx + vy * vy);
     if (speed > 1.2f) {
         float nx = vx / speed, ny = vy / speed;
-        if (nx * dirx + ny * diry < 0.2f) {      // quay dau / be gat: doi ngay, vet moc lai tu ngan
+        if (nx * dirx + ny * diry < 0.2f) {
             dirx = nx; diry = ny; power *= 0.35f;
         } else {
             dirx += (nx - dirx) * fminf(1.0f, dt * 12.0f);
@@ -4950,15 +4567,15 @@ static void DrawFlyAura() {
         return ImVec2(c.x + (back.x * along + side.x * off) * k, c.y + (back.y * along + side.y * off) * k);
     };
 
-    // ===== vet gia toc: bam theo duong da bay, thuon nho va mo dan =====
+// ===== vet gia toc: bam theo duong da bay, thuon nho va mo dan =====
     {
         const int H = 90;
-        static ImVec2 hp[H];          // toa do the gioi, hp[0] moi nhat
+        static ImVec2 hp[H];
         static float ht[H];
         static int hn = 0;
         static float glow = 0.0f;
         ImVec2 now(g_fx_x, g_fx_y);
-        if (hn > 2) {                 // quay dau gap hoac dich chuyen: bo vet cu de khong bi gap khuc
+        if (hn > 2) {
             float ax = hp[0].x - hp[2].x, ay = hp[0].y - hp[2].y, bx = now.x - hp[0].x, by = now.y - hp[0].y;
             float al = sqrtf(ax * ax + ay * ay), bl = sqrtf(bx * bx + by * by);
             if (bl > 400.0f || (al > 4.0f && bl > 4.0f && (ax * bx + ay * by) / (al * bl) < -0.3f)) hn = 0;
@@ -4968,9 +4585,9 @@ static void DrawFlyAura() {
             hp[0] = now; ht[0] = tm;
             if (hn < H) hn++;
         }
-        while (hn > 0 && tm - ht[hn - 1] > 0.75f) hn--;          // diem qua cu tu bien mat
+        while (hn > 0 && tm - ht[hn - 1] > 0.75f) hn--;
         float fastness = fminf(1.0f, fmaxf(0.0f, (speed - 3.0f) / 9.0f));
-        glow += (fastness - glow) * fminf(1.0f, dt * 5.0f);       // hien va tat tu tu
+        glow += (fastness - glow) * fminf(1.0f, dt * 5.0f);
         if (hn > 3 && glow > 0.02f) {
             const int S = 36;
             ImVec2 path[S], smooth[S];
@@ -4980,28 +4597,26 @@ static void DrawFlyAura() {
                 seg[i] = sqrtf(dx * dx + dy * dy);
                 total += seg[i];
             }
-            // goc vet nam trong lua duoi (qua khoi ban chan), de lien voi hao quang
-            float skip = 36.0f + (42.0f + 30.0f * power) * 0.7f;    // bat dau trong lua duoi
-            float ax = back.x * power, ay = back.y * power - (1.0f - power);   // truc duoi hao quang
+            float skip = 36.0f + (42.0f + 30.0f * power) * 0.7f;
+            float ax = back.x * power, ay = back.y * power - (1.0f - power);
             float al = sqrtf(ax * ax + ay * ay);
             if (al < 0.01f) { ax = 0.0f; ay = -1.0f; al = 1.0f; }
             ax /= al; ay /= al;
             float usable = total - skip;
             int j = 1;
             float walked = 0.0f;
-            for (int i = 0; i < S; i++) {               // lay diem cach deu doc duong bay
+            for (int i = 0; i < S; i++) {
                 float want = skip + fmaxf(0.0f, usable) * i / (S - 1);
                 while (j < hn - 1 && walked + seg[j] < want) walked += seg[j++];
                 float u = seg[j] > 0.001f ? fminf(1.0f, (want - walked) / seg[j]) : 0.0f;
                 path[i] = ImVec2((hp[j - 1].x + (hp[j].x - hp[j - 1].x) * u - cam.x) * k,
                                  (hp[j - 1].y + (hp[j].y - hp[j - 1].y) * u - cam.y) * k);
-                // doan gan goc di theo truc hao quang, xa dan moi uon theo duong da bay
                 float w = fminf(1.0f, fmaxf(0.0f, (want - skip) / 170.0f));
                 w = w * w * (3.0f - 2.0f * w);
                 ImVec2 axis(c.x + ax * want * k, c.y + ay * want * k);
                 path[i] = ImVec2(axis.x + (path[i].x - axis.x) * w, axis.y + (path[i].y - axis.y) * w);
             }
-            for (int pass = 0; pass < 3 && usable > 12.0f; pass++) {      // lam muot cho khong co goc canh
+            for (int pass = 0; pass < 3 && usable > 12.0f; pass++) {
                 for (int i = 0; i < S; i++) {
                     ImVec2 l = path[i > 0 ? i - 1 : i], r = path[i < S - 1 ? i + 1 : i];
                     smooth[i] = ImVec2((l.x + path[i].x * 2.0f + r.x) * 0.25f, (l.y + path[i].y * 2.0f + r.y) * 0.25f);
@@ -5017,8 +4632,7 @@ static void DrawFlyAura() {
         }
     }
 
-    // khoi tim: sinh sau ban chan, troi lai va no to
-    spawn += dt * (speed > 1.2f ? 0.0f : 6.0f);      // bay thi khong de lai chuoi cham
+    spawn += dt * (speed > 1.2f ? 0.0f : 6.0f);
     while (spawn >= 1.0f) {
         spawn -= 1.0f;
         int s = next;
@@ -5041,7 +4655,6 @@ static void DrawFlyAura() {
         FxPuff(dl, ImVec2(q.x, q.y - r * 0.15f), r * 0.85f, IM_COL32(190, 160, 255, (int)(170 * (1.0f - u))));
     }
 
-    // cat canh: vung sang det va vong tron mem
     bool fast = speed > 4.0f;
     if (fast && !was_fast) { ring = 0.0f; ring_at = ImVec2(g_fx_x, g_fx_y + 18.0f); }
     was_fast = fast;
@@ -5068,22 +4681,21 @@ static void DrawFlyAura() {
             dl->AddPolyline(ov, 25, IM_COL32(215, 190, 255, (int)(200 * a)), 0, 3.0f * a * k);
         }
     }
-    // ===== lop lua om quanh nguoi =====
+// ===== lop lua om quanh nguoi =====
     const int N = 10;
     ImVec2 p[24];
-    // huong lua troi: dung yen thi boc len, bay thi cuon ra sau
     float fx = back.x * power, fy = back.y * power - (1.0f - power) * 1.0f;
     float fl = sqrtf(fx * fx + fy * fy);
     if (fl < 0.01f) { fx = 0.0f; fy = -1.0f; fl = 1.0f; }
     fx /= fl; fy /= fl;
-    float ra = 42.0f + 10.0f * power, rb = 41.0f;          // ban truc doc va ngang huong bay
-    auto shell = [&](float th, float grow) {               // diem tren elip quanh nguoi
+    float ra = 42.0f + 10.0f * power, rb = 41.0f;
+    auto shell = [&](float th, float grow) {
         float u = cosf(th) * (ra + grow), v = sinf(th) * (rb + grow);
         return ImVec2(c.x + (dirx * u + side.x * v) * k, c.y + (diry * u + side.y * v) * k);
     };
-    // ===== vo lua kieu Super Saiyan: ngon lua nhon chay doc than ve phia dinh =====
+// ===== vo lua kieu Super Saiyan: ngon lua nhon chay doc than ve phia dinh =====
     ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
-    ImVec2 up(fx, fy), lat(-fy, fx);                       // truc ngon lua va truc ngang
+    ImVec2 up(fx, fy), lat(-fy, fx);
     float pulse = 1.0f + 0.05f * sinf(tm * 17.0f);
     struct Coat { float size, tongues, speed, phase; ImU32 col; };
     const Coat coats[] = {
@@ -5092,14 +4704,13 @@ static void DrawFlyAura() {
         {0.80f, 8.0f,  5.9f, 0.71f, IM_COL32(230, 205, 255, 190)},
     };
     const int M = 96;
-    float height = 42.0f + 30.0f * power;                  // dinh lua vuon bao xa
+    float height = 42.0f + 30.0f * power;
     for (const auto& co : coats) {
         ImVec2 in[M + 1], mid[M + 1], out[M + 1];
         for (int i = 0; i <= M; i++) {
-            float th = -3.14159f + 6.28318f * (i % M) / M;  // 0 = huong dinh lua
+            float th = -3.14159f + 6.28318f * (i % M) / M;
             float cs = cosf(th), sn = sinf(th), top = fmaxf(0.0f, cs);
-            float side01 = fabsf(th) / 3.14159f;            // 0 o dinh, 1 o day
-            // rang cua di chuyen tu day len dinh
+            float side01 = fabsf(th) / 3.14159f;
             float s = side01 * co.tongues + tm * co.speed + co.phase + (th > 0.0f ? 0.43f : 0.0f);
             float saw = s - floorf(s);
             float tooth = powf(saw < 0.75f ? saw / 0.75f : (1.0f - saw) / 0.25f, 2.2f);
@@ -5111,14 +4722,14 @@ static void DrawFlyAura() {
             float ol = sqrtf(ex * ex + ey * ey);
             if (ol < 0.01f) ol = 1.0f;
             float nx = ex / ol, ny = ey / ol;
-            float tx = (nx * 0.45f + up.x * 0.9f) * tooth * amp * co.size;   // mui lua beo ve phia dinh
+            float tx = (nx * 0.45f + up.x * 0.9f) * tooth * amp * co.size;
             float ty = (ny * 0.45f + up.y * 0.9f) * tooth * amp * co.size;
             in[i]  = ImVec2(c.x + ex * 0.62f * k, c.y + ey * 0.62f * k);
             mid[i] = ImVec2(c.x + (ex + tx * 0.35f) * k, c.y + (ey + ty * 0.35f) * k);
             out[i] = ImVec2(c.x + (ex + tx + nx * 4.0f) * k, c.y + (ey + ty + ny * 4.0f) * k);
         }
         ImU32 clear = co.col & ~IM_COL32_A_MASK, soft = FxAlpha(co.col, 0.55f);
-        for (int i = 0; i < M; i++) {                      // trong suot o giua, dam o vien
+        for (int i = 0; i < M; i++) {
             dl->PrimReserve(12, 12);
             dl->PrimVtx(in[i], uv, clear); dl->PrimVtx(mid[i], uv, co.col); dl->PrimVtx(mid[i + 1], uv, co.col);
             dl->PrimVtx(in[i], uv, clear); dl->PrimVtx(mid[i + 1], uv, co.col); dl->PrimVtx(in[i + 1], uv, clear);
@@ -5128,7 +4739,6 @@ static void DrawFlyAura() {
         if (co.size > 0.9f && co.size < 1.2f)
             dl->AddPolyline(out, M, IM_COL32(215, 180, 255, 190), ImDrawFlags_Closed, 1.6f * k);
     }
-    // vet khi boc nhanh ben trong vo lua
     for (int i = 0; i < 8; i++) {
         float ph = fmodf(tm * (1.8f + FxRand(i + 30)) + FxRand(i), 1.0f);
         float off = (i < 4 ? -1.0f : 1.0f) * (22.0f + 16.0f * FxRand(i + 7)) * (1.0f - ph * 0.5f);
@@ -5140,7 +4750,6 @@ static void DrawFlyAura() {
         FxRibbon(dl, p, N, 2.4f * k, IM_COL32(240, 225, 255, (int)(230 * sinf(ph * 3.14159f))));
     }
 
-    // tia set: thinh thoang moi loe len o mot cho ngau nhien quanh nguoi
     static float bolt_wait = 1.0f, bolt_left = 0.0f;
     static int bolt_seed = 1;
     if (bolt_left > 0.0f) bolt_left -= dt;
@@ -5163,7 +4772,6 @@ static void DrawFlyAura() {
         }
     }
 
-    // tia sao
     for (int i = 0; i < 7; i++) {
         float ph = fmodf(tm * (0.8f + FxRand(i + 60)) + FxRand(i + 80), 1.0f);
         ImVec2 q = shell(FxRand(i + 100) * 6.28318f, 6.0f);
@@ -5172,11 +4780,10 @@ static void DrawFlyAura() {
     }
 }
 
-// goi tu luong ve: ve danh dau + bat thao tac giu tren ban do
 static void ItemEspAndMapInput() {
     ImGuiIO& io = ImGui::GetIO();
     DrawFlyAura();
-    if (g_buff_enabled && !IsInGameMenu()) {   // canh duoi, giua man hinh: khong vuong nut bam
+    if (g_buff_enabled && !IsInGameMenu()) {
         const char* s = "Full buff: activity";
         ImVec2 ts = ImGui::CalcTextSize(s);
         float k = 0.75f, fs = ImGui::GetFontSize() * k;
@@ -5188,7 +4795,7 @@ static void ItemEspAndMapInput() {
     if (g_mark_count > 0) {
         V2 cam = GetCam(), z = GetZoom();
         ImDrawList* dl = ImGui::GetBackgroundDrawList();
-        const ImU32 col = IM_COL32(60, 255, 140, 255);   // mau rieng cho moi vat pham
+        const ImU32 col = IM_COL32(60, 255, 140, 255);
         const ImVec2 from(io.DisplaySize.x * 0.5f, 0.0f);
         for (int i = 0; i < g_mark_count; i++) {
             const TileMark m = g_marks[i];
@@ -5212,17 +4819,15 @@ static void MapTeleport(void* self) {
     (void)self;
     if (!g_tp_pending || !g_il2_base) return;
     g_tp_pending = false;
-    ((void (*)(uint8_t, void*))(g_il2_base + 0x100C32CULL))(0, nullptr);              // set_mapFullscreen(false)
+    ((void (*)(uint8_t, void*))(g_il2_base + 0x100C32CULL))(0, nullptr);
 }
 
-// (tx, ty) = o gach game tinh tu dung diem cham tren ban do
 static void TeleportToTile(float tx, float ty) {
     void* self = GetLocalPlayer();
     if (!self || !g_pw_pos || !g_pw_vel || !(tx == tx) || !(ty == ty)) return;
     float maxX = ReadStaticI32Field(g_main_maxtilesx_field, 8400) * 16.0f - 700.0f;
     float maxY = ReadStaticI32Field(g_main_maxtilesy_field, 2400) * 16.0f - 700.0f;
     float cx = fminf(maxX, fmaxf(700.0f, tx * 16.0f)), cy = fminf(maxY, fmaxf(700.0f, ty * 16.0f));
-    // trung tuong: tim cho trong gan nhat theo vong tron lon dan
     if (SvBlocked(cx, cy, 10.0f, 21.0f)) {
         bool found = false;
         for (float r = 16.0f; r <= 960.0f && !found; r += 16.0f) {
@@ -5259,12 +4864,11 @@ static bool FreezeNpc(void* npc) {
     ReadU8(npc, g_pw_n_friend, &fri);
     if (g_pw_n_boss) ReadU8(npc, g_pw_n_boss, &boss);
     ReadI32(npc, g_pw_n_dmg, &dmg);
-    if (fri || (dmg <= 0 && !boss)) return false;      // khong dong bang dan lang, thu vat
+    if (fri || (dmg <= 0 && !boss)) return false;
     ReadI32(npc, f_who, &who);
     ReadI32(npc, f_type, &type);
     V2 pos = {0.0f, 0.0f}, zero = {0.0f, 0.0f};
     if (who < 0 || who > 200 || !ReadF2(npc, g_f_pos, &pos)) return false;
-    // slot moi hoac quai khac: ghi lai vi tri dung yen
     if (held_type[who] != type || fabsf(held[who].x - pos.x) > 48.0f || fabsf(held[who].y - pos.y) > 48.0f) {
         held_type[who] = type;
         held[who] = pos;
@@ -5275,7 +4879,6 @@ static bool FreezeNpc(void* npc) {
 }
 
 // ===== QUAI KHONG DE Y =====
-// cho AI thuong (khong phai boss) chay khi nguoi choi "tam thoi da chet" => khong duoi theo
 static bool IgnoredAI(void* npc, void* method) {
     if (!g_pw_ready || !g_pw_dead || !g_pw_n_friend || !g_pw_n_boss || !g_orig_npcai) return false;
     uint8_t fri = 0, boss = 0, dead = 0, on = 1;
@@ -5342,64 +4945,64 @@ static const char* const kHouseWalls[] = {
     ".................................",
     ".................................",
 };
-struct HouseItem { short item; signed char x, y, w, h, dir; };   // x, y = goc tren trai cua khung do vat
+struct HouseItem { short item; signed char x, y, w, h, dir; };
 static const HouseItem kHouseItems[] = {
-    {25, 2, 12, 1, 3, -1},   // WoodenDoor
-    {25, 9, 12, 1, 3, -1},   // WoodenDoor
-    {25, 16, 12, 1, 3, -1},   // WoodenDoor
-    {25, 23, 12, 1, 3, -1},   // WoodenDoor
-    {25, 30, 12, 1, 3, -1},   // WoodenDoor
-    {136, 5, 9, 1, 2, -1},   // ChainLantern
-    {337, 3, 9, 1, 3, -1},   // RedBanner
-    {34, 4, 13, 1, 2, 1},   // WoodenChair
-    {36, 5, 14, 2, 1, -1},   // WorkBench
-    {136, 12, 9, 1, 2, -1},   // ChainLantern
-    {337, 10, 9, 1, 3, -1},   // RedBanner
-    {34, 11, 13, 1, 2, 1},   // WoodenChair
-    {36, 12, 14, 2, 1, -1},   // WorkBench
-    {136, 19, 9, 1, 2, -1},   // ChainLantern
-    {337, 17, 9, 1, 3, -1},   // RedBanner
-    {34, 18, 13, 1, 2, 1},   // WoodenChair
-    {36, 19, 14, 2, 1, -1},   // WorkBench
-    {136, 26, 9, 1, 2, -1},   // ChainLantern
-    {337, 24, 9, 1, 3, -1},   // RedBanner
-    {34, 25, 13, 1, 2, 1},   // WoodenChair
-    {36, 26, 14, 2, 1, -1},   // WorkBench
-    {25, 2, 19, 1, 3, -1},   // WoodenDoor
-    {25, 9, 19, 1, 3, -1},   // WoodenDoor
-    {25, 16, 19, 1, 3, -1},   // WoodenDoor
-    {25, 23, 19, 1, 3, -1},   // WoodenDoor
-    {25, 30, 19, 1, 3, -1},   // WoodenDoor
-    {136, 5, 16, 1, 2, -1},   // ChainLantern
-    {337, 3, 16, 1, 3, -1},   // RedBanner
-    {34, 4, 20, 1, 2, 1},   // WoodenChair
-    {36, 5, 21, 2, 1, -1},   // WorkBench
-    {136, 12, 16, 1, 2, -1},   // ChainLantern
-    {337, 10, 16, 1, 3, -1},   // RedBanner
-    {34, 11, 20, 1, 2, 1},   // WoodenChair
-    {36, 12, 21, 2, 1, -1},   // WorkBench
-    {136, 19, 16, 1, 2, -1},   // ChainLantern
-    {337, 17, 16, 1, 3, -1},   // RedBanner
-    {34, 18, 20, 1, 2, 1},   // WoodenChair
-    {36, 19, 21, 2, 1, -1},   // WorkBench
-    {136, 26, 16, 1, 2, -1},   // ChainLantern
-    {337, 24, 16, 1, 3, -1},   // RedBanner
-    {34, 25, 20, 1, 2, 1},   // WoodenChair
-    {36, 26, 21, 2, 1, -1},   // WorkBench
-    {136, 0, 9, 1, 2, -1},   // ChainLantern
-    {136, 32, 9, 1, 2, -1},   // ChainLantern
+    {25, 2, 12, 1, 3, -1},
+    {25, 9, 12, 1, 3, -1},
+    {25, 16, 12, 1, 3, -1},
+    {25, 23, 12, 1, 3, -1},
+    {25, 30, 12, 1, 3, -1},
+    {136, 5, 9, 1, 2, -1},
+    {337, 3, 9, 1, 3, -1},
+    {34, 4, 13, 1, 2, 1},
+    {36, 5, 14, 2, 1, -1},
+    {136, 12, 9, 1, 2, -1},
+    {337, 10, 9, 1, 3, -1},
+    {34, 11, 13, 1, 2, 1},
+    {36, 12, 14, 2, 1, -1},
+    {136, 19, 9, 1, 2, -1},
+    {337, 17, 9, 1, 3, -1},
+    {34, 18, 13, 1, 2, 1},
+    {36, 19, 14, 2, 1, -1},
+    {136, 26, 9, 1, 2, -1},
+    {337, 24, 9, 1, 3, -1},
+    {34, 25, 13, 1, 2, 1},
+    {36, 26, 14, 2, 1, -1},
+    {25, 2, 19, 1, 3, -1},
+    {25, 9, 19, 1, 3, -1},
+    {25, 16, 19, 1, 3, -1},
+    {25, 23, 19, 1, 3, -1},
+    {25, 30, 19, 1, 3, -1},
+    {136, 5, 16, 1, 2, -1},
+    {337, 3, 16, 1, 3, -1},
+    {34, 4, 20, 1, 2, 1},
+    {36, 5, 21, 2, 1, -1},
+    {136, 12, 16, 1, 2, -1},
+    {337, 10, 16, 1, 3, -1},
+    {34, 11, 20, 1, 2, 1},
+    {36, 12, 21, 2, 1, -1},
+    {136, 19, 16, 1, 2, -1},
+    {337, 17, 16, 1, 3, -1},
+    {34, 18, 20, 1, 2, 1},
+    {36, 19, 21, 2, 1, -1},
+    {136, 26, 16, 1, 2, -1},
+    {337, 24, 16, 1, 3, -1},
+    {34, 25, 20, 1, 2, 1},
+    {36, 26, 21, 2, 1, -1},
+    {136, 0, 9, 1, 2, -1},
+    {136, 32, 9, 1, 2, -1},
 };
 static const int HOUSE_W = 33, HOUSE_H = 24;
 static const int HOUSE_ITEMS = (int)(sizeof(kHouseItems) / sizeof(kHouseItems[0]));
-static uint8_t g_house_blocked[HOUSE_H][HOUSE_W];    // 1: cho do dang bi vuong
-static uint8_t g_house_placed[HOUSE_H][HOUSE_W];     // 1 khoi, 2 tuong, 4 do vat
+static uint8_t g_house_blocked[HOUSE_H][HOUSE_W];
+static uint8_t g_house_placed[HOUSE_H][HOUSE_W];
 static int g_placed_x = 0, g_placed_y = 0;
 
 static int HouseTileId(char c) {
-    switch (c) { case 'H': return 312;                           // nua khoi mep mai
-    case 'G': return 38;  case 'T': return 30;  case 'Y': return 45;    // gach xam, go, gach vang
-    case 'M': return 357; case 'E': return 311;                          // cam thach, go Dynasty
-    case 'R': case '<': case '>': return 312;                            // ngoi do ('<' '>' vat)
+    switch (c) { case 'H': return 312;
+    case 'G': return 38;  case 'T': return 30;  case 'Y': return 45;
+    case 'M': return 357; case 'E': return 311;
+    case 'R': case '<': case '>': return 312;
     case 'F': return 19;  default: return -1;
     }
 }
@@ -5413,7 +5016,6 @@ static int WallAt(int32_t x, int32_t y) {
     int32_t h = ((int32_t (*)(int32_t, int32_t, void*))(g_il2_base + 0x15EDEE8ULL))(x, y, nullptr);
     return ((uint16_t (*)(int32_t*, void*))(g_il2_base + 0x16D8758ULL))(&h, nullptr);
 }
-// co cay, hoa, day leo, chum nho: duoc don tu dong truoc khi xay
 static bool IsSmallPlant(int ty) {
     static const int plants[] = {3, 20, 24, 52, 61, 62, 71, 73, 74, 82, 83, 84, 110, 113, 115, 185, 186, 187, 201, 205, 233, 324, 637};
     for (int v : plants) if (v == ty) return true;
@@ -5426,7 +5028,6 @@ static bool CellWanted(int i, int j) {
     return false;
 }
 
-// o gach (createTile) va kieu dang (placeStyle) cua mot vat pham, doc tu ContentSamples
 static bool ItemPlaceInfo(int32_t id, int32_t* tile, int32_t* style) {
     static void *f_dict = nullptr, *f_tile = nullptr, *f_style = nullptr;
     if (!g_item_class) return false;
@@ -5453,60 +5054,62 @@ static bool ItemPlaceInfo(int32_t id, int32_t* tile, int32_t* style) {
     return false;
 }
 
-// do vat nam dung het khung cua no chua
 static bool ItemExact(const HouseItem& it, int tile) {
     for (int j = 0; j < it.h; j++)
         for (int i = 0; i < it.w; i++) {
             int ty = TileTypeAt(g_placed_x + it.x + i, g_placed_y + it.y + j);
-            if (ty != tile && !(tile == 10 && ty == 11)) return false;   // 11 = cua dang mo
+            if (ty != tile && !(tile == 10 && ty == 11)) return false;
         }
     return true;
 }
 
-// thu tung diem neo; dat lech thi go ra va thu diem khac
-// dat DUNG 1 LAN tai diem neo cua tung loai; khong dat thu roi pha (do vat bi pha se rot ra)
 static bool PlaceHouseItem(const HouseItem& it) {
     int32_t tile = -1, style = 0;
     if (!ItemPlaceInfo(it.item, &tile, &style)) return false;
     if (ItemExact(it, tile)) return true;
     int x = g_placed_x + it.x, top = g_placed_y + it.y;
-    for (int j = 0; j < it.h; j++)                         // khung da co gi do => khong dat them
+    for (int j = 0; j < it.h; j++)
         for (int i = 0; i < it.w; i++)
             if (TileTypeAt(x + i, top + j) >= 0) return false;
     auto object = (uint8_t (*)(int32_t, int32_t, int32_t, uint8_t, int32_t, int32_t, int32_t, int32_t, void*))(g_il2_base + 0x184517CULL);
     auto single = (uint8_t (*)(int32_t, int32_t, int32_t, uint8_t, uint8_t, int32_t, int32_t, void*))(g_il2_base + 0x1718364ULL);
-    if (tile == 10)                                                                       // cua: WorldGen.PlaceDoor, o giua
+    if (tile == 10)
         ((uint8_t (*)(int32_t, int32_t, uint16_t, int32_t, void*))(g_il2_base + 0x17C7244ULL))(x, top + 1, 10, style, nullptr);
-    else if (tile == 15) object(x, top + it.h - 1, tile, 1, style, 0, -1, it.dir, nullptr);   // ghe: o duoi
-    else object(x, top, tile, 1, style, 0, -1, it.dir, nullptr);          // den, rem, ban che tao: o tren trai
+    else if (tile == 15) object(x, top + it.h - 1, tile, 1, style, 0, -1, it.dir, nullptr);
+    else object(x, top, tile, 1, style, 0, -1, it.dir, nullptr);
     return ItemExact(it, tile);
 }
 
-// goi moi tick game
 static void BuildTickRun();
 static void BuildTick() {
     BuildTickRun();
     g_no_drops = false;
 }
 // ===== DAU TRUONG: 3 tang san gach dai =====
-static const int ARENA_GAP = 10, ARENA_H = 2 * ARENA_GAP + 1, ARENA_MAX = 300;
+static const int ARENA_GAP_MIN = 6, ARENA_GAP_MAX = 18, ARENA_MAX = 300;
+static int ArenaGap() {
+    return g_arena_gap < ARENA_GAP_MIN ? ARENA_GAP_MIN : (g_arena_gap > ARENA_GAP_MAX ? ARENA_GAP_MAX : g_arena_gap);
+}
+static int ArenaH(int gap) { return 2 * gap + 1; }
 static void ArenaTick(void* me, int cmd) {
     static uint8_t placed[3][ARENA_MAX];
-    static int cursor = 0, len = 0, ax = 0, ay = 0, missing = 0;
+    static int cursor = 0, len = 0, gap = 10, ax = 0, ay = 0, missing = 0;
     static bool building = false;
     int mx = ReadStaticI32Field(g_main_maxtilesx_field, 8400), my = ReadStaticI32Field(g_main_maxtilesy_field, 2400);
     auto inside = [&](int x, int y) { return x >= 10 && y >= 10 && x < mx - 10 && y < my - 10; };
     if (cmd == 1 && !building) {
         V2 pos = {0.0f, 0.0f};
         if (g_player_pos_field && ReadF2(me, g_player_pos_field, &pos)) {
+            const int cur_gap = ArenaGap();
             g_build_x = (int)(pos.x / 16.0f) - g_arena_len / 2;
-            g_build_y = (int)((pos.y + 42.0f) / 16.0f) - ARENA_H - 2;    // tang duoi cach dat 3 o
+            g_build_y = (int)((pos.y + 42.0f) / 16.0f) - ArenaH(cur_gap) - 2;
             g_build_preview = true;
             g_build_can_undo = false;
         }
     } else if (cmd == 2 && g_build_preview && !building) {
         building = true; cursor = missing = 0;
         len = g_arena_len < 50 ? 50 : (g_arena_len > ARENA_MAX ? ARENA_MAX : g_arena_len);
+        gap = ArenaGap();
         ax = g_build_x; ay = g_build_y;
         memset(placed, 0, sizeof(placed));
         g_build_preview = false;
@@ -5515,17 +5118,17 @@ static void ArenaTick(void* me, int cmd) {
         auto kill = (void (*)(int32_t, int32_t, uint8_t, uint8_t, uint8_t, void*))(g_il2_base + 0x1733398ULL);
         for (int r = 0; r < 3; r++)
             for (int i = 0; i < ARENA_MAX; i++)
-                if (placed[r][i]) kill(ax + i, ay + r * ARENA_GAP, 0, 0, 1, nullptr);
+                if (placed[r][i]) kill(ax + i, ay + r * gap, 0, 0, 1, nullptr);
         g_build_can_undo = false;
     }
-    g_build_blocked = 0;                                // o da co gach thi bo qua, khong chan viec xay
+    g_build_blocked = 0;
     if (building) {
         static const int items[4] = {4416, 1384, 1385, 1386};  // StonePlatform, Blue / Pink / Green BrickPlatform
         int32_t tile = 19, style = 0;
         if (!ItemPlaceInfo(items[g_arena_kind & 3], &tile, &style)) { tile = 19; style = 0; }
         auto place = (uint8_t (*)(int32_t, int32_t, int32_t, uint8_t, uint8_t, int32_t, int32_t, void*))(g_il2_base + 0x1718364ULL);
         for (int budget = 30; budget > 0 && cursor < 3 * len; budget--, cursor++) {
-            int r = cursor / len, i = cursor % len, x = ax + i, y = ay + r * ARENA_GAP;
+            int r = cursor / len, i = cursor % len, x = ax + i, y = ay + r * gap;
             if (!inside(x, y) || TileTypeAt(x, y) >= 0) { missing++; continue; }
             place(x, y, tile, 1, 0, -1, style, nullptr);
             if (TileTypeAt(x, y) == tile) placed[r][i] = 1;
@@ -5546,13 +5149,13 @@ static void BuildTickRun() {
     auto killWall = (void (*)(int32_t, int32_t, uint8_t, void*))(g_il2_base + 0x1888040ULL);
     int cmd = g_build_cmd;
     g_build_cmd = 0;
-    g_no_drops = building || cmd == 2 || cmd == 3;   // xay va go khong sinh do roi
+    g_no_drops = building || cmd == 2 || cmd == 3;
     if (g_build_mode == 1) {
         if (cmd == 2 || cmd == 3 || g_build_left) g_no_drops = true;
         ArenaTick(me, cmd);
         return;
     }
-    if (cmd == 1 && !building) {                       // day nha nam ngay TREN mat dat, ben phai nhan vat
+    if (cmd == 1 && !building) {
         V2 pos = {0.0f, 0.0f};
         if (g_player_pos_field && ReadF2(me, g_player_pos_field, &pos)) {
             g_build_x = (int)(pos.x / 16.0f) + 3;
@@ -5567,11 +5170,11 @@ static void BuildTickRun() {
         memset(g_house_placed, 0, sizeof(g_house_placed));
         g_build_preview = false;
         g_build_can_undo = false;
-        for (int j = 0; j < HOUSE_H; j++)              // don co cay
+        for (int j = 0; j < HOUSE_H; j++)
             for (int i = 0; i < HOUSE_W; i++)
                 if (CellWanted(i, j) && IsSmallPlant(TileTypeAt(g_placed_x + i, g_placed_y + j)))
                     killTile(g_placed_x + i, g_placed_y + j, 0, 0, 1, nullptr);
-    } else if (cmd == 3 && g_build_can_undo && !building) {   // go do vat truoc, roi khoi, roi tuong
+    } else if (cmd == 3 && g_build_can_undo && !building) {
         for (int want : {4, 1})
             for (int j = 0; j < HOUSE_H; j++)
                 for (int i = 0; i < HOUSE_W; i++)
@@ -5582,7 +5185,7 @@ static void BuildTickRun() {
         g_build_can_undo = false;
     }
 
-    if (g_build_preview && --mask_wait <= 0) {         // danh dau o bi vuong
+    if (g_build_preview && --mask_wait <= 0) {
         mask_wait = 8;
         int count = 0;
         for (int j = 0; j < HOUSE_H; j++)
@@ -5603,12 +5206,11 @@ static void BuildTickRun() {
     }
     if (!building) return;
 
-    // moi vong: 0 tuong, 1 khoi dac, 2 san go, 3 do vat. Lam 3 vong de bu cho nao con thieu
     auto placeTile = (uint8_t (*)(int32_t, int32_t, int32_t, uint8_t, uint8_t, int32_t, int32_t, void*))(g_il2_base + 0x1718364ULL);
     auto placeWall = (void (*)(int32_t, int32_t, int32_t, uint8_t, void*))(g_il2_base + 0x18D5E58ULL);
     if (stage < 3) {
         for (int budget = 45; budget > 0 && cursor < HOUSE_W * HOUSE_H; cursor++) {
-            int i = cursor % HOUSE_W, j = HOUSE_H - 1 - cursor / HOUSE_W;   // tu duoi len
+            int i = cursor % HOUSE_W, j = HOUSE_H - 1 - cursor / HOUSE_W;
             char c = kHouseTiles[j][i], wc = kHouseWalls[j][i];
             int x = g_placed_x + i, y = g_placed_y + j;
             if (stage == 0 && wc != '.' && WallAt(x, y) != HouseWallId(wc)) {
@@ -5622,8 +5224,8 @@ static void BuildTickRun() {
                 if (TileTypeAt(x, y) < 0) placeTile(x, y, HouseTileId(c), 1, 0, -1, 0, nullptr);
                 if (TileTypeAt(x, y) == HouseTileId(c)) {
                     g_house_placed[j][i] |= 1;
-                    if (c == 'H') ((uint8_t (*)(int32_t, int32_t, void*))(g_il2_base + 0x18FAC98ULL))(x, y, nullptr);   // PoundTile
-                    if (c == '<' || c == '>')                        // vat mep mai
+                    if (c == 'H') ((uint8_t (*)(int32_t, int32_t, void*))(g_il2_base + 0x18FAC98ULL))(x, y, nullptr);
+                    if (c == '<' || c == '>')
                         ((uint8_t (*)(int32_t, int32_t, int32_t, uint8_t, uint8_t, void*))(g_il2_base + 0x17447E8ULL))
                             (x, y, c == '<' ? 2 : 1, 1, 1, nullptr);
                 }
@@ -5632,7 +5234,7 @@ static void BuildTickRun() {
             }
         }
         if (cursor >= HOUSE_W * HOUSE_H) { cursor = 0; stage++; }
-    } else if (cursor < HOUSE_ITEMS) {                 // moi tick 1 mon
+    } else if (cursor < HOUSE_ITEMS) {
         const HouseItem& it = kHouseItems[cursor++];
         if (PlaceHouseItem(it)) {
             for (int j = 0; j < it.h; j++)
@@ -5662,18 +5264,17 @@ static int TileTypeAt(int32_t x, int32_t y) {
 static int VeinOreAt(int32_t x, int32_t y) {
     static const int ores[] = {6,7,8,9,22,37,56,58,63,64,65,66,67,68,107,108,111,166,167,168,169,
                                204,211,221,222,223,408,
-                               123,224,404};   // silt, slush, hoa thach (56 = hac dien thach)
+                               123,224,404};
     int ty = TileTypeAt(x, y);
     for (int o : ores) if (o == ty) return ty;
     return -1;
 }
 
-// pha ca mach lien ke (8 huong), toi da 200 o
 static void VeinMine(int32_t x, int32_t y, int ore) {
     int32_t qx[201], qy[201];
     int head = 0, tail = 1;
     qx[0] = x; qy[0] = y;
-    auto kill = (void (*)(int32_t, int32_t, uint8_t, uint8_t, uint8_t, void*))(g_il2_base + 0x1733398ULL);  // WorldGen.KillTile
+    auto kill = (void (*)(int32_t, int32_t, uint8_t, uint8_t, uint8_t, void*))(g_il2_base + 0x1733398ULL);
     while (head < tail) {
         int32_t cx = qx[head], cy = qy[head++];
         for (int dx = -1; dx <= 1; dx++)
@@ -5681,7 +5282,7 @@ static void VeinMine(int32_t x, int32_t y, int ore) {
                 int32_t nx = cx + dx, ny = cy + dy;
                 if (tail >= 201 || TileTypeAt(nx, ny) != ore) continue;
                 kill(nx, ny, 0, 0, 0, nullptr);
-                if (TileTypeAt(nx, ny) == ore) continue;   // game khong cho pha (vd. do quang duoi ruong)
+                if (TileTypeAt(nx, ny) == ore) continue;
                 qx[tail] = nx; qy[tail++] = ny;
             }
     }
@@ -5704,7 +5305,7 @@ static void AutoFish(void* self) {
     void* held = ((void* (*)(void*, void*))(g_il2_base + 0x13198A0ULL))(self, nullptr);
     int32_t pole = 0, me = 0;
     if (held) ReadI32(held, f_pole, &pole);
-    if (pole <= 0) { fishing = false; return; }        // doi do = dung cau
+    if (pole <= 0) { fishing = false; return; }
     ReadI32(self, f_who, &me);
     void* arr = nullptr; void* data = nullptr; int len = 0;
     il2::f_field_static_get(g_sv_projs, &arr);
@@ -5721,7 +5322,7 @@ static void AutoFish(void* self) {
         have = true;
         if (ai[0] == 0.0f && ai[1] < 0.0f) bite = true;
     }
-    if (have) { fishing = true; recast = 45; }         // nguoi choi tu quang lan dau
+    if (have) { fishing = true; recast = 45; }
     if (wait > 0) { wait--; return; }
     bool press = false;
     if (have && bite) { press = true; wait = 10; }
@@ -5737,7 +5338,6 @@ static void AutoFish(void* self) {
 }
 
 // ===== TU DANH =====
-// chi duoc goi khi aimbot dang co muc tieu (nhin thay duoc) va da xoay chuot toi do
 static void AutoAttack(void* self) {
     static void *f_dmg, *f_pick, *f_axe, *f_ham, *f_pole, *f_use, *f_rel;
     if (!g_il2_base || !g_item_class || !g_player_class || self != GetLocalPlayer()) return;
@@ -5754,7 +5354,7 @@ static void AutoAttack(void* self) {
     int32_t dmg = 0, pick = 0, axe = 0, ham = 0, pole = 0, w = 20, h = 42;
     ReadI32(held, f_dmg, &dmg);  ReadI32(held, f_pick, &pick);  ReadI32(held, f_axe, &axe);
     ReadI32(held, f_ham, &ham);  ReadI32(held, f_pole, &pole);
-    if (dmg <= 0 || pick > 0 || axe > 0 || ham > 0 || pole > 0) return;   // chi vu khi
+    if (dmg <= 0 || pick > 0 || axe > 0 || ham > 0 || pole > 0) return;
     V2 me = {0.0f, 0.0f};
     if (!ReadF2(self, g_player_pos_field, &me)) return;
     if (g_player_width_field)  ReadI32(self, g_player_width_field, &w);
@@ -5768,7 +5368,6 @@ static void AutoAttack(void* self) {
 }
 
 // ===== DAO DIEN RONG =====
-// moi o duoc dao lien tiep toi khi vo, khong phu thuoc bo dem sat thuong cua game
 static void AreaMine(void* self, int32_t x, int32_t y, int32_t power, int32_t dmg, void* method) {
     if (!g_orig_pick) return;
     int n = g_area_size < 2 ? 2 : (g_area_size > 10 ? 10 : g_area_size);
@@ -5781,7 +5380,6 @@ static void AreaMine(void* self, int32_t x, int32_t y, int32_t power, int32_t dm
         }
 }
 
-// o giua da vo (dao nhanh) thi game khong goi PickTile nua: tu dao vung quanh con tro
 static void AreaAtCursor(void* self) {
     static void *f_pick = nullptr, *f_use = nullptr;
     static int wait = 0;
@@ -5807,7 +5405,6 @@ static void AreaAtCursor(void* self) {
 }
 
 // ===== ITEM =====
-// lam cac nut trong tab Item (tren luong game) va giu so luong do tieu hao
 static void BuildWeaponNames() {
     static void* f_dict = nullptr;
     if (!g_il2_base || !g_item_class) return;
@@ -5824,14 +5421,14 @@ static void BuildWeaponNames() {
     uint8_t* entries = *(uint8_t**)(dict + 0x18);
     int32_t count = *(int32_t*)(dict + 0x20);
     if (!entries || count <= 0 || count > *(int32_t*)(entries + 0x18)) return;
-    auto name = (uint8_t* (*)(int32_t, void*))(g_il2_base + 0x1603F0CULL);   // Lang.GetItemNameValue
+    auto name = (uint8_t* (*)(int32_t, void*))(g_il2_base + 0x1603F0CULL);
     int n = 0;
     for (int i = 0; i < count && n < 7000; i++) {
-        uint8_t* e = entries + 0x20 + i * 24;             // hash, next, key, value
+        uint8_t* e = entries + 0x20 + i * 24;
         int32_t id = *(int32_t*)(e + 8);
         void* item = *(void**)(e + 16);
         if (!item || id <= 0) continue;
-        uint8_t* s = name(id, nullptr);                   // il2cpp string: dai o 0x10, UTF-16 o 0x14
+        uint8_t* s = name(id, nullptr);  // il2cpp string: dai o 0x10, UTF-16 o 0x14
         if (!s) continue;
         int32_t len = *(int32_t*)(s + 0x10);
         const uint16_t* c = (const uint16_t*)(s + 0x14);
@@ -5845,7 +5442,6 @@ static void BuildWeaponNames() {
     g_wcount = n;
 }
 
-// prefix xin nhat theo loai vu khi; phu kien khong dong vao
 static void BestReforge(void* held) {
     static void *f_acc, *f_melee, *f_ranged, *f_magic, *f_summon, *f_nomelee;
     if (!f_acc) {
@@ -5858,18 +5454,17 @@ static void BestReforge(void* held) {
     ReadU8(held, f_acc, &acc);     ReadU8(held, f_melee, &melee);   ReadU8(held, f_ranged, &ranged);
     ReadU8(held, f_magic, &magic); ReadU8(held, f_summon, &summon); ReadU8(held, f_nomelee, &nomelee);
     if (acc) return;
-    int best = 59;                                   // Godly
-    if (melee && !nomelee) best = 81;                // Legendary
-    else if (ranged) best = 82;                      // Unreal
-    else if (magic) best = 83;                       // Mythical
-    else if (summon) best = 57;                      // Ruthless
+    int best = 59;
+    if (melee && !nomelee) best = 81;
+    else if (ranged) best = 82;
+    else if (magic) best = 83;
+    else if (summon) best = 57;
     auto reset = (void (*)(void*, void*))(g_il2_base + 0xF59794ULL);
     auto prefix = (uint8_t (*)(void*, int32_t, void*))(g_il2_base + 0xF54A48ULL);
     reset(held, nullptr);
     if (!prefix(held, best, nullptr)) { reset(held, nullptr); prefix(held, 59, nullptr); }
 }
 
-// ban phim dien thoai qua UnityEngine.TouchScreenKeyboard (chi goi tren luong game)
 static void KeyboardTick() {
     static void* kb = nullptr;
     static intptr_t handle = 0;
@@ -5890,12 +5485,12 @@ static void KeyboardTick() {
             auto open = (void* (*)(void*, int32_t, uint8_t, uint8_t, uint8_t, uint8_t, void*, int32_t, void*))
                         (g_il2_base + 0x27786E4ULL);
             kb = open(il2::f_string_new(g_query), 0, 0, 0, 0, 0, il2::f_string_new("Item name"), 40, nullptr);
-            if (kb) handle = gc_new(kb, 0);               // giu doi tuong khoi bi GC
+            if (kb) handle = gc_new(kb, 0);
             snprintf(last, sizeof(last), "%s", g_query);
         }
     }
     if (!kb) { g_kb_close = false; return; }
-    void* str = ((void* (*)(void*, void*))(g_il2_base + 0x27787A4ULL))(kb, nullptr);   // get_text
+    void* str = ((void* (*)(void*, void*))(g_il2_base + 0x27787A4ULL))(kb, nullptr);
     if (str) {
         int len = il2::f_string_len(str);
         const char16_t* c = il2::f_string_chars(str);
@@ -5904,13 +5499,13 @@ static void KeyboardTick() {
         for (int i = 0; i < len && w < 40; i++)
             if (c[i] >= 32 && c[i] < 127) now[w++] = (char)c[i];
         now[w] = 0;
-        if (!g_kb_close && strcmp(now, last)) {           // nguoi choi vua go
+        if (!g_kb_close && strcmp(now, last)) {
             strcpy(last, now);
             strcpy(g_query, now);
             g_query_id = 0;
         }
     }
-    int status = ((int32_t (*)(void*, void*))(g_il2_base + 0x27788E0ULL))(kb, nullptr);   // 0 = dang hien
+    int status = ((int32_t (*)(void*, void*))(g_il2_base + 0x27788E0ULL))(kb, nullptr);
     if (g_kb_close || status != 0) {
         if (status == 0) ((void (*)(void*, uint8_t, void*))(g_il2_base + 0x277889CULL))(kb, 0, nullptr);
         gc_free(handle);
@@ -5919,7 +5514,6 @@ static void KeyboardTick() {
     }
 }
 
-// ban moi thu o o 10..49 (giu hang nhanh, do da khoa sao, tien) bang ham ban cua game
 static void SellInventory(void* self) {
     static void *f_type, *f_value, *f_fav;
     if (!g_il2_base || !g_item_class || !g_player_inventory_field) return;
@@ -5930,8 +5524,8 @@ static void SellInventory(void* self) {
     void* arr = nullptr; void* data = nullptr; int len = 0;
     il2::f_field_get_value(self, g_player_inventory_field, &arr);
     if (!f_type || !f_value || !f_fav || !arr || !ReadArrayHeader(arr, g_item_arr_class, &data, &len)) return;
-    auto sell = (uint8_t (*)(void*, void*, int32_t, void*))(g_il2_base + 0x139DC00ULL);   // Player.SellItem
-    auto air = (void (*)(void*, void*))(g_il2_base + 0xF58238ULL);                        // Item.TurnToAir
+    auto sell = (uint8_t (*)(void*, void*, int32_t, void*))(g_il2_base + 0x139DC00ULL);
+    auto air = (void (*)(void*, void*))(g_il2_base + 0xF58238ULL);
     for (int i = 10; i < 50 && i < len; i++) {
         void* item = ((void**)data)[i];
         int32_t type = 0, value = 0;
@@ -5943,7 +5537,6 @@ static void SellInventory(void* self) {
     }
 }
 
-// Player.UpdateEquips: ap chi so cho phu kien dat o o trang tri (13..19)
 typedef void (*EquipFn)(void*, int32_t, void*);
 static EquipFn g_orig_equips = nullptr;
 static void** EquipsOrigSlot() { return (void**)&g_orig_equips; }
@@ -5965,8 +5558,8 @@ static void hook_UpdateEquips(void* self, int32_t i, void* method) {
         int32_t type = 0, def = 0, total = 0;
         uint8_t acc = 0;
         if (!item || !ReadI32(item, f_type, &type) || type <= 0 || !ReadU8(item, f_acc, &acc) || !acc) continue;
-        ((void (*)(void*, void*, void*))(g_il2_base + 0x133E5F8ULL))(self, item, nullptr);                    // GrantPrefixBenefits
-        ((void (*)(void*, int32_t, void*, void*))(g_il2_base + 0x13405D4ULL))(self, s - 10, item, nullptr);   // ApplyEquipFunctional
+        ((void (*)(void*, void*, void*))(g_il2_base + 0x133E5F8ULL))(self, item, nullptr);
+        ((void (*)(void*, int32_t, void*, void*))(g_il2_base + 0x13405D4ULL))(self, s - 10, item, nullptr);
         if (f_def && f_stat && ReadI32(item, f_def, &def) && def > 0 && ReadI32(self, f_stat, &total)) {
             total += def;
             il2::f_field_set_value(self, f_stat, &total);
@@ -6000,9 +5593,9 @@ static void* ItemBeforeUse(void* self, int32_t* stack) {
         uint8_t acc = 0;
         if (!f_isacc) f_isacc = Field(g_item_class, "accessory");
         if (f_isacc) ReadU8(held, f_isacc, &acc);
-        if (!acc) return nullptr;                                 // Warding... chi cho phu kien
-        ((void (*)(void*, void*))(g_il2_base + 0xF59794ULL))(held, nullptr);                       // ResetPrefix
-        ((uint8_t (*)(void*, int32_t, void*))(g_il2_base + 0xF54A48ULL))(held, g_item_arg, nullptr);  // Prefix
+        if (!acc) return nullptr;
+        ((void (*)(void*, void*))(g_il2_base + 0xF59794ULL))(held, nullptr);
+        ((uint8_t (*)(void*, int32_t, void*))(g_il2_base + 0xF54A48ULL))(held, g_item_arg, nullptr);
     } else if (action == 6) {
         BestReforge(held);
     } else if (action == 3) {
@@ -6022,7 +5615,7 @@ static void* ItemBeforeUse(void* self, int32_t* stack) {
     ReadU8(held, f_cons, &cons);
     if (!g_keep_enabled || !cons) return nullptr;
     *stack = have;
-    int32_t spare = have + 1;          // du 1 cai de mon cuoi khong bi xoa
+    int32_t spare = have + 1;
     il2::f_field_set_value(held, f_stack, &spare);
     return held;
 }
@@ -6063,7 +5656,6 @@ static void FastAttack(void* self) {
     }
 }
 
-// loai dan bay binh thuong (khong phai minion, moc, giao, yoyo, phao cau, vu khi cam tay)
 static bool SpecialAi(int ai) {
     return ai == 7 || ai == 15 || ai == 19 || ai == 20 || ai == 26 || ai == 61 || ai == 62 || ai == 66 ||
            ai == 67 || ai == 75 || ai == 99;
@@ -6110,9 +5702,7 @@ static void ExtraTick(void* self) {
     V2 vel = {0.0f, 0.0f};
     if (ReadF2(self, f_vel, &vel)) {
         bool change = false;
-        // bam nhay giua khong trung = nhay tiep
         if (g_jump_enabled && jump && !pj && fabsf(vel.y) > 0.05f) { vel.y = -8.5f; change = true; }
-        // gat nhanh 2 lan sang trai / phai = luot
         if (since_l < 99) since_l++;
         if (since_r < 99) since_r++;
         if (left && !pl) { if (g_dash_enabled && since_l < 18) { vel.x = -18.0f; change = true; } since_l = 0; }
@@ -6142,7 +5732,6 @@ static void ExtraTick(void* self) {
         }
     }
 
-    // hut mau: hoi 5% luong mau quai bi mat do minh danh
     static int32_t prev_life[201], prev_type[201];
     static float heal = 0.0f;
     arr = nullptr;
@@ -6188,7 +5777,6 @@ static void HomingTick(void* self) {
     if (!f_act || !f_pos || !f_vel || !f_fri || !f_own || !f_ai || !f_dmg || !f_minion || !f_sentry ||
         !f_bob || !f_w || !f_h || !f_who) return;
 
-    // gom quai co the ban
     static float ex[200], ey[200];
     int ne = 0;
     void* arr = nullptr; void* data = nullptr; int len = 0;
@@ -6223,7 +5811,6 @@ static void HomingTick(void* self) {
         if (!fri || own != me) continue;
         ReadU8(o, f_minion, &minion); ReadU8(o, f_sentry, &sentry); ReadU8(o, f_bob, &bob);
         ReadI32(o, f_ai, &ai); ReadI32(o, f_dmg, &dmg);
-        // bo minion, phao, phao cau, moc, giao, yoyo, xich, vu khi cam tay
         if (minion || sentry || bob || dmg <= 0 || ai == 7 || ai == 15 || ai == 19 || ai == 20 || ai == 26 ||
             ai == 62 || ai == 66 || ai == 67 || ai == 75 || ai == 99) continue;
         V2 pos = {0.0f, 0.0f}, vel = {0.0f, 0.0f};
@@ -6240,7 +5827,7 @@ static void HomingTick(void* self) {
         if (pick < 0 || (!g_aim_wall && !g_pierce_enabled && !AimRayClear(cx, cy, ex[pick], ey[pick]))) continue;
         float dx = ex[pick] - cx, dy = ey[pick] - cy, d = sqrtf(dx * dx + dy * dy);
         if (d < 1.0f) continue;
-        float k = d < 160.0f ? 0.6f : 0.25f;          // cang gan be lai cang gat
+        float k = d < 160.0f ? 0.6f : 0.25f;
         float vx = vel.x / sp * (1.0f - k) + dx / d * k, vy = vel.y / sp * (1.0f - k) + dy / d * k;
         float vl = sqrtf(vx * vx + vy * vy);
         if (vl < 0.001f) { vx = dx / d; vy = dy / d; vl = 1.0f; }
@@ -6262,7 +5849,7 @@ static void FellTree(void* self) {
     void* held = ((void* (*)(void*, void*))(g_il2_base + 0x13198A0ULL))(self, nullptr);
     int32_t axe = 0;
     if (!held || !ReadI32(held, f_axe, &axe) || axe <= 0) return;
-    int32_t x = ((int32_t (*)(void*))(g_il2_base + 0x1317EB0ULL))(nullptr);   // Player.tileTargetX
+    int32_t x = ((int32_t (*)(void*))(g_il2_base + 0x1317EB0ULL))(nullptr);
     int32_t y = ((int32_t (*)(void*))(g_il2_base + 0x1317F5CULL))(nullptr);
     V2 me = {0.0f, 0.0f};
     if (!ReadF2(self, g_player_pos_field, &me)) return;
@@ -6272,7 +5859,7 @@ static void FellTree(void* self) {
     bool tree = ty == 5 || ty == 72 || ty == 80 || ty == 323 || ty == 571 || (ty >= 583 && ty <= 589) ||
                 ty == 596 || ty == 616 || ty == 634;
     if (!tree) return;
-    for (int k = 0; k < 80 && TileTypeAt(x, y + 1) == ty; k++) y++;            // xuong goc
+    for (int k = 0; k < 80 && TileTypeAt(x, y + 1) == ty; k++) y++;
     ((void (*)(int32_t, int32_t, uint8_t, uint8_t, uint8_t, void*))(g_il2_base + 0x1733398ULL))(x, y, 0, 0, 0, nullptr);
 }
 
@@ -6283,9 +5870,7 @@ static void LightAndMap(void* self) {
     if (g_light_enabled) {
         V2 me = {0.0f, 0.0f};
         if (ReadF2(self, g_pw_pos, &me)) {
-            auto light = (void (*)(int32_t, int32_t, float, float, float, void*))(g_il2_base + 0x1141B10ULL);  // Lighting.AddLight
-            // nguon sang dat co dinh theo luoi the gioi (4 o) nen khong nhay khi di chuyen;
-            // danh sach tinh lai moi 10 tick, anh sang duoc them moi tick
+            auto light = (void (*)(int32_t, int32_t, float, float, float, void*))(g_il2_base + 0x1141B10ULL);
             static int32_t lx[200], ly[200];
             static int count = 0, age = 10;
             if (++age >= 10) {
@@ -6306,19 +5891,19 @@ static void LightAndMap(void* self) {
     }
     static int col = 40;
     if (!g_reveal_enabled) { col = 40; return; }
-    if (col >= mx - 40) return;                        // da mo xong
-    void* map = ((void* (*)(void*))(g_il2_base + 0x100E1CCULL))(nullptr);     // Main.get_Map
+    if (col >= mx - 40) return;
+    void* map = ((void* (*)(void*))(g_il2_base + 0x100E1CCULL))(nullptr);
     if (!map) return;
-    auto reveal = (uint8_t (*)(void*, int32_t, int32_t, uint8_t, void*))(g_il2_base + 0x886BE0ULL);  // WorldMap.UpdateLighting
-    int end = col + 12;                                // chia nho de khong giat
+    auto reveal = (uint8_t (*)(void*, int32_t, int32_t, uint8_t, void*))(g_il2_base + 0x886BE0ULL);
+    int end = col + 12;
     for (; col < end && col < mx - 40; col++)
         for (int y = 40; y < my - 40; y++) reveal(map, col, y, 255, nullptr);
     if (col % 240 < 12 || col >= mx - 40)
-        ((void (*)(uint8_t, void*))(g_il2_base + 0x100AE9CULL))(1, nullptr);  // Main.refreshMap = true
+        ((void (*)(uint8_t, void*))(g_il2_base + 0x100AE9CULL))(1, nullptr);
 }
 
 // ===== DANG BAY kieu sieu nhan: tay vuon ve truoc, than nam theo van toc =====
-static void SetFrame(void* self, void* f, int index) {   // Rectangle {x, y, w, h}
+static void SetFrame(void* self, void* f, int index) {  // Rectangle {x, y, w, h}
     int32_t rect[4] = {0, 0, 0, 0};
     if (!f) return;
     il2::f_field_get_value(self, f, rect);
@@ -6350,10 +5935,9 @@ static void FlyPose(void* self) {
     bool fast = speed > 2.5f;
     V2 center = {0.0f, 0.0f};
     if (ReadF2(self, g_pw_pos, &center)) g_fx_frames = 20;
-    // goc than: ngang = gan nam, len = gan thang, xuong = chuc dau
     float target = 0.0f;
     if (fast && fabsf(g_fly_vx) > 0.6f) {
-        float ang = atan2f(fabsf(g_fly_vx), -g_fly_vy);        // 0 = bay thang len, 1.57 = ngang
+        float ang = atan2f(fabsf(g_fly_vx), -g_fly_vy);
         target = (g_fly_vx > 0.0f ? 1.0f : -1.0f) * fminf(2.2f, ang * 0.92f);
     }
     rot += (target - rot) * 0.12f;
@@ -6364,12 +5948,12 @@ static void FlyPose(void* self) {
     if (f_dir && fabsf(g_fly_vx) > 0.6f) { int32_t d = g_fly_vx > 0.0f ? 1 : -1; il2::f_field_set_value(self, f_dir, &d); }
     int32_t anim = 0;
     if (f_anim) ReadI32(self, f_anim, &anim);
-    if (anim <= 0) SetFrame(self, f_body, 0);              // tay buong doc than; dang danh thi giu dong tac
-    SetFrame(self, f_leg, fast ? 0 : 5);                   // bay nhanh duoi thang chan, dung yen co chan
+    if (anim <= 0) SetFrame(self, f_body, 0);
+    SetFrame(self, f_leg, fast ? 0 : 5);
     phase += 0.10f + speed * 0.012f;
     if (f_wing) { int32_t wf = (int32_t)phase % 4; il2::f_field_set_value(self, f_wing, &wf); }
 
-    if (fast && (tick % 2) == 0 && g_il2_base) {           // hai luong sang xanh - vang phia sau
+    if (fast && (tick % 2) == 0 && g_il2_base) {
         V2 pos = {0.0f, 0.0f};
         if (ReadF2(self, g_pw_pos, &pos)) {
             V2 at = {pos.x + 10.0f - g_fly_vx / speed * 18.0f - 4.0f, pos.y + 21.0f - g_fly_vy / speed * 18.0f - 4.0f};
@@ -6407,12 +5991,11 @@ static void PowerPost(void* self, bool havePre, float ox, float oy) {
         if (g_player_height_field) ReadI32(self, g_player_height_field, &h);
         if (ReadF2(self, g_pw_pos, &pos) && ReadF2(self, g_pw_vel, &vel)) {
             if (g_freefly_enabled && havePre) {
-                // gia toc muot: van toc tien dan ve huong can dieu khien
                 float tx = (float)(PwFlag(self, g_pw_right) - PwFlag(self, g_pw_left));
                 float ty = (float)(PwFlag(self, g_pw_down) - (PwFlag(self, g_pw_up) || PwFlag(self, g_pw_jump)));
                 float norm = (tx != 0.0f && ty != 0.0f) ? 0.7071f : 1.0f;
                 tx *= g_fly_speed * norm; ty *= g_fly_speed * norm;
-                float ease = (tx != 0.0f || ty != 0.0f) ? 0.14f : 0.09f;     // tha tay thi luot them mot chut
+                float ease = (tx != 0.0f || ty != 0.0f) ? 0.14f : 0.09f;
                 g_fly_vx += (tx - g_fly_vx) * ease;
                 g_fly_vy += (ty - g_fly_vy) * ease;
                 if (fabsf(g_fly_vx) < 0.05f) g_fly_vx = 0.0f;
@@ -6430,8 +6013,8 @@ static void PowerPost(void* self, bool havePre, float ox, float oy) {
                 y = fminf(ReadStaticI32Field(g_main_maxtilesy_field, 2400) * 16.0f - 700.0f, fmaxf(700.0f, y));
                 V2 np = {x, y}, v = {g_fly_vx, g_fly_vy};
                 il2::f_field_set_value(self, g_pw_pos, &np);
-                il2::f_field_set_value(self, g_pw_vel, &v);     // game biet minh dang di chuyen
-                g_fx_x = x + hw; g_fx_y = y + hh;               // hao quang lay vi tri sau khi di chuyen
+                il2::f_field_set_value(self, g_pw_vel, &v);
+                g_fx_x = x + hw; g_fx_y = y + hh;
                 int32_t fall = (int32_t)(y / 16.0f);
                 if (g_pw_fall) il2::f_field_set_value(self, g_pw_fall, &fall);
             } else if (g_noclip_enabled && havePre) {
@@ -6450,7 +6033,6 @@ static void PowerPost(void* self, bool havePre, float ox, float oy) {
                 int32_t fall = (int32_t)(np.y / 16.0f);
                 if (g_pw_fall) il2::f_field_set_value(self, g_pw_fall, &fall);
             } else if (g_speed_enabled && g_speed_mult > 1.0f) {
-                // cong them quang duong, chia nho de khong xuyen gach
                 float ex = vel.x * (g_speed_mult - 1.0f), ey = vel.y * (g_speed_mult - 1.0f);
                 float hw = w * 0.5f, hh = h * 0.5f;
                 int steps = 1 + (int)(sqrtf(ex * ex + ey * ey) / 8.0f);
@@ -6502,7 +6084,7 @@ static void PowerPost(void* self, bool havePre, float ox, float oy) {
         static int buff_tick = 0;
         if (++buff_tick >= 30) {
             buff_tick = 0;
-            auto add = (void (*)(void*, int32_t, int32_t, uint8_t, void*))(g_il2_base + 0x131FBBCULL);   // Player.AddBuff
+            auto add = (void (*)(void*, int32_t, int32_t, uint8_t, void*))(g_il2_base + 0x131FBBCULL);
             if (g_buff_enabled) {
                 static const int good[] = {1,2,3,4,5,6,7,8,9,11,12,14,15,16,17,29,48,93,104,105,107,108,109,
                                            110,111,112,113,114,115,116,117,124,150,159,192,207,257};
@@ -6521,14 +6103,12 @@ static void PowerPost(void* self, bool havePre, float ox, float oy) {
         if (f_luck) il2::f_field_set_value(self, f_luck, &luck);
     }
 
-    // danh sach cong thuc phai tinh lai khi bat/tat Free Craft
     static bool was_craft = false;
     if (was_craft != g_craft_enabled && g_il2_base) {
         was_craft = g_craft_enabled;
-        ((void (*)(uint8_t, void*))(g_il2_base + 0x16A051CULL))(0, nullptr);   // Recipe.FindRecipes
+        ((void (*)(uint8_t, void*))(g_il2_base + 0x16A051CULL))(0, nullptr);
     }
 
-    // cong cu / khoi: rut ngan thoi gian dung, giu nguyen hoat anh vung tay
     if (g_mine_enabled && g_il2_base && g_item_class) {
         static void *f_time = nullptr, *f_tool, *f_pick, *f_axe, *f_hammer, *f_tile, *f_wall;
         if (!f_time) {
@@ -6538,7 +6118,7 @@ static void PowerPost(void* self, bool havePre, float ox, float oy) {
             f_wall = Field(g_item_class, "createWall");
             f_time = Field(g_player_class, "itemTime");
         }
-        void* held = ((void* (*)(void*, void*))(g_il2_base + 0x13198A0ULL))(self, nullptr);   // get_HeldItem
+        void* held = ((void* (*)(void*, void*))(g_il2_base + 0x13198A0ULL))(self, nullptr);
         if (held && f_time && f_tool && f_pick && f_axe && f_hammer && f_tile && f_wall) {
             int32_t pick = 0, axe = 0, ham = 0, tile = -1, wall = -1;
             ReadI32(held, f_pick, &pick);  ReadI32(held, f_axe, &axe);  ReadI32(held, f_hammer, &ham);
@@ -6574,7 +6154,7 @@ static void RunESP() {
 
     for (size_t i = 0; i < g_esp_targets.size(); i++) {
         EspTarget& e = g_esp_targets[i];
-        if (e.skip) continue;   // v3.39: phan than phu da gop vao khung dai dien
+        if (e.skip) continue;
         bool offscr = (e.cx + e.w * 0.5f < 0.0f || e.cx - e.w * 0.5f > sw ||
                e.cy + e.h * 0.5f < 0.0f || e.cy - e.h * 0.5f > sh);
 
@@ -6605,7 +6185,6 @@ if (esp_settings[0]) dl->AddLine(origin, ImVec2(e.cx, by), line_col, 1.3f);
         }
     }
 
-    // v3.45: Aimbot — ve target hien tai (khung do corner + duong ngam tu player)
     if (g_aim_enabled && g_aim_draw && g_aim_scr_valid && !IsInGameMenu()) {
         ImDrawList* adl = ImGui::GetBackgroundDrawList();
         if (adl) {
@@ -6625,8 +6204,6 @@ if (esp_settings[0]) dl->AddLine(origin, ImVec2(e.cx, by), line_col, 1.3f);
             adl->AddLine(ImVec2(x1, y1), ImVec2(x1, y1 - L), red, 2.0f);
             adl->AddLine(ImVec2(g_aim_pscr_x, g_aim_pscr_y), ImVec2(g_aim_scr_x, g_aim_scr_y),
                          IM_COL32(255, 55, 55, 170), 1.6f);
-            // v3.55: vong ngam cam tro vao DIEM DU DOAN (dich se den) — thay
-            // bang do do neu lead = 0 (khong du doan) thi ve tai vi tri that
             float vx2 = g_aim_pred_scr_x, vy2 = g_aim_pred_scr_y;
             if (vx2 == 0.0f && vy2 == 0.0f) { vx2 = g_aim_scr_x; vy2 = g_aim_scr_y; }
             adl->AddLine(ImVec2(g_aim_scr_x, g_aim_scr_y), ImVec2(vx2, vy2),
@@ -6636,9 +6213,6 @@ if (esp_settings[0]) dl->AddLine(origin, ImVec2(e.cx, by), line_col, 1.3f);
         }
     }
 
-    // v3.39: dem Enemies chi tinh target that (bo phan than da gop, bo NPC lang),
-    // chi hien KHI VAO GAME (khong ve tren man hinh chinh/loading nua),
-    // bo vien den khung ngoai chu — chi giu bong chu mem cho de doc.
     if (esp_enemy_count && esp_enabled && !IsInGameMenu()) {
         int cnt = 0;
         for (size_t i = 0; i < g_esp_targets.size(); i++)
@@ -6673,8 +6247,6 @@ static bool LoadSystemFont() {
     return true;
 }
 
-// v3.33 UI: font dam cho title/nav/button — uu tien RobotoStatic-Bold / Roboto-Bold (Android),
-// roi NotoSans-Bold / Roboto-Black / Roboto-Medium; o may test (Linux) dung Liberation/DejaVu Bold
 static bool LoadBoldFont() {
     if (!g_font_bold_data.empty()) return true;
     const char* paths[] = {
@@ -6704,8 +6276,6 @@ static void init_imgui() {
     if (imgui_ready) return;
     if (ImGui::GetCurrentContext() == nullptr) {
         IMGUI_CHECKVERSION(); ImGui::CreateContext(); ImGuiIO& io = ImGui::GetIO(); io.IniFilename = nullptr;
-        // v3.30: tang drag threshold 6->5 (truoc day default 6) — giam click nham
-        // khi scroll: can di chuyen >5px moi tinh la drag (scroll), <5px la tap button
         io.MouseDragThreshold = 5.0f;
         ImFontConfig font_config;
         font_config.OversampleH = 3; font_config.OversampleV = 3;
@@ -6719,14 +6289,12 @@ static void init_imgui() {
         } else {
             io.Fonts->AddFontDefault(); io.FontGlobalScale = 1.3f;
         }
-        // v3.33 UI: nap font dam (that bai thi toan bo UI tu dung font thuong)
         LoadBoldFont();
         if (!g_font_bold_data.empty())
             g_font_bold = io.Fonts->AddFontFromMemoryTTF(g_font_bold_data.data(), g_font_bold_data.size(), 32.0f, &font_config,
                                                        io.Fonts->GetGlyphRangesVietnamese());
         if (g_font_bold) io.FontDefault = g_font_bold;
         ImGuiStyle& style = ImGui::GetStyle();
-        // v3.33: ECSTACY glass theme — bo tron lon hon
         style.WindowRounding = 24.0f; style.ChildRounding = 18.0f; style.FrameRounding = 12.0f;
         style.ScrollbarRounding = 6.0f; style.GrabRounding = 8.0f; style.PopupRounding = 16.0f;
         style.AntiAliasedLines = true; style.AntiAliasedFill = true;
@@ -6830,15 +6398,14 @@ static const char* FindHelp(const char* label) {
         if (!strcmp(e[0], label)) return e[1];
     return nullptr;
 }
-static void HelpIcon(ImDrawList* dl, ImVec2 c) {   // vong tron + dau hoi, trang trong nhu menu
+static void HelpIcon(ImDrawList* dl, ImVec2 c) {
     ImU32 col = IM_COL32(255, 255, 255, 190);
     dl->AddCircle(c, 10.5f, col, 28, 1.8f);
-    dl->PathArcTo(ImVec2(c.x, c.y - 2.4f), 3.4f, 3.14159f, 6.9f, 14);       // phan cong phia tren
+    dl->PathArcTo(ImVec2(c.x, c.y - 2.4f), 3.4f, 3.14159f, 6.9f, 14);
     dl->PathBezierCubicCurveTo(ImVec2(c.x + 1.2f, c.y + 1.2f), ImVec2(c.x, c.y + 1.2f), ImVec2(c.x, c.y + 3.0f), 8);
     dl->PathStroke(col, 0, 1.8f);
     dl->AddCircleFilled(ImVec2(c.x, c.y + 6.0f), 1.3f, col, 8);
 }
-// hop ghi chu giua menu; cham bat ky dau de dong
 static void DrawHelpBox() {
     if (!g_help_text) return;
     ImDrawList* dl = ImGui::GetForegroundDrawList();
@@ -6855,7 +6422,6 @@ static void DrawHelpBox() {
 }
 
 static bool CustomCheckbox(const char* label, bool* v) {
-    // v3.31 UI: ECSTACY row — label ben trai, toggle pill ben phai (nguyen logic bool giu nhu cu)
     ImGuiWindow* window = ImGui::GetCurrentWindow();
     if (window->SkipItems) return false;
     ImGuiContext& g = *GImGui; const ImGuiStyle& style = g.Style;
@@ -6869,7 +6435,6 @@ static bool CustomCheckbox(const char* label, bool* v) {
     bool hovered, held;
     bool pressed = ImGui::ButtonBehavior(total_bb, id, &hovered, &held);
     if (pressed && UiTapBlocked()) pressed = false;
-    // dau cham than nam ngay sau ten chuc nang
     const char* help = label ? FindHelp(label) : nullptr;
     ImVec2 help_c(total_bb.Min.x + ImGui::CalcTextSize(label, nullptr, true).x + 26.0f, total_bb.Min.y + frame_h * 0.5f);
     if (pressed && help) {
@@ -6888,11 +6453,9 @@ static bool CustomCheckbox(const char* label, bool* v) {
     if (label && label[0] && label[0] != '#') {
         float fs = ImGui::GetFontSize();
         float ty = total_bb.Min.y + (frame_h - ImGui::CalcTextSize(label).y) * 0.5f - fs * 0.08f;
-        // v3.37: chu o chuc nang = font DAM + bong mem de ro tren nen sang
         ImFont* bfont = g_font_bold ? g_font_bold : font;
         AddTextShadowed(dl, bfont, fs, ImVec2(total_bb.Min.x + 2.0f, ty), UI_TEXT, label);
     }
-    // toggle track (pill) — v3.32: cach mep phai 16px, khong dam vao goc
     const float tw = 50.0f, th = 26.0f, pad = 3.5f;
     ImVec2 tp(total_bb.Max.x - tw - 16.0f, total_bb.Min.y + (frame_h - th) * 0.5f);
     ImVec2 tb(tp.x + tw, tp.y + th);
@@ -6903,10 +6466,9 @@ static bool CustomCheckbox(const char* label, bool* v) {
     if (ImFabs(t - target) < 0.01f) t = target;
     st->SetFloat(id, t);
     ImU32 off_fill = IM_COL32(255, 255, 255, 22);
-    ImU32 on_fill  = UI_TRACK_ON; // v3.33: ON = trang-xanh sang (chu xam nhat lam theo demo)
+    ImU32 on_fill  = UI_TRACK_ON;
     ImU32 track = LerpCol(off_fill, on_fill, t);
     dl->AddRectFilled(tp, tb, track, th * 0.5f);
-    // v3.32: hap kinh phia tren khi ON (giong switch cua demo)
     if (t > 0.5f)
         dl->AddRectFilled(ImVec2(tp.x, tp.y), ImVec2(tb.x, tp.y + th * 0.45f),
                           IM_COL32(255, 255, 255, (int)(30.0f * t)), th * 0.5f, ImDrawFlags_RoundCornersTop);
@@ -6922,8 +6484,6 @@ static bool CustomCheckbox(const char* label, bool* v) {
     return pressed;
 }
 
-// v3.34 UI: DA BO HOAN TOAN orb mau (vong hao quang xanh-do-trang) theo yeu cau
-
 static bool CustomComboBox(const char* label, int* current_item, const char* const items[], int items_count, float width) {
     ImGuiWindow* window = ImGui::GetCurrentWindow();
     if (window->SkipItems) return false;
@@ -6936,7 +6496,6 @@ static bool CustomComboBox(const char* label, int* current_item, const char* con
     bool pressed = ImGui::ButtonBehavior(ImRect(pos, ImVec2(pos.x + size.x, pos.y + size.y)), id, &hovered, &held);
     if (pressed && UiTapBlocked()) pressed = false;
     if (pressed) { ImGui::OpenPopup(label); }
-    // v3.31 UI: glass select — nen sang min, chevron phai
     ImU32 bg_col = hovered ? IM_COL32(255, 255, 255, 28) : IM_COL32(255, 255, 255, 18);
     ImU32 bd_col = hovered ? IM_COL32(255, 255, 255, 80) : IM_COL32(255, 255, 255, 48);
     ImDrawList* dl = window->DrawList;
@@ -6986,7 +6545,6 @@ static void DrawBall(float width, float height) {
     if (ImGui::IsItemDeactivated()) { dragging = false; if (drag_total < 14.0f) menu_open = true; }
     ImVec2 wp = ImGui::GetWindowPos(); ImDrawList* dl = ImGui::GetWindowDrawList();
     if (g_icon_texture != 0) {
-        // v3.44: chi hien dung anh Jerry nguyen ven — bo vong tron trang bao quanh + khong crop anh thanh tron/vuong
         ImVec2 icon_p1(wp.x, wp.y); ImVec2 icon_p2(wp.x + base_size, wp.y + base_size);
         dl->AddImage((ImTextureID)(intptr_t)g_icon_texture, icon_p1, icon_p2, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE);
     } else {
@@ -7002,17 +6560,9 @@ static void DrawBall(float width, float height) {
     ImGui::End(); ImGui::PopStyleColor();
 }
 
-// v3.35: trang thai keo thanh tieu de (file-scope de test build gian static van on dinh)
 static ImVec2 g_title_drag_offset(0, 0);
 
 // ===== TAB ITEM =====
-static bool ItemButton(const char* label) {
-    ImGui::PushID(label);
-    bool hit = SummonButton(label, ImVec2(ImGui::GetContentRegionAvail().x, 52), 21.0f, UI_SUMMON_BTN) && !UiTapBlocked();
-    ImGui::PopID();
-    return hit;
-}
-
 static bool GiveStack(int32_t id, int32_t count) {
     if (!GiveItemToInventory(id)) return false;
     void* player = GetLocalPlayer();
@@ -7033,7 +6583,6 @@ static bool GiveStack(int32_t id, int32_t count) {
     return true;
 }
 
-// cong thang vao 4 o tien (slot 50..53)
 static void AddPlatinum(int32_t amount) {
     void* player = GetLocalPlayer();
     void* arr = nullptr; void* data = nullptr; int len = 0;
@@ -7048,14 +6597,14 @@ static void AddPlatinum(int32_t amount) {
         int32_t type = 0, stack = 0;
         if (!item) continue;
         ReadI32(item, f_type, &type); ReadI32(item, g_item_stack_field, &stack);
-        if (type == 74 && stack > 0) {                 // da co Platinum: cong them
+        if (type == 74 && stack > 0) {
             int32_t sum = stack + amount > 9999 ? 9999 : stack + amount;
             il2::f_field_set_value(item, g_item_stack_field, &sum);
             return;
         }
         if ((type == 0 || stack <= 0) && !empty) empty = item;
     }
-    if (!empty) { GiveStack(74, amount); return; }     // o tien day: de vao tui
+    if (!empty) { GiveStack(74, amount); return; }
     int32_t id = 74;
     void* exc = nullptr;
     if (g_m_item_netdefaults) {
@@ -7080,12 +6629,11 @@ static bool HasText(const char* name, const char* q, bool prefixOnly) {
     return false;
 }
 
-// nut o luoi: col = vi tri trong hang, cols = so nut moi hang
-static bool GridButton(const char* label, int col, int cols) {
+static bool GridButton(const char* label, int col, int cols, bool selected = false) {
     if (col) ImGui::SameLine(0.0f, 8.0f);
     float w = (ImGui::GetContentRegionAvail().x - 8.0f * (cols - 1 - col)) / (float)(cols - col);
     ImGui::PushID(label);
-    bool hit = SummonButton(label, ImVec2(w, 48.0f), 19.0f, UI_SUMMON_BTN) && !UiTapBlocked();
+    bool hit = SummonButton(label, ImVec2(w, 48.0f), 19.0f, UI_SUMMON_BTN, selected) && !UiTapBlocked();
     ImGui::PopID();
     return hit;
 }
@@ -7093,7 +6641,6 @@ static bool GridButton(const char* label, int col, int cols) {
 static void DrawItemTab() {
     if (g_wcount == 0) g_want_names = true;
     BeginPanel("GIVE ITEM", IM_COL32(255, 200, 80, 255));
-    // o nhap: cham vao de mo ban phim dien thoai
     char box[80];
     snprintf(box, sizeof(box), "%s##box", g_query[0] ? g_query : "Tap to type...");
     if (ImGui::Button(box, ImVec2(ImGui::GetContentRegionAvail().x, 48.0f)) && !UiTapBlocked()) g_kb_open = true;
@@ -7107,7 +6654,7 @@ static void DrawItemTab() {
                 if (pass == 0 ? !starts : (starts || !HasText(g_wname[i], g_query, false))) continue;
                 ImGui::PushID(g_wid[i]);
                 if (ImGui::Selectable(g_wname[i], false, 0, ImVec2(0.0f, 34.0f)) && !UiTapBlocked()) {
-                    snprintf(g_query, sizeof(g_query), "%s", g_wname[i]);   // dien vao o tim kiem
+                    snprintf(g_query, sizeof(g_query), "%s", g_wname[i]);
                     g_query_id = g_wid[i];
                     g_kb_close = true;
                 }
@@ -7162,7 +6709,7 @@ static void DrawItemTab() {
     EndPanel();
 
     BeginPanel("INVENTORY", IM_COL32(255, 120, 110, 255));
-    static double confirm_until = 0.0;       // bam 2 lan moi ban, tranh mat do
+    static double confirm_until = 0.0;
     bool asking = ImGui::GetTime() < confirm_until;
     if (GridButton(asking ? "Tap again to SELL" : "Sell bag (keeps hotbar)", 0, 1)) {
         if (asking) { g_sell_req = true; confirm_until = 0.0; }
@@ -7196,14 +6743,15 @@ static void DrawBuildUI() {
     if (g_build_preview) {
         V2 cam = GetCam(), z = GetZoom();
         float zx = z.x > 0.01f ? z.x : 1.0f, zy = z.y > 0.01f ? z.y : 1.0f;
-        static bool drag = false;                       // keo ngoi nha
+        static bool drag = false;
         static float ax = 0.0f, ay = 0.0f;
         static int sx = 0, sy = 0;
         float x0 = (g_build_x * 16.0f - cam.x) * zx, y0 = (g_build_y * 16.0f - cam.y) * zy;
         float cw = 16.0f * zx, ch = 16.0f * zy;
         ImVec2 mp = io.MousePos;
         const bool arena = g_build_mode == 1;
-        const int bw = arena ? g_arena_len : HOUSE_W, bh = arena ? ARENA_H : HOUSE_H;
+        const int gap = ArenaGap();
+        const int bw = arena ? g_arena_len : HOUSE_W, bh = arena ? ArenaH(gap) : HOUSE_H;
         if (ImGui::IsMouseClicked(0) && !io.WantCaptureMouse && mp.x >= x0 && mp.y >= y0 &&
             mp.x <= x0 + cw * bw && mp.y <= y0 + ch * bh) {
             drag = true; ax = mp.x; ay = mp.y; sx = g_build_x; sy = g_build_y;
@@ -7218,7 +6766,7 @@ static void DrawBuildUI() {
         ImDrawList* dl = ImGui::GetBackgroundDrawList();
         if (arena)
             for (int r = 0; r < 3; r++) {
-                ImVec2 a(x0, y0 + r * ARENA_GAP * ch), b(x0 + bw * cw, a.y + ch * 0.45f);
+                ImVec2 a(x0, y0 + r * gap * ch), b(x0 + bw * cw, a.y + ch * 0.45f);
                 dl->AddRectFilled(a, b, IM_COL32(70, 170, 255, 190));
                 dl->AddRect(a, b, IM_COL32(190, 230, 255, 220), 0.0f, 0, 1.5f);
             }
@@ -7242,7 +6790,6 @@ static void DrawBuildUI() {
         }
     }
 
-    // bang rieng: vi tri do mod giu, dat truoc Begin nen keo khong bi tre khung hinh
     static ImVec2 where(-1.0f, -1.0f), grab(0.0f, 0.0f), last_size(204.0f, 300.0f);
     static bool moving = false;
     if (where.x < 0.0f) where = ImVec2(io.DisplaySize.x - 218.0f, io.DisplaySize.y * 0.22f);
@@ -7278,7 +6825,6 @@ static void DrawBuildUI() {
         wd->AddCircleFilled(ImVec2(at.x + full - 16.0f + k * 9.0f, at.y + 15.0f), 2.5f, IM_COL32(255, 255, 255, 160), 8);
     ImGui::Dummy(ImVec2(full, 34.0f));
 
-    // nut kinh; dir: 0 len, 1 xuong, 2 trai, 3 phai
     auto glass = [&](const char* id, const char* text, ImVec2 sz, int dir, ImU32 fill) {
         ImVec2 a = ImGui::GetCursorScreenPos(), b(a.x + sz.x, a.y + sz.y);
         bool hit = ImGui::InvisibleButton(id, sz) && !UiTapBlocked();
@@ -7319,7 +6865,7 @@ static void DrawBuildUI() {
         char done[32];
         snprintf(done, sizeof(done), g_build_missing ? (g_build_mode ? "Skipped %d" : "Missing %d") : "Complete", (int)g_build_missing);
         ImVec2 s = bf->CalcTextSizeA(19.0f, 100000.0f, 0.0f, done), here = ImGui::GetCursorScreenPos();
-        wd->AddText(bf, 19.0f, ImVec2(here.x + (full - s.x) * 0.5f, here.y), 
+        wd->AddText(bf, 19.0f, ImVec2(here.x + (full - s.x) * 0.5f, here.y),
                     g_build_missing ? IM_COL32(255, 190, 90, 255) : IM_COL32(110, 255, 150, 255), done);
         ImGui::Dummy(ImVec2(full, 22.0f));
         if (glass("##undo", "Undo", ImVec2(full, 48.0f), -1, blue)) g_build_cmd = 3;
@@ -7334,8 +6880,6 @@ static void DrawBuildUI() {
 static void DrawMenu() {
     ImGui::SetNextWindowSize(ImVec2(680, 540), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowPos(ImVec2(60, 110), ImGuiCond_FirstUseEver);
-    // v3.35: NoMove — menu CO DINH tuyet doi; chi di chuyen khi keo thanh tieu de
-    // (truoc day keo vuot vao vung trong cung lam ImGui tu di chuyen menu)
     static bool s_title_moving = false;
     if (s_title_moving && ImGui::IsMouseDown(0))
         ImGui::SetNextWindowPos(ImVec2(ImGui::GetIO().MousePos.x - g_title_drag_offset.x,
@@ -7350,10 +6894,8 @@ static void DrawMenu() {
     if (!font) { ImGui::End(); return; }
     UiTrackTap();
 
-    // ---- v3.34 UI: kinh TRONG SUOT thuc su, khong orb, goc sach se khong trung net ----
+    // ---- glass panel ----
     const float RND = 24.0f;
-    // v3.36: bong do CHI QUANH MEP (4 dai ngoai cua so) — khong con lop den
-    // phu duoi toan bo cua so nhu truoc (nguyen nhan lam menu qua toi)
     dl->AddRectFilled(ImVec2(p.x - 8, p.y - 8), ImVec2(p.x + sz.x + 8, p.y), IM_COL32(0, 0, 0, 42), 10.0f);
     dl->AddRectFilled(ImVec2(p.x - 8, p.y + sz.y), ImVec2(p.x + sz.x + 8, p.y + sz.y + 8), IM_COL32(0, 0, 0, 42), 10.0f);
     dl->AddRectFilled(ImVec2(p.x - 8, p.y - 4), ImVec2(p.x, p.y + sz.y + 4), IM_COL32(0, 0, 0, 42), 8.0f);
@@ -7365,19 +6907,16 @@ static void DrawMenu() {
         ImDrawFlags fl = (i == 0) ? ImDrawFlags_RoundCornersTop : ((i == NSEG - 1) ? ImDrawFlags_RoundCornersBottom : 0);
         dl->AddRectFilled(ImVec2(p.x, y0), ImVec2(p.x + sz.x, y1), c, (i == 0 || i == NSEG - 1) ? RND : 0.0f, fl);
     }
-    // thanh tieu de: lat kinh toi rat mong (62) — gan trong suot
     dl->AddRectFilled(ImVec2(p.x + 1.5f, p.y + 1.5f), ImVec2(p.x + sz.x - 1.5f, p.y + 58.0f),
                       IM_COL32(14, 17, 28, 46), RND - 1.5f, ImDrawFlags_RoundCornersTop);
     dl->AddRect(p, ImVec2(p.x + sz.x, p.y + sz.y), UI_BORDER, RND, 0, 1.2f);
 
-    // ---- top bar: badge logo + chu dam gia-bold + 2 nut to de bam ----
-    // (chi keo menu tu thanh tieu de nay, hanh vi giu nhu cu)
+    // ---- top bar ----
     const float HDR_H = 58.0f;
     ImGui::SetCursorPos(ImVec2(0, 0)); ImGui::InvisibleButton("##title_drag", ImVec2(sz.x - 120.0f, HDR_H));
     if (ImGui::IsItemActivated()) g_title_drag_offset = ImVec2(ImGui::GetIO().MousePos.x - p.x, ImGui::GetIO().MousePos.y - p.y);
     s_title_moving = ImGui::IsItemActive();
     {
-        // v3.33 UI: chu logo FONT DAM THAT (Roboto-Bold) — bo het cham tron xam canh chu
         ImFont* bfont = g_font_bold ? g_font_bold : font;
         float logo_fs = 26.0f;
         const char* t1 = "TERRARIA"; const char* t2 = "MOD MENU";
@@ -7387,7 +6926,6 @@ static void DrawMenu() {
         AddTextShadowed(dl, bfont, logo_fs, ImVec2(tx, logo_y), UI_TEXT, t1);
         AddTextShadowed(dl, bfont, logo_fs, ImVec2(tx + s1.x + 9.0f, logo_y), UI_ACCENT, t2);
     }
-    // nut X (tat): o kinh 44x36, hover/held san sang mau hong
     ImGui::SetCursorPos(ImVec2(sz.x - 58.0f, 11.0f)); if (ImGui::InvisibleButton("##close", ImVec2(44, 36))) show_exit_confirm = true;
     {
         ImVec2 bmin = ImGui::GetItemRectMin(), bmax = ImGui::GetItemRectMax();
@@ -7402,7 +6940,6 @@ static void DrawMenu() {
         dl->AddLine(ImVec2(cc.x - xr, cc.y - xr), ImVec2(cc.x + xr, cc.y + xr), xc, 2.8f);
         dl->AddLine(ImVec2(cc.x + xr, cc.y - xr), ImVec2(cc.x - xr, cc.y + xr), xc, 2.8f);
     }
-    // nut - (an menu): o kinh 44x36
     ImGui::SetCursorPos(ImVec2(sz.x - 58.0f - 48.0f, 11.0f)); if (ImGui::InvisibleButton("##minimize", ImVec2(44, 36))) menu_open = false;
     {
         ImVec2 bmin = ImGui::GetItemRectMin(), bmax = ImGui::GetItemRectMax();
@@ -7415,7 +6952,7 @@ static void DrawMenu() {
         dl->AddLine(ImVec2(mc.x - 7.0f, mc.y), ImVec2(mc.x + 7.0f, mc.y), UI_TEXT, 2.8f);
     }
 
-    // ---- sidebar (glass card + nav co icon, giong ECSTACY) ----
+    // ---- sidebar ----
     const float pad = 10.0f;
     const float body_top = HDR_H + 4.0f;
     const float sidebar_w = 168.0f;
@@ -7423,13 +6960,11 @@ static void DrawMenu() {
     ImVec2 sb_max(p.x + pad + sidebar_w, p.y + sz.y - pad);
     dl->AddRectFilled(sb_min, sb_max, IM_COL32(14, 17, 28, 56), 16.0f);
     dl->AddRect(sb_min, sb_max, UI_BORDER, 16.0f, 0, 1.0f);
-    // v3.59: thanh tab doc CUON DUOC — keo vao vung trong sidebar de cuon
     static float s_nav_scroll = 0.0f, s_nav_total = 0.0f, s_nav_y0 = 0.0f;
     static bool s_nav_press = false, s_nav_moved = false;
     static float s_nav_vel = 0.0f;
     if (s_nav_scroll < 0.0f) s_nav_scroll = 0.0f;
     {
-        // khong dung InvisibleButton phu len sidebar: no se nuot mat cu bam cua cac tab
         ImGuiIO& nio = ImGui::GetIO();
         if (ImGui::IsMouseClicked(0)) {
             s_nav_press = ImGui::IsMouseHoveringRect(sb_min, sb_max, false) && !ImGui::GetTopMostPopupModal();
@@ -7490,14 +7025,13 @@ static void DrawMenu() {
     NavItem("Bound", 5, nullptr);
     NavItem("Boss", 6, nullptr);
     NavItem("Enemies", 7, nullptr);
-    // v3.59: clamp cuon theo tong cao nav (sau khi da layout xong)
     s_nav_total = (nav_y + s_nav_scroll) - sb_min.y - 6.0f;
     {
         float nav_max = s_nav_total - (sb_max.y - sb_min.y);
         if (nav_max < 0.0f) nav_max = 0.0f;
         if (s_nav_scroll > nav_max) s_nav_scroll = nav_max;
     }
-    dl->PopClipRect();    // footer chip giong ECSTACY: ICON MENU (3 gach ngang — giong icon cua qua bong)
+    dl->PopClipRect();
     {
         float fy = sb_max.y - 52.0f;
         if (nav_y < fy - 6.0f) {
@@ -7515,7 +7049,7 @@ static void DrawMenu() {
         }
     }
 
-    // ---- content (giu nguyen logic scroll cu) ----
+    // ---- content ----
     const float content_x = pad + sidebar_w + 10.0f;
     ImGui::SetCursorPos(ImVec2(content_x, body_top)); ImGui::BeginChild("RightContent", ImVec2(sz.x - content_x - pad, sz.y - body_top - pad), false);
     {
@@ -7535,11 +7069,6 @@ static void DrawMenu() {
         }
         g_dbg_scroll_y = ImGui::GetScrollY();
         g_dbg_scroll_max = ImGui::GetScrollMaxY();
-        // v3.34: VUOT DE CUON THAT — keo tay len/xuong trong vung noi dung de cuon
-        // menu (ke ca khi bat dau tay tren 1 dong toggle); tap nhe <6px van la bam.
-        // v3.34 fix: DUNG rect test thay IsWindowHovered — khi bat dau vuot tren 1
-        // dong toggle, item do giu ActiveId lam IsWindowHovered() = false (day chinh
-        // la ly do menu KHONG CUON DUOC o cac ban truoc)
         {
             ImGuiIO& io_s = ImGui::GetIO();
             ImVec2 cmin = ImGui::GetWindowPos();
@@ -7563,14 +7092,14 @@ float scroll_max = ImGui::GetScrollMaxY();
 if (down && s_press_in_child && !modal_open) {
     if (!s_swipe && ImFabs(io_s.MousePos.y - s_swipe_y0) > 8.0f) {
         s_swipe = true;
-        s_swipe_last = io_s.MousePos.y;   // khong bi giat luc bat dau
+        s_swipe_last = io_s.MousePos.y;
         s_scroll_target = ImGui::GetScrollY();
     }
     if (s_swipe) {
         float dy = io_s.MousePos.y - s_swipe_last;
         s_swipe_last = io_s.MousePos.y;
         s_scroll_target = ImClamp(s_scroll_target - dy, 0.0f, scroll_max);
-        ImGui::SetScrollY(s_scroll_target);   // bam sat ngon tay
+        ImGui::SetScrollY(s_scroll_target);
         g_scroll_vel = (dy / (sdt * 60.0f)) * 0.5f + g_scroll_vel * 0.5f;
     }
 }
@@ -7589,7 +7118,6 @@ if (!down) {
     }
 }
             if (g_dbg_swipe_dump) {
-                ImGuiContext& gc = *GImGui;
                 ImGuiWindow* dw = ImGui::GetCurrentWindow();
                 fprintf(stderr, "[swipe] in_child=%d modal=%d down=%d pos=%.0f y0=%.0f last=%.0f scroll=%.1f max=%.1f swipe=%d\n",
                         (int)in_child, (int)modal_open, (int)down, io_s.MousePos.y, s_swipe_y0, s_swipe_last,
@@ -7598,7 +7126,7 @@ if (!down) {
         }
         ImGui::Indent(4); ImGui::Dummy(ImVec2(0, 2));
         if (current_tab == 0) {
-            BeginPanel("ESP", IM_COL32(235, 240, 255, 255)); // v3.33: cham trang thay cham xam
+            BeginPanel("ESP", IM_COL32(235, 240, 255, 255));
             CustomCheckbox("ESP Enabled", &esp_enabled);
             ImGui::Dummy(ImVec2(0, 2));
             CustomCheckbox("Line", &esp_settings[0]);
@@ -7713,13 +7241,16 @@ if (!down) {
             EndPanel();
             BeginPanel("ARENA", IM_COL32(255, 140, 110, 255));
             ImGui::SliderInt("##alen", &g_arena_len, 50, 300, "Length %d");
+            int prev_gap = ArenaGap();
+            if (ImGui::SliderInt("##agap", &g_arena_gap, ARENA_GAP_MIN, ARENA_GAP_MAX, "Floor gap %d") &&
+                g_build_mode == 1 && g_build_preview) {
+                g_build_y = g_build_y - 2 * (ArenaGap() - prev_gap);
+            }
             static const char* kinds[] = {"Stone", "Blue brick", "Pink brick", "Green brick"};
             for (int k = 0; k < 4; k++) {
-                char lab[24];
-                snprintf(lab, sizeof(lab), g_arena_kind == k ? "[%s]" : "%s", kinds[k]);
-                if (GridButton(lab, k % 2, 2)) g_arena_kind = k;
+                if (GridButton(kinds[k], k % 2, 2, g_arena_kind == k)) g_arena_kind = k;
             }
-            if (GridButton("Preview: Arena (3 floors)", 0, 1)) { g_build_mode = 1; g_build_cmd = 1; menu_open = false; }
+            if (GridButton("Preview: Arena", 0, 1)) { g_build_mode = 1; g_build_cmd = 1; menu_open = false; }
             EndPanel();
         }
         else if (current_tab == 12) {
@@ -7814,7 +7345,7 @@ if (!down) {
 // ===== LUU CAI DAT (an, tu dong) =====
 #define CFG_DIR "/sdcard/Android/data/com.and.games505.TerrariaPaid/files/"
 static const char* kCfgFile = CFG_DIR "modmenu.cfg";
-static const char* kCfgGuard = CFG_DIR "modmenu.loading";   // con lai = lan truoc vang game luc khoi phuc
+static const char* kCfgGuard = CFG_DIR "modmenu.loading";
 
 struct CfgBool { const char* key; bool* v; int n; };
 struct CfgNum { const char* key; int* i; float* f; };
@@ -7890,7 +7421,6 @@ static CfgNum kCfgNums[] = {
     {"split_count", &g_split_count, nullptr},
 };
 
-// moi dong: ten chi_so gia_tri
 static int ConfigSerialize(char* out, int cap) {
     int len = 0;
     for (const auto& c : kCfgBools)
@@ -7926,7 +7456,6 @@ static void ConfigLoad() {
     fclose(fp);
 }
 
-// goi moi khung hinh
 static void ConfigTick() {
     static char last[16384], now_buf[16384];
     static bool started = false, guarded = false;
@@ -7936,7 +7465,7 @@ static void ConfigTick() {
         started = true;
         start_t = now;
         FILE* g = fopen(kCfgGuard, "r");
-        if (g) {                      // lan truoc vang game: khong bat lai, tranh vang lien tuc
+        if (g) {
             fclose(g);
             remove(kCfgGuard);
         } else {
@@ -7980,11 +7509,11 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
                 GLint last_viewport[4]; glGetIntegerv(GL_VIEWPORT, last_viewport);
                 glViewport(0, 0, width, height);
                 ImGui_ImplOpenGL3_NewFrame(); ImGui::NewFrame();
-                AimEnsureHooks();   // v3.45: cai hook MouseWorld 1 lan
+                AimEnsureHooks();
                 SurvivalInit();
                 PowerInit();
                 ItemEspAndMapInput();
-                AimScan();          // v3.45: tim dich gan nhat moi frame
+                AimScan();
                 RunESP();
                 SummonTick();
                 ConfigTick();
@@ -8006,7 +7535,7 @@ static void* hook_worker(void*) {
     if (init_res != 0) { LOGE("Loi ShadowHook: %d", init_res); return nullptr; }
     for (int i = 0; i < 300; i++) {
         if (shadowhook_hook_sym_name("libEGL.so", "eglSwapBuffers", (void*)hook_eglSwapBuffers, (void**)&orig_eglSwapBuffers)) {
-            is_hooked = true; LOGI("=== DA HOOK eglSwapBuffers ===");
+            LOGI("=== DA HOOK eglSwapBuffers ===");
             return nullptr;
         }
         usleep(100 * 1000);
@@ -8027,7 +7556,6 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     return JNI_VERSION_1_6;
 }
 
-// quyet dinh 1 lan luc cham xuong, giu nguyen toi khi nhac tay (tranh ket nut attack)
 static bool TouchIsOurs(int action, float x, float y) {
     static bool ours = false;
     ImGuiIO& io = ImGui::GetIO();
