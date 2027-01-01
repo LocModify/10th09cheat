@@ -143,6 +143,14 @@ static int g_arena_len = 150, g_arena_gap = 10, g_arena_floors = 3, g_arena_item
 static char g_pquery[48] = "";
 static bool g_kb_plat = false;
 static bool g_wplat[7000];
+// o can ve anh vat pham (toa do man hinh): luong ve ghi, luong game doc
+struct IconSlot { int32_t id; float x, y, size; };
+static IconSlot g_icon_next[32], g_icon_slots[32];
+static int g_icon_next_n = 0;
+static volatile int g_icon_slot_n = 0;
+static volatile float g_disp_w = 0.0f, g_disp_h = 0.0f;
+static void (*g_orig_cursor)(void*) = nullptr;
+static void hook_DrawCursor(void* method);
 static float g_build_panel[4] = {0, 0, 0, 0};         // khung bang Build
 static float g_build_box[4] = {0, 0, 0, 0};           // khung nha tren man hinh (de keo)
 static volatile float g_fx_x = 0.0f, g_fx_y = 0.0f;   // tam nhan vat (toa do the gioi)
@@ -2668,6 +2676,9 @@ static void AimEnsureHooks(void) {
         !AimHookOne((void*)(base + 0x1031F70ULL), (void*)hook_UpdateTimeRate, (void**)&g_orig_timerate, "UpdateTimeRate"))
         LOGE("World: hook UpdateTimeRate that bai");
     WorldHooksInstall(base);
+    if (!g_orig_cursor &&
+        !AimHookOne((void*)(base + 0x10C0D0CULL), (void*)hook_DrawCursor, (void**)&g_orig_cursor, "DrawCursor"))
+        LOGE("Icon: hook DrawInterface_36_Cursor that bai");
     if (!g_orig_newitem1) AimHookOne((void*)(base + 0xF5A388ULL), (void*)hook_NewItem1, (void**)&g_orig_newitem1, "NewItem1");
     if (!g_orig_newitem2) AimHookOne((void*)(base + 0xF5432CULL), (void*)hook_NewItem2, (void**)&g_orig_newitem2, "NewItem2");
     if (!g_orig_newitem3) AimHookOne((void*)(base + 0xF5A5CCULL), (void*)hook_NewItem3, (void**)&g_orig_newitem3, "NewItem3");
@@ -5457,6 +5468,56 @@ static bool ItemPlaceInfo(int32_t id, int32_t* tile, int32_t* style) {
 }
 
 // do vat nam dung het khung cua no chua
+// Item mau trong ContentSamples theo id
+static void* SampleItem(int32_t id) {
+    static void* f_dict = nullptr;
+    if (!f_dict) {
+        void* cs = il2::find_class_any_image("Terraria.ID", "ContentSamples");
+        if (!cs) cs = il2::find_class_any_image("Terraria", "ContentSamples");
+        if (!cs) return nullptr;
+        f_dict = Field(cs, "ItemsByType");
+    }
+    if (!f_dict) return nullptr;
+    uint8_t* dict = nullptr;
+    il2::f_field_static_get(f_dict, &dict);
+    if (!dict) return nullptr;
+    uint8_t* entries = *(uint8_t**)(dict + 0x18);
+    int32_t count = *(int32_t*)(dict + 0x20);
+    if (!entries || count <= 0 || count > *(int32_t*)(entries + 0x18)) return nullptr;
+    for (int i = 0; i < count; i++) {
+        uint8_t* e = entries + 0x20 + i * 24;
+        if (*(int32_t*)(e + 8) == id) return *(void**)(e + 16);
+    }
+    return nullptr;
+}
+
+// ve anh vat pham bang chinh game (ItemSlot.DrawItemIcon), ngay truoc con tro, nam duoi lop menu kinh
+static void hook_DrawCursor(void* method) {
+    const int n = g_icon_slot_n;
+    if (n > 0 && g_il2_base && g_main_class && g_disp_w > 100.0f) {
+        static void* f_batch = nullptr;
+        if (!f_batch) f_batch = Field(g_main_class, "spriteBatch");
+        void* batch = nullptr;
+        if (f_batch) il2::f_field_static_get(f_batch, &batch);
+        int32_t sw = ReadStaticI32Field(g_main_screenwidth_field, 0);   // luc ve giao dien: be rong theo UI
+        if (batch && sw > 100) {
+            const float k = (float)sw / g_disp_w;
+            auto draw = (float (*)(void*, int32_t, void*, V2, float, float, uint32_t, float, uint8_t, void*))
+                        (g_il2_base + 0x8B64E8ULL);
+            static int32_t ids[32];
+            static void* items[32];
+            for (int i = 0; i < n && i < 32; i++) {
+                const IconSlot s = g_icon_slots[i];
+                if (ids[i] != s.id || !items[i]) { ids[i] = s.id; items[i] = SampleItem(s.id); }
+                if (!items[i]) continue;
+                V2 at = {s.x * k, s.y * k};
+                draw(items[i], 31, batch, at, 1.0f, s.size * k, 0xFFFFFFFFu, 1.0f, 0, nullptr);
+            }
+        }
+    }
+    if (g_orig_cursor) g_orig_cursor(method);
+}
+
 static bool ItemExact(const HouseItem& it, int tile) {
     for (int j = 0; j < it.h; j++)
         for (int i = 0; i < it.w; i++) {
@@ -7140,7 +7201,13 @@ static int DragList(const char* id, const std::vector<int>& rows, ImVec2 size) {
     while (clip.Step())
         for (int r = clip.DisplayStart; r < clip.DisplayEnd; r++) {
             ImGui::PushID(g_wid[rows[r]]);
-            if (ImGui::Selectable(g_wname[rows[r]], false, 0, ImVec2(0.0f, 34.0f)) && !s.drag) picked = rows[r];
+            ImVec2 row = ImGui::GetCursorScreenPos();
+            if (ImGui::Selectable("##row", false, 0, ImVec2(0.0f, 34.0f)) && !s.drag) picked = rows[r];
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            dl->AddText(ImVec2(row.x + 46.0f, row.y + (34.0f - ImGui::GetFontSize()) * 0.5f), UI_TEXT, g_wname[rows[r]]);
+            // chi ve anh khi dong nam gon trong khung
+            if (row.y >= a.y - 2.0f && row.y + 34.0f <= a.y + ws.y + 2.0f && g_icon_next_n < 32)
+                g_icon_next[g_icon_next_n++] = { g_wid[rows[r]], row.x + 20.0f, row.y + 17.0f, 32.0f };
             ImGui::PopID();
         }
     if (rows.empty()) ImGui::TextDisabled("No item found");
@@ -7331,7 +7398,7 @@ static void DrawBuildUI() {
     ImDrawList* wd = ImGui::GetWindowDrawList();
     ImVec2 pos = ImGui::GetWindowPos(), size = ImGui::GetWindowSize(), end(pos.x + size.x, pos.y + size.y);
     last_size = size;
-    wd->AddRectFilled(pos, end, IM_COL32(16, 20, 34, 150), 24.0f);
+    wd->AddRectFilled(pos, end, IM_COL32(16, 20, 34, picking ? 70 : 150), 24.0f);
     wd->AddRectFilled(ImVec2(pos.x + 1.5f, pos.y + 1.5f), ImVec2(end.x - 1.5f, pos.y + 44.0f),
                       IM_COL32(14, 17, 28, moving ? 120 : 60), 22.0f, ImDrawFlags_RoundCornersTop);
     wd->AddRect(pos, end, UI_BORDER, 24.0f, 0, 1.2f);
@@ -8097,9 +8164,14 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
                 RunESP();
                 SummonTick();
                 ConfigTick();
+                g_icon_next_n = 0;
+                g_disp_w = (float)width; g_disp_h = (float)height;
                 DrawBuildUI();
                 if (menu_open) DrawMenu();
                 else if (show_ball) DrawBall((float)width, (float)height);
+                g_icon_slot_n = 0;
+                memcpy(g_icon_slots, g_icon_next, sizeof(IconSlot) * g_icon_next_n);
+                g_icon_slot_n = g_icon_next_n;
                 ImGui::Render(); ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
                 glUseProgram(last_program); glBindTexture(GL_TEXTURE_2D, last_texture);
                 glBindBuffer(GL_ARRAY_BUFFER, last_array_buffer);
