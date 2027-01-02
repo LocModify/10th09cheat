@@ -2297,7 +2297,7 @@ static bool AimCanSee(float pcx, float pcy, float wx, float wy, float h, V2 cam,
 }
 
 static void AimScan(void) {
-    if (!AimOn() || menu_open || show_exit_confirm || IsInGameMenu()) {
+    if (!AimOn() || show_exit_confirm || IsInGameMenu()) {
         AimSetTarget(0, 0.0f, 0.0f);
         g_aim_scr_valid = false;
         __atomic_store_n(&g_aim_mouse_valid_atomic, 0, __ATOMIC_RELAXED);
@@ -7227,6 +7227,20 @@ static void FilterNames(const char* q, bool platforms, std::vector<int>& out) {
         }
 }
 
+// anh vat pham nam duoi lop kinh nen bi toi: nhan sang lai dung o anh (ket qua = nen * (1 + mau))
+static void IconBlendBright(const ImDrawList*, const ImDrawCmd*) { glBlendFunc(GL_DST_COLOR, GL_ONE); }
+static void BrightenIcons() {
+    if (!g_icon_next_n) return;
+    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    dl->AddCallback(IconBlendBright, nullptr);
+    for (int i = 0; i < g_icon_next_n; i++) {
+        const IconSlot& s = g_icon_next[i];
+        const float h = s.size * 0.5f + 1.0f;
+        dl->AddRectFilled(ImVec2(s.x - h, s.y - h), ImVec2(s.x + h, s.y + h), IM_COL32(170, 170, 170, 255), 8.0f);
+    }
+    dl->AddCallback(ImDrawCallback_ResetRenderState, nullptr);
+}
+
 static void DrawItemTab() {
     if (g_wcount == 0) g_want_names = true;
     BeginPanel("GIVE ITEM", IM_COL32(255, 200, 80, 255));
@@ -8171,6 +8185,7 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
                 DrawBuildUI();
                 if (menu_open) DrawMenu();
                 else if (show_ball) DrawBall((float)width, (float)height);
+                BrightenIcons();
                 g_icon_slot_n = 0;
                 memcpy(g_icon_slots, g_icon_next, sizeof(IconSlot) * g_icon_next_n);
                 g_icon_slot_n = g_icon_next_n;
