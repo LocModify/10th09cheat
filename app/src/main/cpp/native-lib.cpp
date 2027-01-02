@@ -141,7 +141,7 @@ static bool g_no_drops = false;
 static int g_build_mode = 0;          // 0 nha NPC, 1 dau truong
 static int g_arena_len = 150, g_arena_gap = 10, g_arena_floors = 3, g_arena_item = 94;   // 94 = Wood Platform
 static char g_pquery[48] = "";
-static bool g_kb_plat = false;
+static bool g_kb_plat = false, g_kb_find = false;
 static bool g_wplat[7000];
 // o can ve anh vat pham (toa do man hinh): luong ve ghi, luong game doc
 struct IconSlot { int32_t id; float x, y, size; };
@@ -3419,6 +3419,26 @@ static bool StyledButton(const char* label, ImVec2 size, float fontSize = 20.0f)
     return pressed;
 }
 
+// ===== TIM CHUC NANG (o tren thanh tieu de) =====
+static char g_squery[48] = "";
+static bool g_find_open = false;
+static const char* g_jump = nullptr;      // nhan can cuon toi
+static const char* g_flash = nullptr;     // nhan dang nhay sang
+static double g_flash_until = 0.0;
+
+// goi ngay sau khi mot muc duoc dat: neu dung muc can tim thi cuon toi va to vien
+static void JumpMark(const char* label, ImVec2 mn, ImVec2 mx) {
+    if (g_jump && !strcmp(label, g_jump)) {
+        ImGui::SetScrollFromPosY(mn.y - ImGui::GetWindowPos().y, 0.3f);
+        g_flash = g_jump; g_flash_until = ImGui::GetTime() + 2.5;
+        g_jump = nullptr;
+    }
+    if (g_flash && ImGui::GetTime() < g_flash_until && !strcmp(label, g_flash)) {
+        int al = 150 + (int)(100.0f * sinf((float)ImGui::GetTime() * 9.0f));
+        ImGui::GetForegroundDrawList()->AddRect(mn, mx, IM_COL32(255, 215, 80, al), 12.0f, 0, 2.5f);
+    }
+}
+
 static bool SummonButton(const char* label, ImVec2 size, float fontSize, ImU32 base_col) {
     ImGuiWindow* window = ImGui::GetCurrentWindow();
     if (window->SkipItems) return false;
@@ -3427,6 +3447,7 @@ static bool SummonButton(const char* label, ImVec2 size, float fontSize, ImU32 b
     const ImRect bb(pos, ImVec2(pos.x + size.x, pos.y + size.y));
     ImGui::ItemSize(bb, 0.0f);
     if (!ImGui::ItemAdd(bb, id)) return false;
+    JumpMark(label, bb.Min, bb.Max);
     bool hovered = false, held = false;
     bool pressed = ImGui::ButtonBehavior(bb, id, &hovered, &held);
     if (pressed && UiTapBlocked()) pressed = false;
@@ -3477,6 +3498,7 @@ static void BeginPanel(const char* title, ImU32 accent) {
         ImGui::SetCursorScreenPos(keep);
         HelpIcon(dl, c);
     }
+    JumpMark(title, g_panel_min, ImVec2(g_panel_min.x + g_panel_w, g_panel_min.y + 42.0f));
     ImGui::Dummy(ImVec2(0, 33));
     ImGui::Indent(12);
 }
@@ -5960,7 +5982,7 @@ static void KeyboardTick() {
         gc_new = (intptr_t (*)(void*, int))dlsym(lib, "il2cpp_gchandle_new");
         if (!gc_new || !gc_free) return;
     }
-    char* typed = g_kb_plat ? g_pquery : g_query;
+    char* typed = g_kb_find ? g_squery : (g_kb_plat ? g_pquery : g_query);
     if (g_kb_open) {
         g_kb_open = false;
         if (!kb) {
@@ -5984,7 +6006,7 @@ static void KeyboardTick() {
         if (!g_kb_close && strcmp(now, last)) {           // nguoi choi vua go
             strcpy(last, now);
             strcpy(typed, now);
-            if (!g_kb_plat) g_query_id = 0;
+            if (!g_kb_plat && !g_kb_find) g_query_id = 0;
         }
     }
     int status = ((int32_t (*)(void*, void*))(g_il2_base + 0x27788E0ULL))(kb, nullptr);   // 0 = dang hien
@@ -6943,6 +6965,7 @@ static bool CustomCheckbox(const char* label, bool* v) {
     const ImRect total_bb(pos, ImVec2(pos.x + avail, pos.y + frame_h));
     ImGui::ItemSize(total_bb, style.FramePadding.y);
     if (!ImGui::ItemAdd(total_bb, id)) return false;
+    JumpMark(label, total_bb.Min, total_bb.Max);
     bool hovered, held;
     bool pressed = ImGui::ButtonBehavior(total_bb, id, &hovered, &held);
     if (pressed && UiTapBlocked()) pressed = false;
@@ -7241,13 +7264,128 @@ static void BrightenIcons() {
     dl->AddCallback(ImDrawCallback_ResetRenderState, nullptr);
 }
 
+struct Feature { const char* label; const char* anchor; int tab; const char* where; };
+static void BuildFeatureList(std::vector<Feature>& v) {
+    auto many = [&](int tab, const char* where, std::initializer_list<const char*> names) {
+        for (const char* n : names) v.push_back({n, n, tab, where});
+    };
+    many(0, "ESP", {"ESP Enabled", "Line", "Box", "Mobs", "HP Bar", "HP Text", "Names", "Distance", "Enemies", "Boss ESP"});
+    for (int i = 0; i < npc_count; i++) v.push_back({npc_names[i], npc_names[i], 0, "ESP > NPC"});
+    for (int i = 0; i < item_count; i++) v.push_back({item_names[i], item_names[i], 0, "ESP > Items"});
+    many(1, "Player > Combat", {"Aimbot", "Auto Attack", "Homing Shots", "Shoot Through Walls", "Split Shots", "Fast Attack",
+         "Life Steal", "Draw Target", "Aim Through Walls", "One Hit Kill", "100% Critical", "Freeze Enemies", "Unlimited Minions"});
+    many(1, "Player > Survival", {"God Mode", "Enemies Ignore Me", "No Knockback / Control", "Auto Dodge", "Fast Heal",
+         "Infinite Mana", "Max Defense", "No Cooldown / Debuff / Ammo"});
+    many(1, "Player > Movement", {"Infinite Flight", "Free Fly", "No Fall Damage", "Infinite Jump", "Infinite Dash (double tap)",
+         "Super Speed", "Noclip", "Teleport (double-tap map)"});
+    many(1, "Player > Mine & Build", {"Fast Mine & Build", "Long Reach", "Area Mining", "Vein & Tree Mining", "Free Craft"});
+    many(1, "Player > Utility", {"Auto Fishing", "Light Aura", "Reveal Map", "Max Luck"});
+    many(1, "Player > Buff", {"Full Buff", "Invisibility", "Gravity Flip", "Fewer Enemies", "More Enemies"});
+    v.push_back({"Give item", "GIVE ITEM", 3, "Item"});
+    v.push_back({"+100 Platinum", "+100 Platinum", 3, "Item"});
+    v.push_back({"Favorites", "FAVORITES", 3, "Item"});
+    v.push_back({"Sell bag", "INVENTORY", 3, "Item > Inventory"});
+    many(3, "Item > Held item", {"Infinite Consumables", "Best Reforge", "Stack x9999", "Damage x2", "Knock +3", "Crit +25"});
+    many(3, "Item > Accessory", {"Vanity Slots Give Stats", "Menacing", "Warding", "Lucky"});
+    v.push_back({"Fast Sleep", "Fast Sleep", 12, "World > Time"});
+    many(12, "World > Weather", {"Rain", "Stop rain", "Sandstorm", "Stop sand", "Calm wind", "Windy"});
+    many(12, "World > Events", {"Blood Moon", "Eclipse", "Pumpkin Moon", "Frost Moon", "Goblins", "Frost Legion", "Pirates",
+         "Martians", "Slime Rain", "Meteor", "Lunar Pillars", "Party", "Lantern Night", "Stop all events"});
+    many(12, "World > Biome & Spawn", {"Stop Corruption spread", "Stop Crimson spread", "Stop Hallow spread",
+         "No Enemy Spawn", "Fast Growth"});
+    v.push_back({"NPC House", "Preview: NPC House", 13, "Build"});
+    v.push_back({"Arena (platform)", "Preview: Arena", 13, "Build"});
+    for (int i = 0; i < kSummonTownCount; i++) v.push_back({kSummonTown[i].name, kSummonTown[i].name, 4, "Spawn NPC"});
+    for (int i = 0; i < kSummonBoundCount; i++) v.push_back({kSummonBound[i].name, kSummonBound[i].name, 5, "Spawn Bound"});
+    for (int i = 0; i < kSummonBossCount; i++) v.push_back({kSummonBoss[i].name, kSummonBoss[i].name, 6, "Spawn Boss"});
+    for (int i = 0; i < kSummonEnemyCount; i++) v.push_back({kSummonEnemy[i].name, kSummonEnemy[i].name, 7, "Spawn Enemies"});
+}
+
+// bang ket qua noi len tren menu; box = o tim kiem tren thanh tieu de
+static void DrawFindResults(ImVec2 box_min, ImVec2 box_max) {
+    if (!g_find_open) return;
+    static std::vector<Feature> all;
+    if (all.empty()) BuildFeatureList(all);
+    static std::vector<int> rows;
+    rows.clear();
+    for (int pass = 0; pass < 2; pass++)
+        for (int i = 0; i < (int)all.size(); i++) {
+            bool starts = !g_squery[0] || HasText(all[i].label, g_squery, true);
+            if (pass == 0 ? starts : (!starts && HasText(all[i].label, g_squery, false))) rows.push_back(i);
+        }
+
+    ImGuiIO& io = ImGui::GetIO();
+    const float w = 380.0f, row_h = 50.0f;
+    float h = fminf(5.5f, fmaxf(1.0f, (float)rows.size())) * row_h + 16.0f;
+    ImVec2 at(fminf(box_min.x, io.DisplaySize.x - w - 6.0f), box_max.y + 8.0f);
+    ImGui::SetNextWindowPos(at);
+    ImGui::SetNextWindowSize(ImVec2(w, h));
+    ImGui::SetNextWindowFocus();
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(16, 20, 34, 244));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 8.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
+    ImGui::Begin("##find", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+                                    ImGuiWindowFlags_NoScrollWithMouse);
+    g_list_frame = ImGui::GetFrameCount();          // de noi dung ben duoi khong cuon theo
+    g_list_rect[0] = at.x; g_list_rect[1] = at.y; g_list_rect[2] = at.x + w; g_list_rect[3] = at.y + h;
+    bool inside = io.MousePos.x >= at.x && io.MousePos.x < at.x + w && io.MousePos.y >= at.y && io.MousePos.y < at.y + h;
+
+    static float press_y = 0.0f, last_y = 0.0f, vel = 0.0f, target = 0.0f;
+    static bool press = false, drag = false;
+    const float max_y = ImGui::GetScrollMaxY();
+    if (ImGui::IsMouseClicked(0)) {
+        press = inside; drag = false; press_y = last_y = io.MousePos.y; vel = 0.0f; target = ImGui::GetScrollY();
+    }
+    if (ImGui::IsMouseDown(0) && press) {
+        if (!drag && ImFabs(io.MousePos.y - press_y) > 8.0f) drag = true;
+        if (drag) {
+            float dy = io.MousePos.y - last_y;
+            target = ImClamp(target - dy, 0.0f, max_y);
+            vel = dy * 0.5f + vel * 0.5f;
+            ImGui::SetScrollY(target);
+        }
+        last_y = io.MousePos.y;
+    } else if (ImFabs(vel) > 0.4f) {
+        target = ImClamp(target - vel, 0.0f, max_y);
+        vel *= expf(-io.DeltaTime * 4.0f);
+        ImGui::SetScrollY(target);
+    }
+
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImFont* bf = g_font_bold ? g_font_bold : ImGui::GetFont();
+    const Feature* picked = nullptr;
+    for (int r : rows) {
+        const Feature& f = all[r];
+        ImVec2 p = ImGui::GetCursorScreenPos();
+        ImGui::PushID(r);
+        if (ImGui::InvisibleButton("##hit", ImVec2(w - 16.0f, row_h)) && !drag) picked = &f;
+        ImGui::PopID();
+        if (ImGui::IsItemActive() && !drag) dl->AddRectFilled(p, ImVec2(p.x + w - 16.0f, p.y + row_h), IM_COL32(255, 255, 255, 40), 12.0f);
+        dl->AddText(bf, 20.0f, ImVec2(p.x + 10.0f, p.y + 5.0f), UI_TEXT, f.label);
+        dl->AddText(bf, 15.0f, ImVec2(p.x + 10.0f, p.y + 29.0f), IM_COL32(150, 205, 255, 255), f.where);
+    }
+    if (rows.empty()) ImGui::TextDisabled("Nothing found");
+    bool tapped_out = ImGui::IsMouseClicked(0) && !inside &&
+                      !(io.MousePos.x >= box_min.x && io.MousePos.x <= box_max.x && io.MousePos.y >= box_min.y && io.MousePos.y <= box_max.y);
+    ImGui::End();
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor();
+
+    if (picked) {
+        current_tab = picked->tab;
+        g_jump = picked->anchor;
+        g_scroll_vel = 0.0f; g_scroll_momentum = false;
+    }
+    if (picked || tapped_out) { g_find_open = false; g_kb_close = true; }
+}
+
 static void DrawItemTab() {
     if (g_wcount == 0) g_want_names = true;
     BeginPanel("GIVE ITEM", IM_COL32(255, 200, 80, 255));
     // o nhap: cham vao de mo ban phim dien thoai
     char box[80];
     snprintf(box, sizeof(box), "%s##box", g_query[0] ? g_query : "Tap to type...");
-    if (ImGui::Button(box, ImVec2(ImGui::GetContentRegionAvail().x, 48.0f)) && !UiTapBlocked()) { g_kb_plat = false; g_kb_open = true; }
+    if (ImGui::Button(box, ImVec2(ImGui::GetContentRegionAvail().x, 48.0f)) && !UiTapBlocked()) { g_kb_find = false; g_kb_plat = false; g_kb_open = true; }
 
     if (g_wcount == 0) ImGui::TextDisabled("Loading list... (enter a world)");
     else if (g_query[0] && !g_query_id) {
@@ -7453,7 +7591,7 @@ static void DrawBuildUI() {
         if (arena && picking) {                              // bang chon san go: thay cho phan dieu khien
             char box[64];
             snprintf(box, sizeof(box), "%s##pbox", g_pquery[0] ? g_pquery : "Tap to search...");
-            if (ImGui::Button(box, ImVec2(full - 108.0f, 40.0f)) && !UiTapBlocked()) { g_kb_plat = true; g_kb_open = true; }
+            if (ImGui::Button(box, ImVec2(full - 108.0f, 40.0f)) && !UiTapBlocked()) { g_kb_find = false; g_kb_plat = true; g_kb_open = true; }
             ImGui::SameLine();
             if (ImGui::Button("Back", ImVec2(100.0f, 40.0f)) && !UiTapBlocked()) { picking = false; g_kb_close = true; }
             static std::vector<int> rows;
@@ -7559,7 +7697,7 @@ static void DrawMenu() {
     // ---- top bar: badge logo + chu dam gia-bold + 2 nut to de bam ----
     // (chi keo menu tu thanh tieu de nay, hanh vi giu nhu cu)
     const float HDR_H = 58.0f;
-    ImGui::SetCursorPos(ImVec2(0, 0)); ImGui::InvisibleButton("##title_drag", ImVec2(sz.x - 120.0f, HDR_H));
+    ImGui::SetCursorPos(ImVec2(0, 0)); ImGui::InvisibleButton("##title_drag", ImVec2(250.0f, HDR_H));
     if (ImGui::IsItemActivated()) g_title_drag_offset = ImVec2(ImGui::GetIO().MousePos.x - p.x, ImGui::GetIO().MousePos.y - p.y);
     s_title_moving = ImGui::IsItemActive();
     {
@@ -7574,6 +7712,22 @@ static void DrawMenu() {
         AddTextShadowed(dl, bfont, logo_fs, ImVec2(tx + s1.x + 9.0f, logo_y), UI_ACCENT, t2);
     }
     // nut X (tat): o kinh 44x36, hover/held san sang mau hong
+    // o tim chuc nang: nam giua ten menu va hai nut thu nho / dong
+    ImVec2 find_min(p.x + 262.0f, p.y + 11.0f), find_max(p.x + sz.x - 118.0f, p.y + 47.0f);
+    ImGui::SetCursorPos(ImVec2(find_min.x - p.x, find_min.y - p.y));
+    if (ImGui::InvisibleButton("##findbox", ImVec2(fmaxf(40.0f, find_max.x - find_min.x), 36.0f)) && !UiTapBlocked()) {
+        g_find_open = true; g_squery[0] = 0;
+        g_kb_find = true; g_kb_plat = false; g_kb_open = true;
+    }
+    dl->AddRectFilled(find_min, find_max, IM_COL32(255, 255, 255, g_find_open ? 40 : 18), 14.0f);
+    dl->AddRect(find_min, find_max, IM_COL32(255, 255, 255, g_find_open ? 160 : 60), 14.0f, 0, 1.2f);
+    dl->AddCircle(ImVec2(find_min.x + 18.0f, find_min.y + 16.0f), 6.0f, UI_TEXT_DIM, 20, 2.0f);
+    dl->AddLine(ImVec2(find_min.x + 22.5f, find_min.y + 20.5f), ImVec2(find_min.x + 27.0f, find_min.y + 25.0f), UI_TEXT_DIM, 2.4f);
+    dl->PushClipRect(find_min, ImVec2(find_max.x - 8.0f, find_max.y), true);
+    dl->AddText(g_font_bold ? g_font_bold : font, 19.0f, ImVec2(find_min.x + 36.0f, find_min.y + 8.0f),
+                g_squery[0] && g_find_open ? UI_TEXT : IM_COL32(255, 255, 255, 130),
+                g_squery[0] && g_find_open ? g_squery : "Search feature...");
+    dl->PopClipRect();
     ImGui::SetCursorPos(ImVec2(sz.x - 58.0f, 11.0f)); if (ImGui::InvisibleButton("##close", ImVec2(44, 36))) show_exit_confirm = true;
     {
         ImVec2 bmin = ImGui::GetItemRectMin(), bmax = ImGui::GetItemRectMax();
@@ -7610,32 +7764,41 @@ static void DrawMenu() {
     dl->AddRectFilled(sb_min, sb_max, IM_COL32(14, 17, 28, 56), 16.0f);
     dl->AddRect(sb_min, sb_max, UI_BORDER, 16.0f, 0, 1.0f);
     // v3.59: thanh tab doc CUON DUOC — keo vao vung trong sidebar de cuon
-    static float s_nav_scroll = 0.0f, s_nav_total = 0.0f, s_nav_y0 = 0.0f;
+    static float s_nav_scroll = 0.0f, s_nav_total = 0.0f, s_nav_y0 = 0.0f, s_nav_last = 0.0f;
     static bool s_nav_press = false, s_nav_moved = false;
     static float s_nav_vel = 0.0f;
-    if (s_nav_scroll < 0.0f) s_nav_scroll = 0.0f;
     {
-        // khong dung InvisibleButton phu len sidebar: no se nuot mat cu bam cua cac tab
+        // cuon danh sach tab: tinh theo vi tri ngon tay, quan tinh theo thoi gian, chan bien TRUOC khi ve
         ImGuiIO& nio = ImGui::GetIO();
+        const float fps = nio.DeltaTime > 0.0f ? nio.DeltaTime * 60.0f : 1.0f;
+        const float nav_max = fmaxf(0.0f, s_nav_total - (sb_max.y - sb_min.y));
         if (ImGui::IsMouseClicked(0)) {
-            s_nav_press = ImGui::IsMouseHoveringRect(sb_min, sb_max, false) && !ImGui::GetTopMostPopupModal();
-            s_nav_moved = false;
-            s_nav_y0 = nio.MousePos.y;
-            if (s_nav_press) { s_nav_moved = fabsf(s_nav_vel) > 1.0f; s_nav_vel = 0.0f; }
+            s_nav_press = !g_find_open && ImGui::IsMouseHoveringRect(sb_min, sb_max, false) && !ImGui::GetTopMostPopupModal();
+            s_nav_moved = s_nav_press && fabsf(s_nav_vel) > 1.0f;   // cham de dung lai thi khong doi tab
+            s_nav_y0 = s_nav_last = nio.MousePos.y;
+            s_nav_vel = 0.0f;
         }
-        if (!ImGui::IsMouseDown(0)) {
+        if (ImGui::IsMouseDown(0)) {
+            if (s_nav_press) {
+                if (!s_nav_moved && ImFabs(nio.MousePos.y - s_nav_y0) > 6.0f) { s_nav_moved = true; s_nav_last = nio.MousePos.y; }
+                if (s_nav_moved) {
+                    float dy = nio.MousePos.y - s_nav_last;
+                    s_nav_last = nio.MousePos.y;
+                    s_nav_scroll -= dy;
+                    s_nav_vel = (dy / fps) * 0.6f + s_nav_vel * 0.4f;
+                }
+            }
+        } else {
             s_nav_press = false;
-            s_nav_scroll -= s_nav_vel;
+            s_nav_scroll -= s_nav_vel * fps;
             s_nav_vel *= expf(-nio.DeltaTime * 5.0f);
             if (fabsf(s_nav_vel) < 0.3f) s_nav_vel = 0.0f;
-        } else if (s_nav_press) {
-            if (!s_nav_moved && ImFabs(nio.MousePos.y - s_nav_y0) > 6.0f) s_nav_moved = true;
-            if (s_nav_moved) {
-                s_nav_scroll -= nio.MouseDelta.y;
-                s_nav_vel = nio.MouseDelta.y * 0.6f + s_nav_vel * 0.4f;
-            }
         }
+        if (s_nav_scroll <= 0.0f) { s_nav_scroll = 0.0f; if (!ImGui::IsMouseDown(0)) s_nav_vel = 0.0f; }
+        if (s_nav_scroll >= nav_max) { s_nav_scroll = nav_max; if (!ImGui::IsMouseDown(0)) s_nav_vel = 0.0f; }
     }
+    // cat ca vung ve lan vung cham, tab cuon khuat khong an len thanh tieu de
+    ImGui::PushClipRect(sb_min, sb_max, true);
     dl->PushClipRect(sb_min, sb_max, true);
     float nav_y = sb_min.y + 10.0f - s_nav_scroll;
     ImFont* bfont = g_font_bold ? g_font_bold : font;
@@ -7678,12 +7841,9 @@ static void DrawMenu() {
     NavItem("Enemies", 7, nullptr);
     // v3.59: clamp cuon theo tong cao nav (sau khi da layout xong)
     s_nav_total = (nav_y + s_nav_scroll) - sb_min.y - 6.0f;
-    {
-        float nav_max = s_nav_total - (sb_max.y - sb_min.y);
-        if (nav_max < 0.0f) nav_max = 0.0f;
-        if (s_nav_scroll > nav_max) s_nav_scroll = nav_max;
-    }
-    dl->PopClipRect();    // footer chip giong ECSTACY: ICON MENU (3 gach ngang — giong icon cua qua bong)
+    dl->PopClipRect();
+    ImGui::PopClipRect();
+    // footer chip giong ECSTACY: ICON MENU (3 gach ngang — giong icon cua qua bong)
     {
         float fy = sb_max.y - 52.0f;
         if (nav_y < fy - 6.0f) {
@@ -7959,6 +8119,7 @@ if (!down) {
         }
         ImGui::Unindent(4);
     } ImGui::EndChild(); ImGui::End();
+    DrawFindResults(find_min, find_max);
     DrawHelpBox();
 
     if (show_exit_confirm) { ImGui::OpenPopup("Close Confirmation"); show_exit_confirm = false; }
