@@ -5499,36 +5499,21 @@ static void hook_DrawCursor(void* method) {
         if (!f_batch) f_batch = Field(g_main_class, "spriteBatch");
         void* batch = nullptr;
         if (f_batch) il2::f_field_static_get(f_batch, &batch);
-        if (batch) {
-            // doc dung phep bien doi ma SpriteBatch dang dung: diem man hinh = (M*p + T) * manHinh / viewport
-            const uint8_t* sb = (const uint8_t*)batch;
-            float sx = 1.0f, sy = 1.0f, tx = 0.0f, ty = 0.0f;
-            if (sb[0xD8]) {                                      // _hasMatrix, _renderMatrix o 0x98
-                sx = *(const float*)(sb + 0x98);       sy = *(const float*)(sb + 0x98 + 20);
-                tx = *(const float*)(sb + 0x98 + 48);  ty = *(const float*)(sb + 0x98 + 52);
-            }
-            int32_t vw = *(const int32_t*)(sb + 0xE4), vh = *(const int32_t*)(sb + 0xE8);   // _lastViewport
-            if (vw < 100 || vw > 10000) vw = (int32_t)g_disp_w;
-            if (vh < 100 || vh > 10000) vh = (int32_t)g_disp_h;
-            static bool logged = false;
-            if (!logged) {
-                logged = true;
-                LOGI("Icon: matrix=%d s=(%.3f,%.3f) t=(%.1f,%.1f) viewport=%dx%d disp=%.0fx%.0f",
-                     sb[0xD8], sx, sy, tx, ty, vw, vh, g_disp_w, g_disp_h);
-            }
-            if (sx > 0.05f && sx < 20.0f && sy > 0.05f && sy < 20.0f) {
-                const float kx = (float)vw / g_disp_w, ky = (float)vh / g_disp_h;
-                auto draw = (float (*)(void*, int32_t, void*, V2, float, float, uint32_t, float, uint8_t, void*))
-                            (g_il2_base + 0x8B64E8ULL);
-                static int32_t ids[32];
-                static void* items[32];
-                for (int i = 0; i < n && i < 32; i++) {
-                    const IconSlot s = g_icon_slots[i];
-                    if (ids[i] != s.id || !items[i]) { ids[i] = s.id; items[i] = SampleItem(s.id); }
-                    if (!items[i]) continue;
-                    V2 at = {(s.x * kx - tx) / sx, (s.y * ky - ty) / sy};
-                    draw(items[i], 31, batch, at, 1.0f, s.size * kx / sx, 0xFFFFFFFFu, 1.0f, 0, nullptr);
-                }
+        int32_t sw = ReadStaticI32Field(g_main_screenwidth_field, 0);
+        if (batch && sw > 100) {
+            const float k = (float)sw / g_disp_w;
+            // do tu anh chup man hinh 1600x720: diem game ve ra = 1.933 * toa do truyen vao / k + (59, 0)
+            const float zoom = 1.933f * g_disp_h / 720.0f, left = 59.0f * g_disp_w / 1600.0f;
+            auto draw = (float (*)(void*, int32_t, void*, V2, float, float, uint32_t, float, uint8_t, void*))
+                        (g_il2_base + 0x8B64E8ULL);
+            static int32_t ids[32];
+            static void* items[32];
+            for (int i = 0; i < n && i < 32; i++) {
+                const IconSlot s = g_icon_slots[i];
+                if (ids[i] != s.id || !items[i]) { ids[i] = s.id; items[i] = SampleItem(s.id); }
+                if (!items[i]) continue;
+                V2 at = {(s.x - left) / zoom * k, s.y / zoom * k};
+                draw(items[i], 31, batch, at, 1.0f, s.size / zoom * k, 0xFFFFFFFFu, 1.0f, 0, nullptr);
             }
         }
     }
